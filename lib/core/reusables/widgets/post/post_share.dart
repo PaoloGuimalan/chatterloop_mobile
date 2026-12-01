@@ -1,110 +1,78 @@
-// Sharing a post onto your own feed.
-//
-// This is web's share, not the OS share sheet: web's PostItem opens the
-// composer with `toShare` set, which creates a NEW post whose single reference
-// points at the original. Same thing here, minus the full composer - a caption
-// field, destination, identity and tags describe the new post; the original
-// remains its referenced content.
-//
-// The preview at the top is the shared post as it will appear, so what you're
-// about to publish is visible before you publish it.
-
+// Feed reposts keep the original post as a reference. Chat and Moment shares
+// use their own entry points from the share menu.
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
-import 'package:chatterloop_app/core/requests/newsfeed_api.dart';
+import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/requests/api_client.dart';
 import 'package:chatterloop_app/core/requests/feed_api.dart';
+import 'package:chatterloop_app/core/requests/newsfeed_api.dart';
 import 'package:chatterloop_app/core/reusables/widgets/link_preview_card.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_attachments.dart';
-import 'package:chatterloop_app/core/utils/date_words.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_composer_screen.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_tagging.dart';
+import 'package:chatterloop_app/core/ui/cl_alerts.dart';
+import 'package:chatterloop_app/core/utils/date_words.dart';
 import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
+import 'package:chatterloop_app/models/user_models/community_model.dart';
 import 'package:chatterloop_app/models/user_models/search_result_model.dart';
 import 'package:flutter/material.dart';
-import 'package:chatterloop_app/core/redux/store.dart';
-import 'package:chatterloop_app/models/user_models/community_model.dart';
-import 'package:chatterloop_app/core/ui/cl_alerts.dart';
+
 import 'community_destination_picker.dart';
-import '../community_identity_toggle.dart';
 
-/// Privacy options, matching the composer's `privacy.status` values on web.
-const List<(String, String, IconData)> _kPrivacyOptions = [
-  ('public', 'Public', Icons.public),
-  ('connections', 'Connections', Icons.group),
-  ('private', 'Only me', Icons.lock_outline),
-];
-
-/// Opens the share sheet. Resolves true once a share has been created.
+/// Opens the full-screen share composer. Resolves true after a repost.
 Future<bool> showSharePostSheet(
   BuildContext context, {
   required PostPreview post,
 }) async {
-  final p = cl(context);
-  final result = await showModalBottomSheet<bool>(
-    context: context,
-    useRootNavigator: true,
-    isScrollControlled: true,
-    backgroundColor: p.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(CLRadii.lg)),
-    ),
-    builder: (sheetContext) => Padding(
-      // Lifts the sheet above the keyboard once you tap into the caption -
-      // the field no longer autofocuses, so this only applies after you do.
-      padding: EdgeInsets.only(
-          bottom: MediaQuery.of(sheetContext).viewInsets.bottom),
-      child: _SharePostSheet(
-          post: post, allowCommunity: communityDestinationAllowed(context)),
+  // The destination policy depends on the route that opened the composer.
+  final allowCommunity = communityDestinationAllowed(context);
+  FocusManager.instance.primaryFocus?.unfocus();
+  final result = await Navigator.of(context, rootNavigator: true).push<bool>(
+    MaterialPageRoute(
+      builder: (_) =>
+          _SharePostScreen(post: post, allowCommunity: allowCommunity),
     ),
   );
   return result == true;
 }
 
-class _SharePostSheet extends StatefulWidget {
+class _SharePostScreen extends StatefulWidget {
+  const _SharePostScreen({required this.post, required this.allowCommunity});
+
   final PostPreview post;
   final bool allowCommunity;
 
-  const _SharePostSheet({required this.post, required this.allowCommunity});
-
   @override
-  State<_SharePostSheet> createState() => _SharePostSheetState();
+  State<_SharePostScreen> createState() => _SharePostScreenState();
 }
 
-class _SharePostSheetState extends State<_SharePostSheet> {
-  final TextEditingController _caption = TextEditingController();
+class _SharePostScreenState extends State<_SharePostScreen> {
+  final _caption = TextEditingController();
+  final _author = appStore.state.userAuth.user;
   String _privacy = 'public';
   bool _sharing = false;
   List<SearchResultUser> _tagged = const [];
   bool _anonymous = false;
-  final _actor = appStore.state.userAuth.user.entityId;
-  late Community? _community =
-      widget.allowCommunity && widget.post.community?.isPrivate == true
-          ? widget.post.community
-          : null;
+  late final _privateSource =
+      widget.post.community?.isPrivate == true ? widget.post.community : null;
+  late Community? _community = widget.allowCommunity ? _privateSource : null;
 
-  Future<void> _pickDestination() async {
-    if (_sharing) return;
-    try {
-      final result = await pickCommunityDestination(context,
-          taggedEntityIds: _tagged.map((entity) => entity.entityId).toList(),
-          privateSource: widget.post.community?.isPrivate == true
-              ? widget.post.community
-              : null);
-      if (!mounted ||
-          result == null ||
-          _actor != appStore.state.userAuth.user.entityId) {
-        return;
-      }
-      setState(() {
-        _community = result.entityId.isEmpty ? null : result;
-        _anonymous = false;
-      });
-    } catch (error) {
-      if (mounted) {
-        CLAlerts.requestError(error,
-            fallback: 'Could not load community destinations.');
-      }
+  bool get _canShare =>
+      _privateSource == null || _community?.entityId == _privateSource.entityId;
+  bool get _sameActor =>
+      _author.entityId == appStore.state.userAuth.user.entityId;
+
+  void _setDestination(Community? destination) {
+    if (_sharing ||
+        !_sameActor ||
+        destination?.entityId == _community?.entityId ||
+        _privateSource != null) {
+      return;
     }
+    setState(() {
+      _community = destination;
+      _anonymous = false;
+    });
   }
 
   @override
@@ -113,235 +81,105 @@ class _SharePostSheetState extends State<_SharePostSheet> {
     super.dispose();
   }
 
+  void _removeTag(SearchResultUser entity) {
+    setState(() => _tagged =
+        _tagged.where((item) => item.entityId != entity.entityId).toList());
+  }
+
   Future<void> _share() async {
-    if (_sharing) return;
-    if (_actor != appStore.state.userAuth.user.entityId) {
+    if (_sharing || !_canShare) return;
+    if (!_sameActor) {
       CLAlerts.show('Your profile changed. Reopen the share composer.');
       return;
     }
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _sharing = true);
     final token = await ApiClient.instance.readToken();
-    if (!mounted || _actor != appStore.state.userAuth.user.entityId) return;
+    if (!mounted || ModalRoute.of(context)?.isActive != true) return;
+    if (!_sameActor) {
+      setState(() => _sharing = false);
+      return;
+    }
+
+    final community = _community;
     final ok = await NewsfeedApi(authToken: token).sharePostRequest(
       postId: widget.post.postId,
       caption: _caption.text.trim(),
-      privacy: _community == null
+      privacy: community == null
           ? _privacy
-          : _community!.isPrivate
+          : community.isPrivate
               ? 'private'
               : 'public',
       taggedEntityIds: _tagged.map((entity) => entity.entityId).toList(),
-      communityEntityId: _community?.entityId,
-      isAnonymous: _community == null ? null : _anonymous,
+      communityEntityId: community?.entityId,
+      isAnonymous: community == null ? null : _anonymous,
     );
-    if (!mounted || _actor != appStore.state.userAuth.user.entityId) return;
-
-    if (!ok) {
+    if (!mounted || ModalRoute.of(context)?.isActive != true) return;
+    if (ok && _sameActor) {
+      finishPostComposer(context, true);
+    } else {
       setState(() => _sharing = false);
-      // Already reported by the request (reportedAction).
-      return;
     }
-    Navigator.of(context).pop(true);
   }
 
   @override
   Widget build(BuildContext context) {
     final p = cl(context);
-    // Outer supplies the system gap, inner the content padding - deliberately
-    // not a SafeArea wrapped around content that already pads itself, which
-    // stacks the two into a band of empty sheet on any device with a
-    // navigation bar.
-    return SingleChildScrollView(
-        child: Padding(
-      padding: EdgeInsets.only(
-          bottom: clSheetBottomGap(context, minimum: 16, extra: 8)),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 38,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: p.border2,
-                  borderRadius: BorderRadius.circular(CLRadii.pill),
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            Text(
-              "Share post",
-              style: TextStyle(
-                fontSize: CLType.sectionTitle,
-                fontWeight: FontWeight.w700,
-                color: p.text,
-              ),
-            ),
-            const SizedBox(height: 12),
-            if (widget.post.community?.isPrivate == true &&
-                !widget.allowCommunity)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Text('Open the community to share this private post.',
-                    style: TextStyle(fontSize: CLType.bodySm, color: p.text2)),
-              ),
-            TextField(
-              controller: _caption,
-              minLines: 2,
-              maxLines: 4,
-              // Same reason as the composer: the sheet should not arrive with
-              // the keyboard already over it, hiding the post you are sharing.
-              autofocus: false,
-              textCapitalization: TextCapitalization.sentences,
-              style: TextStyle(color: p.text, fontSize: CLType.title),
-              decoration: InputDecoration(
-                hintText: "Say something about this…",
-                hintStyle: TextStyle(color: p.text3),
-                filled: true,
-                fillColor: p.input,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(CLRadii.md),
-                  borderSide: BorderSide(color: p.border),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(CLRadii.md),
-                  borderSide: BorderSide(color: p.border),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            // Outcome preview: this is what the shared post will look like,
-            // including nested shared-post recursion (without action rows).
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 360),
-              child: SingleChildScrollView(
-                child: _ShareOutcomePreview(
-                  source: widget.post,
-                  caption: _caption.text.trim(),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            TagEntityPicker(
+    return PostComposerScreen(
+      title: 'Share post',
+      submitLabel: _sharing ? 'Sharing…' : 'Share',
+      author: _author,
+      privacy: _privacy,
+      community: _community,
+      anonymous: _anonymous,
+      showDestinationSummary: widget.allowCommunity,
+      onAnonymousChanged: (value) => setState(() => _anonymous = value),
+      busy: _sharing,
+      status: _sharing ? 'Sharing…' : null,
+      notice:
+          _canShare ? null : 'Open the community to share this private post.',
+      onSubmit: _canShare ? _share : null,
+      onAudienceChanged:
+          _canShare ? (value) => setState(() => _privacy = value) : null,
+      destination: widget.allowCommunity
+          ? PostComposerDestination(
+              selected: _community,
+              taggedEntityIds:
+                  _tagged.map((entity) => entity.entityId).toList(),
+              privateSource: _privateSource,
+              enabled: !_sharing,
+              onChanged: _setDestination,
+            )
+          : null,
+      tags: _canShare
+          ? TagEntityPicker(
               communityEntityId: _community?.entityId,
               selected: _tagged,
+              enabled: !_sharing,
               onChanged: (next) => setState(() => _tagged = next),
-            ),
-            const SizedBox(height: 10),
-            if (widget.allowCommunity)
-              ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  leading:
-                      Icon(Icons.groups_outlined, color: p.brand, size: 20),
-                  title: Text.rich(
-                      TextSpan(children: [
-                        const TextSpan(text: 'Post in '),
-                        TextSpan(
-                            text: _community?.name ?? 'Your timeline',
-                            style: const TextStyle(fontWeight: FontWeight.w600))
-                      ]),
-                      style: const TextStyle(fontSize: CLType.label)),
-                  trailing: const Icon(Icons.expand_more, size: 18),
-                  onTap: _sharing ? null : _pickDestination),
-            if (_community != null)
-              CommunityIdentityToggle(
-                  compact: true,
-                  title: 'Post anonymously',
-                  subtitle: _anonymous ? 'Anonymous member' : 'My profile',
-                  value: _anonymous,
-                  onChanged: _sharing
-                      ? null
-                      : (value) => setState(() => _anonymous = value)),
-            if (_community == null)
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final option in _kPrivacyOptions)
-                    CLChip(
-                      label: option.$2,
-                      icon: option.$3,
-                      active: _privacy == option.$1,
-                      onTap: () => setState(() => _privacy = option.$1),
-                    ),
-                ],
-              ),
-            const SizedBox(height: 16),
-            _sharing
-                ? const Center(
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(vertical: 8),
-                      child: SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2)),
-                    ),
-                  )
-                : CLBtn(
-                    label: "Share",
-                    iconL: Icons.share_outlined,
-                    block: true,
-                    size: CLBtnSize.lg,
-                    onPressed: widget.post.community?.isPrivate == true &&
-                            !widget.allowCommunity
-                        ? null
-                        : _share,
-                  ),
-          ],
-        ),
-      ),
-    ));
-  }
-}
-
-class _ShareOutcomePreview extends StatelessWidget {
-  final PostPreview source;
-  final String caption;
-
-  const _ShareOutcomePreview({
-    required this.source,
-    required this.caption,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final p = cl(context);
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: p.surface2,
-        borderRadius: BorderRadius.circular(CLRadii.md),
-        border: Border.all(color: p.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
+            )
+          : null,
+      tagCount: _tagged.length,
+      write: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Preview',
-            style: TextStyle(
-              fontSize: CLType.caption,
-              fontWeight: FontWeight.w700,
-              color: p.text2,
-            ),
-          ),
-          if (caption.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              caption,
-              style: TextStyle(
-                fontSize: CLType.title,
-                height: 1.42,
-                color: p.text,
-              ),
-            ),
+          PostComposerCaption(
+              controller: _caption,
+              optional: true,
+              enabled: _canShare && !_sharing),
+          if (_tagged.isNotEmpty) ...[
+            const SizedBox(height: 13),
+            PostTagChips(
+                selected: _tagged, onRemove: _sharing ? null : _removeTag),
           ],
-          const SizedBox(height: 10),
-          _SharedPostPreviewRecursive(post: source),
+          const SizedBox(height: 18),
+          Text('Post to share',
+              style: TextStyle(
+                  color: p.text,
+                  fontSize: CLType.sectionTitle,
+                  fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          _SharedPostPreviewRecursive(post: widget.post),
         ],
       ),
     );
@@ -418,10 +256,20 @@ class _SharedPostPreviewRecursiveState
   Widget build(BuildContext context) {
     final p = cl(context);
     final post = widget.post;
+    final audience = switch (post.effectivePrivacyStatus) {
+      'public' => 'Public',
+      'connections' => 'Connections',
+      'private' => post.community == null ? 'Only me' : 'Members only',
+      _ => 'Limited audience',
+    };
+    final metadata = [
+      if (post.datePosted case final posted?) timeSinceShort(posted),
+      audience,
+    ].join(' · ');
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: p.surface,
         borderRadius: BorderRadius.circular(CLRadii.md),
@@ -439,36 +287,43 @@ class _SharedPostPreviewRecursiveState
                 name: post.author.displayName,
                 src: post.author.profile,
                 kind: post.author.type,
-                size: 30,
+                size: 34,
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Flexible(
-                      child: Text(
-                        post.author.displayName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: CLType.caption,
-                          fontWeight: FontWeight.w700,
-                          color: p.text,
+                    Row(children: [
+                      Flexible(
+                        child: Text(
+                          post.author.displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: CLType.title,
+                              fontWeight: FontWeight.w700,
+                              color: p.text),
                         ),
                       ),
+                      ...clEntityMarkers(
+                        context,
+                        isVerified: post.author.isVerified,
+                        isPage: post.author.type == 'realm',
+                        isBot: post.author.type == 'bot',
+                      ),
+                    ]),
+                    const SizedBox(height: 2),
+                    Text(
+                      metadata,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          TextStyle(fontSize: CLType.caption, color: p.text2),
                     ),
-                    ...clEntityMarkers(context,
-                        isVerified: post.author.isVerified),
                   ],
                 ),
               ),
-              if (post.datePosted != null) ...[
-                const SizedBox(width: 8),
-                Text(
-                  timeSinceShort(post.datePosted!),
-                  style: TextStyle(fontSize: CLType.caption, color: p.text3),
-                ),
-              ],
             ],
           ),
           if (post.community != null) ...[
@@ -498,8 +353,7 @@ class _SharedPostPreviewRecursiveState
           ],
           if (displayableReferences(post.references).isNotEmpty) ...[
             const SizedBox(height: 10),
-            // A preview of what you're about to publish - it doesn't need a
-            // decoder running behind the share sheet.
+            // The repost preview uses video thumbnails.
             PostAttachments(references: post.references, playInline: false),
           ],
           if (post.isShared) ...[

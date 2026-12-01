@@ -9,6 +9,7 @@ import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/requests/api_client.dart';
 import 'package:chatterloop_app/core/requests/jwt_codec.dart';
 import 'package:chatterloop_app/core/routes/app_router.dart';
+import 'package:chatterloop_app/core/ui/system_update_controller.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -130,8 +131,10 @@ void main() {
     await tester.runAsync(controller.resolve);
     await tester.binding.setSurfaceSize(const Size(390, 720));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    final router = buildAppRouter(controller);
+    final updates = SystemUpdateController(fetch: () async => null);
+    final router = buildAppRouter(controller, updates);
     final themeController = ThemeController();
+    addTearDown(updates.dispose);
     addTearDown(router.dispose);
     addTearDown(themeController.dispose);
     await tester.pumpWidget(

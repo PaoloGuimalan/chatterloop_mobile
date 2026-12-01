@@ -53,9 +53,7 @@ class AppVersion {
   ///
   /// The ONLY part safe to compare - it is the value Play forces to increase
   /// on every upload, whereas `name` is a human-facing string that can move in
-  /// any direction. Returns 0 when unknown, which no real build can be, so a
-  /// `build < minSupported` check fails open rather than locking out a client
-  /// whose version simply could not be read.
+  /// any direction. Returns 0 when the installed build is unavailable.
   static int get build => int.tryParse(_info?.buildNumber ?? '') ?? 0;
 
   /// Application id, e.g. `com.chatterloop.app`. Empty until loaded.

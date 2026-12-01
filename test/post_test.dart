@@ -694,19 +694,24 @@ void main() {
         actAs('me');
         await openComposer(tester, autoTag: _searchUser('Bea', 'e-bea'));
 
-        // The picker's own summary, plus the chip itself.
-        expect(find.text("Tagged 1"), findsOneWidget);
-        expect(find.text("Bea"), findsOneWidget);
+        expect(find.byKey(const ValueKey('post-tag-e-bea')), findsOneWidget);
         expect(
-            find.textContaining('Post in ', findRichText: true), findsNothing);
+            tester
+                .widget<InkWell>(
+                    find.byKey(const ValueKey('post-composer-tab-destination')))
+                .onTap,
+            isNull);
       });
 
       testWidgets('your own profile starts with nobody tagged', (tester) async {
         actAs('me');
         await openComposer(tester);
 
-        expect(find.text("Tag people, pages or bots"), findsOneWidget);
-        expect(find.text("Tagged 1"), findsNothing);
+        expect(find.byType(InputChip), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('post-composer-tab-tags')));
+        await tester.pumpAndSettle();
+        expect(find.text('Search people, pages, or bots'), findsOneWidget);
+        expect(find.byType(InputChip), findsNothing);
       });
 
       // "Mine" is the entity you are POSTING AS, and nothing else. Managing a
@@ -751,7 +756,7 @@ void main() {
 
           await tester.tap(find.text("Write on Manila Runners's page…"));
           await tester.pumpAndSettle();
-          expect(find.text("Tagged 1"), findsOneWidget);
+          expect(find.byKey(const ValueKey('post-tag-e-page')), findsOneWidget);
         });
 
         testWidgets('media buttons follow the same rule, not is_admin',
@@ -828,10 +833,13 @@ void main() {
 
           await tester.tap(find.text("Publish a post"));
           await tester.pumpAndSettle();
-          expect(find.text("Tag people, pages or bots"), findsOneWidget);
-          expect(find.text("Tagged 1"), findsNothing);
-          expect(find.textContaining('Post in ', findRichText: true),
-              findsOneWidget);
+          expect(find.byType(InputChip), findsNothing);
+          expect(
+              tester
+                  .widget<InkWell>(find
+                      .byKey(const ValueKey('post-composer-tab-destination')))
+                  .onTap,
+              isNotNull);
         });
       });
 
@@ -860,10 +868,8 @@ void main() {
         expect(icon.right, lessThan(post.left));
       });
 
-      testWidgets('attachments preview as a scrollable rail of thumbnails',
+      testWidgets('attachment thumbnails have individual remove buttons',
           (tester) async {
-        // Six is past what fits at 360px, which is the case that mattered: the
-        // rail scrolls instead of the sheet growing a column of rows.
         await pump(
           tester,
           CLRailSection(
@@ -916,8 +922,13 @@ void main() {
           ),
         );
 
-        expect(find.byIcon(Icons.play_circle_fill), findsOneWidget);
-        expect(find.text('Video · 8.0 MB'), findsOneWidget);
+        expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+        expect(find.text('Video'), findsOneWidget);
+        expect(
+            find.byWidgetPredicate((widget) =>
+                widget is Semantics &&
+                widget.properties.label == 'Video · 8.0 MB'),
+            findsOneWidget);
       });
 
       // Changing an avatar or cover goes through the SAME composer, in a

@@ -10,6 +10,7 @@
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/reusables/widgets/community_name.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_composer_screen.dart';
 import 'package:chatterloop_app/core/requests/search_api.dart';
 import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
 import 'package:chatterloop_app/models/user_models/search_result_model.dart';
@@ -157,30 +158,106 @@ List<InlineSpan> taggingSummarySpans(
   return spans;
 }
 
-/// Entity picker for the share composer: search, tap to select, chips to
-/// remove. Selection is reported as ENTITY ids, which is what `tagging.users`
-/// takes.
-class TagEntityPicker extends StatefulWidget {
-  final String? communityEntityId;
-  final List<SearchResultUser> selected;
-  final ValueChanged<List<SearchResultUser>> onChanged;
+class PostTagChips extends StatelessWidget {
+  const PostTagChips({super.key, required this.selected, this.onRemove});
 
+  final List<SearchResultUser> selected;
+  final ValueChanged<SearchResultUser>? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = cl(context);
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final entity in selected)
+            InputChip(
+              key: ValueKey('post-tag-${entity.entityId}'),
+              avatar: _avatar(entity, 21),
+              showCheckmark: false,
+              label: _name(context, entity, compact: true),
+              deleteButtonTooltipMessage: 'Remove ${_displayName(entity)}',
+              onDeleted: onRemove == null ? null : () => onRemove!(entity),
+              deleteIcon: Icon(Icons.close, size: 14, color: p.text2),
+              backgroundColor: p.surface2,
+              side: BorderSide(color: p.border2),
+              shape: const StadiumBorder(),
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.compact,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+String _displayName(SearchResultUser entity) =>
+    entity.displayName.isEmpty ? entity.username : entity.displayName;
+
+Widget _avatar(SearchResultUser entity, double size) => CLAvatar(
+      id: entity.entityId,
+      entityId: entity.entityId,
+      name: _displayName(entity),
+      src: entity.profile,
+      size: size,
+      kind: entity.type,
+    );
+
+Widget _name(BuildContext context, SearchResultUser entity,
+    {bool compact = false}) {
+  final p = cl(context);
+  return Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Flexible(
+        child: Text(
+          _displayName(entity),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: p.text,
+            fontSize: compact ? CLType.caption : CLType.title,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+      ...clEntityMarkers(
+        context,
+        isVerified: entity.isVerified,
+        isPage: entity.isRealm,
+        isBot: entity.type == 'bot',
+        badgeSize: compact ? 12 : 14,
+        kindSize: compact ? 11 : 13,
+      ),
+    ],
+  );
+}
+
+class TagEntityPicker extends StatefulWidget {
   const TagEntityPicker({
     super.key,
     required this.selected,
     required this.onChanged,
     this.communityEntityId,
+    this.enabled = true,
   });
+
+  final String? communityEntityId;
+  final List<SearchResultUser> selected;
+  final ValueChanged<List<SearchResultUser>> onChanged;
+  final bool enabled;
 
   @override
   State<TagEntityPicker> createState() => _TagEntityPickerState();
 }
 
 class _TagEntityPickerState extends State<TagEntityPicker> {
-  final TextEditingController _controller = TextEditingController();
+  final _controller = TextEditingController();
   List<SearchResultUser> _results = const [];
   bool _searching = false;
-  bool _open = false;
   int _generation = 0;
 
   @override
@@ -200,26 +277,21 @@ class _TagEntityPickerState extends State<TagEntityPicker> {
     super.dispose();
   }
 
-  Future<void> _search(String query) async {
+  Future<void> _search(String input) async {
     final generation = ++_generation;
-    if (query.trim().isEmpty) {
-      setState(() {
-        _results = const [];
-        _searching = false;
-      });
-      return;
-    }
-    setState(() => _searching = true);
-    // The flat entity search - people, pages AND bots in one list, which is
-    // exactly what can be tagged. realmTypes stays at its "page" default: a
-    // server or a group chat is not a taggable subject.
-    final found = await SearchApi().searchEntitiesRequest(query.trim(),
-        types: "user,realm,bot", communityEntityId: widget.communityEntityId);
-    if (!mounted ||
-        generation != _generation ||
-        _controller.text.trim() != query.trim()) {
-      return;
-    }
+    final query = input.trim();
+    setState(() {
+      _results = const [];
+      _searching = query.isNotEmpty;
+    });
+    if (query.isEmpty) return;
+
+    final found = await SearchApi().searchEntitiesRequest(
+      query,
+      types: 'user,realm,bot',
+      communityEntityId: widget.communityEntityId,
+    );
+    if (!mounted || generation != _generation) return;
     setState(() {
       _results = found;
       _searching = false;
@@ -228,187 +300,74 @@ class _TagEntityPickerState extends State<TagEntityPicker> {
 
   void _toggle(SearchResultUser entity) {
     final next = [...widget.selected];
-    final index = next.indexWhere((e) => e.entityId == entity.entityId);
+    final index = next.indexWhere((item) => item.entityId == entity.entityId);
     if (index >= 0) {
       next.removeAt(index);
     } else {
       next.add(entity);
     }
     widget.onChanged(next);
-    setState(() {
-      _controller.clear();
-      _results = const [];
-    });
   }
 
   @override
   Widget build(BuildContext context) {
     final p = cl(context);
+    final enabled = widget.enabled;
+    final selectedIds = widget.selected.map((item) => item.entityId).toSet();
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        InkWell(
-          onTap: () => setState(() => _open = !_open),
-          borderRadius: BorderRadius.circular(CLRadii.sm),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Row(
-              children: [
-                Icon(Icons.person_add_alt, size: 17, color: p.brand),
-                const SizedBox(width: 6),
-                Expanded(
-                    child: Text(
-                  widget.selected.isEmpty
-                      ? "Tag people, pages or bots"
-                      : "Tagged ${widget.selected.length}",
-                  style: TextStyle(
-                    fontSize: CLType.label,
-                    fontWeight: FontWeight.w600,
-                    color: p.brand,
-                  ),
-                )),
-                Icon(_open ? Icons.expand_less : Icons.expand_more,
-                    size: 18, color: p.text3),
-              ],
+        const PostComposerHeading('Tags'),
+        const SizedBox(height: 10),
+        ExcludeFocus(
+          excluding: !enabled,
+          child: IgnorePointer(
+            ignoring: !enabled,
+            child: CLField(
+              icon: Icons.search,
+              placeholder: 'Search people, pages, or bots',
+              controller: _controller,
+              onChanged: _search,
             ),
           ),
         ),
-        if (widget.selected.isNotEmpty)
+        if (widget.selected.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          PostTagChips(
+              selected: widget.selected, onRemove: enabled ? _toggle : null),
+        ],
+        if (_searching)
           Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final entity in widget.selected)
-                  InkWell(
-                    onTap: () => _toggle(entity),
-                    borderRadius: BorderRadius.circular(CLRadii.pill),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: p.brandSoft,
-                        borderRadius: BorderRadius.circular(CLRadii.pill),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            entity.displayName.isEmpty
-                                ? entity.username
-                                : entity.displayName,
-                            style: TextStyle(
-                                fontSize: CLType.caption,
-                                fontWeight: FontWeight.w600,
-                                color: p.brand),
-                          ),
-                          const SizedBox(width: 4),
-                          Icon(Icons.close, size: 13, color: p.brand),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        if (_open) ...[
-          const SizedBox(height: 8),
-          CLField(
-            icon: Icons.search,
-            placeholder: "Search people and pages",
-            controller: _controller,
-            onChanged: _search,
-          ),
-          if (_searching)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 10),
-              child: Center(
-                child: SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2)),
+            padding: const EdgeInsets.only(top: 12),
+            child: Text('Searching…',
+                style: TextStyle(color: p.text2, fontSize: CLType.title)),
+          )
+        else if (_controller.text.trim().isNotEmpty) ...[
+          const SizedBox(height: 10),
+          if (_results.isEmpty)
+            Text('No matches',
+                style: TextStyle(color: p.text2, fontSize: CLType.title))
+          else
+            for (final entity in _results)
+              CheckboxListTile(
+                key: ValueKey('post-tag-result-${entity.entityId}'),
+                contentPadding: EdgeInsets.zero,
+                minTileHeight: 52,
+                minVerticalPadding: 6,
+                horizontalTitleGap: 10,
+                visualDensity: VisualDensity.standard,
+                dense: true,
+                controlAffinity: ListTileControlAffinity.trailing,
+                secondary: _avatar(entity, 35),
+                title: _name(context, entity),
+                subtitle: Text('@${entity.username}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: p.text2, fontSize: CLType.caption)),
+                value: selectedIds.contains(entity.entityId),
+                onChanged: enabled ? (_) => _toggle(entity) : null,
               ),
-            )
-          else if (_results.isNotEmpty)
-            ConstrainedBox(
-              // Capped: the sheet already holds a caption, a preview and the
-              // privacy row, so results scroll rather than push those away.
-              constraints: const BoxConstraints(maxHeight: 180),
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: _results.length,
-                itemBuilder: (context, index) {
-                  final entity = _results[index];
-                  final picked =
-                      widget.selected.any((e) => e.entityId == entity.entityId);
-                  return ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    // A dense ListTile still reserves 48px of height for a
-                    // Material list row, which around a 30px avatar and two
-                    // short lines of text leaves a visible band of nothing
-                    // between every result. The sheet caps this list at 180px,
-                    // so that dead space was costing roughly one visible row
-                    // out of every four.
-                    visualDensity: const VisualDensity(
-                        horizontal: 0, vertical: VisualDensity.minimumDensity),
-                    minVerticalPadding: 0,
-                    horizontalTitleGap: 10,
-                    leading: CLAvatar(
-                      id: entity.entityId,
-                      entityId: entity.entityId,
-                      name: entity.displayName,
-                      src: entity.profile,
-                      size: 30,
-                      kind: entity.type,
-                    ),
-                    // Badge and kind sit on the NAME, not on the handle -
-                    // the order every other entity row in the app uses (see
-                    // entity_row.dart): name, verified, page, bot. On the
-                    // handle line they read as marking the @handle, and the
-                    // verified badge was missing outright, so a verified page
-                    // was indistinguishable from an unverified one in the only
-                    // list where you pick which one to tag.
-                    title: Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            entity.displayName.isEmpty
-                                ? entity.username
-                                : entity.displayName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                fontSize: CLType.bodySm, color: p.text),
-                          ),
-                        ),
-                        ...clEntityMarkers(
-                          context,
-                          isVerified: entity.isVerified,
-                          isPage: entity.isRealm,
-                          isBot: entity.type == 'bot',
-                          badgeSize: 13,
-                          kindSize: 12,
-                        ),
-                      ],
-                    ),
-                    subtitle: Text("@${entity.username}",
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: CLType.caption, color: p.text3)),
-                    trailing: Icon(
-                      picked ? Icons.check_circle : Icons.add_circle_outline,
-                      size: 20,
-                      color: picked ? p.brand : p.text3,
-                    ),
-                    onTap: () => _toggle(entity),
-                  );
-                },
-              ),
-            ),
         ],
       ],
     );

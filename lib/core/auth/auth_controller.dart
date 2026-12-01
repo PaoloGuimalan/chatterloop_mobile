@@ -23,8 +23,11 @@ class AuthController extends ChangeNotifier {
   final Store<AppState> _store;
   late final StreamSubscription<AppState> _storeSubscription;
   CancelToken? _restoreAttempt;
+  bool _discardingSavedSession = false;
+  bool _disposed = false;
 
   AuthStatus status = AuthStatus.unknown;
+  bool get discardingSavedSession => _discardingSavedSession;
 
   void _onStoreChange(AppState state) {
     final authenticated = state.userAuth.auth;
@@ -41,10 +44,14 @@ class AuthController extends ChangeNotifier {
   }
 
   /// Runs at startup and when the user retries from the recovery screen.
-  Future<void> resolve() async {
-    if (_restoreAttempt != null) return;
+  Future<void> resolve({Future<bool> Function()? beforeRestore}) async {
+    if (_restoreAttempt != null || _discardingSavedSession) return;
     final attempt = _restoreAttempt = CancelToken();
     try {
+      if (beforeRestore != null) {
+        if (!await beforeRestore() || attempt.isCancelled) return;
+        if (status == AuthStatus.authenticated) return;
+      }
       await _restoreSession(attempt);
     } finally {
       _restoreAttempt = null;
@@ -107,12 +114,24 @@ class AuthController extends ChangeNotifier {
       await ApiClient.instance.readToken() == token && !attempt.isCancelled;
 
   Future<void> discardSavedSession() async {
+    if (_discardingSavedSession) return;
+    _discardingSavedSession = true;
     _restoreAttempt?.cancel();
-    await clearLocalSession(_store);
+    notifyListeners();
+    try {
+      await clearLocalSession(_store);
+    } finally {
+      _discardingSavedSession = false;
+      if (!_disposed) {
+        _onStoreChange(_store.state);
+        notifyListeners();
+      }
+    }
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _restoreAttempt?.cancel();
     _storeSubscription.cancel();
     super.dispose();

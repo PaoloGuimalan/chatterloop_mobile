@@ -8,6 +8,7 @@ import 'package:chatterloop_app/core/requests/api_client.dart';
 import 'package:chatterloop_app/core/requests/community_api.dart';
 import 'package:chatterloop_app/core/reusables/widgets/notification_row.dart';
 import 'package:chatterloop_app/core/ui/cl_alerts.dart';
+import 'package:chatterloop_app/core/ui/system_update_controller.dart';
 import 'package:chatterloop_app/core/utils/sse_events.dart';
 import 'package:chatterloop_app/models/notifications_models/community_notification_model.dart';
 import 'package:chatterloop_app/models/redux_models/dispatch_model.dart';
@@ -215,9 +216,11 @@ void main() {
       'app router matches stored community notification redirects as a pushed child',
       () {
     final auth = AuthController(appStore);
-    final router = buildAppRouter(auth);
-    addTearDown(router.dispose);
+    final updates = SystemUpdateController(fetch: () async => null);
+    final router = buildAppRouter(auth, updates);
     addTearDown(auth.dispose);
+    addTearDown(updates.dispose);
+    addTearDown(router.dispose);
     final match = router.configuration
         .findMatch(Uri.parse('/realm/club/manage/notifications'));
     expect(match.isError, isFalse);

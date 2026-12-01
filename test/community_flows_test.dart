@@ -247,12 +247,14 @@ void main() {
     ));
     await tester.tap(find.text('Open composer'));
     await tester.pumpAndSettle();
-    final destination = find.byWidgetPredicate((widget) =>
-        widget is Text &&
-        widget.textSpan?.toPlainText().startsWith('Post in ') == true);
-    expect(tester.widget<Text>(destination).style?.fontSize, CLType.label);
+    final destination = find.text(community.name);
+    expect(tester.widget<Text>(destination).style?.fontSize, CLType.caption);
+    expect(tester.getRect(destination).bottom,
+        lessThan(tester.getRect(find.byType(TextField).first).top));
     expect(tester.getRect(find.byType(TextField).first).bottom,
-        lessThan(tester.getRect(destination).top));
+        lessThan(tester.getRect(find.text('Post anonymously')).top));
+    expect(tester.getRect(find.text('Post anonymously')).bottom,
+        lessThan(tester.getRect(find.text('Write')).top));
     expect(tester.widget<Text>(find.text('Post anonymously')).style?.fontSize,
         CLType.label);
     await tester.tap(find.text('Post anonymously'));
@@ -426,13 +428,18 @@ void main() {
     await tester.tap(find.text('Share something with Photography Club…'));
     await tester.pumpAndSettle();
     expect(find.text('Post anonymously'), findsOneWidget);
-    expect(find.text('Only members of this community can see this post.'),
-        findsOneWidget);
+    expect(find.text('Members only'), findsOneWidget);
+    expect(
+        tester
+            .widget<InkWell>(
+                find.byKey(const ValueKey('post-composer-tab-audience')))
+            .onTap,
+        isNull);
     expect(find.text('Who can see this post?'), findsNothing);
     expect(find.widgetWithText(InputChip, 'Photography Club'), findsNothing);
     await tester.tap(find.text('Post anonymously'));
     await tester.pumpAndSettle();
-    expect(find.text('Anonymous member'), findsOneWidget);
+    expect(find.text('Anonymous member'), findsNWidgets(2));
   });
   test('anonymous typing projection discards identifying actor fields', () {
     final event = PostActivityEvent.fromFrame(jsonEncode({

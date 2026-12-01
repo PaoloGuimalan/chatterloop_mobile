@@ -5,7 +5,7 @@
 import 'package:chatterloop_app/core/requests/api_client.dart';
 import 'package:chatterloop_app/core/utils/app_version.dart';
 import 'package:chatterloop_app/core/utils/endpoints.dart';
-import 'package:flutter/foundation.dart';
+import 'package:dio/dio.dart';
 
 class SystemUpdateInfo {
   /// Required updates block the app; optional ones can be skipped.
@@ -44,28 +44,37 @@ class SystemUpdateApi {
   final _dio = ApiClient.userService.dio;
   final _endpoints = Endpoints();
 
-  /// The update to offer, or null.
-  ///
-  /// Null also when this build's own version could not be read, and on any
-  /// failure: an update check must never be what stands between someone and
-  /// the app, so it fails open.
+  /// Returns null when there is no managed update. Request and response
+  /// failures propagate so the caller can distinguish them from clearance.
   Future<SystemUpdateInfo?> check() async {
+    final platform = AppVersion.platform;
+    // The update service manages Android, iOS, and web releases.
+    if (!{'android', 'ios', 'web'}.contains(platform)) return null;
     await AppVersion.ensureLoaded();
-    if (AppVersion.build < 1) return null;
-    try {
-      final response = await _dio.get(
-        _endpoints.systemUpdate,
-        queryParameters: {
-          'platform': AppVersion.platform,
-          'build': AppVersion.build,
-        },
-      );
-      final data = response.data?['data'];
-      if (data is! Map) return null;
-      return SystemUpdateInfo.fromJson(Map<String, dynamic>.from(data));
-    } catch (e) {
-      if (kDebugMode) print("ERROR systemUpdate check: $e");
-      return null;
+    final build = AppVersion.build;
+    if (build < 1) throw StateError('Installed build is unavailable');
+    final response = await _dio.get(
+      _endpoints.systemUpdate,
+      queryParameters: {'platform': platform, 'build': build},
+      options: Options(
+        connectTimeout: const Duration(seconds: 10),
+        sendTimeout: const Duration(seconds: 10),
+        receiveTimeout: const Duration(seconds: 15),
+      ),
+    );
+    final body = response.data;
+    if (body is! Map || body['status'] != true || !body.containsKey('data')) {
+      throw const FormatException('Invalid update check response');
     }
+    final data = body['data'];
+    if (data == null) return null;
+    if (data is! Map || !{'optional', 'required'}.contains(data['severity'])) {
+      throw const FormatException('Invalid update release');
+    }
+    final update = SystemUpdateInfo.fromJson(Map<String, dynamic>.from(data));
+    if (update.build <= build || update.version.isEmpty) {
+      throw const FormatException('Invalid update version');
+    }
+    return update;
   }
 }

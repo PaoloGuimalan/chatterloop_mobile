@@ -1,9 +1,12 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
+import 'package:chatterloop_app/core/requests/api_client.dart';
 import 'package:chatterloop_app/core/requests/community_api.dart';
 import 'package:chatterloop_app/models/user_models/community_model.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:go_router/go_router.dart';
+import 'post_composer_screen.dart';
 import 'post_tagging.dart';
 
 bool communityDestinationAllowed(BuildContext context) {
@@ -24,73 +27,141 @@ bool communityDestinationAllowed(BuildContext context) {
   return segments.isEmpty || segments.first != 'bot';
 }
 
-/// A destination must admit every ordinary tag. The server repeats this check
-/// when publishing, since membership can change while the sheet is open.
-Future<Community?> pickCommunityDestination(BuildContext context,
-    {List<String> taggedEntityIds = const [], Community? privateSource}) async {
-  final choices = <Community>[];
-  var page = 1;
-  while (true) {
-    final result = await CommunityApi()
-        .discover(joined: true, page: page++, taggedEntityIds: taggedEntityIds);
-    choices.addAll(result.results.where((community) =>
-        community.isMember && community.capabilities.values["can_submit_posts"] != false &&
-        (privateSource == null ||
-            community.entityId == privateSource.entityId)));
-    if (!result.hasNext) break;
+class PostComposerDestination extends StatefulWidget {
+  const PostComposerDestination({
+    super.key,
+    required this.selected,
+    required this.taggedEntityIds,
+    required this.enabled,
+    required this.onChanged,
+    this.privateSource,
+  });
+
+  final Community? selected;
+  final List<String> taggedEntityIds;
+  final bool enabled;
+  final ValueChanged<Community?> onChanged;
+  final Community? privateSource;
+
+  @override
+  State<PostComposerDestination> createState() =>
+      _PostComposerDestinationState();
+}
+
+class _PostComposerDestinationState extends State<PostComposerDestination> {
+  Future<List<Community>>? _choices;
+  int _generation = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.privateSource == null) _choices = _discover();
+    communityChanges.addListener(_refresh);
   }
-  if (!context.mounted) return null;
-  final options = [
-    if (privateSource == null)
-      const Community(realmId: '', entityId: '', name: 'Your timeline'),
-    ...choices,
-  ];
-  return showModalBottomSheet<Community>(
-      context: context,
-      useRootNavigator: true,
-      backgroundColor: cl(context).surface,
-      builder: (context) => SafeArea(
-          child: ListView.separated(
-              shrinkWrap: true,
-              padding: const EdgeInsets.all(14),
-              itemCount: options.length + 1,
-              separatorBuilder: (_, __) => const SizedBox(height: 4),
-              itemBuilder: (context, index) {
-                if (index == 0) {
-                  return Padding(
-                      padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
-                      child: Text(
-                          taggedEntityIds.isEmpty
-                              ? 'Post in'
-                              : 'Post in · matching tagged members',
-                          style: const TextStyle(
-                              fontSize: CLType.title,
-                              fontWeight: FontWeight.w600)));
-                }
-                final choice = options[index - 1];
+
+  @override
+  void didUpdateWidget(covariant PostComposerDestination oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.privateSource == null &&
+        !listEquals(oldWidget.taggedEntityIds, widget.taggedEntityIds)) {
+      _choices = _discover();
+    }
+  }
+
+  @override
+  void dispose() {
+    communityChanges.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (widget.privateSource == null) {
+      final choices = _discover();
+      setState(() {
+        _choices = choices;
+      });
+    }
+  }
+
+  Future<List<Community>> _discover() async {
+    final generation = ++_generation;
+    final taggedEntityIds = widget.taggedEntityIds;
+    final token = await ApiClient.instance.readToken();
+    final api = CommunityApi(authToken: token);
+    final choices = <Community>[];
+    var page = 1;
+    do {
+      final result = await api.discover(
+          joined: true, page: page++, taggedEntityIds: taggedEntityIds);
+      choices.addAll(result.results.where((community) =>
+          community.isMember &&
+          community.capabilities.values['can_submit_posts'] != false));
+      if (!result.hasNext) break;
+    } while (mounted && generation == _generation);
+    return choices;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = cl(context);
+    final source = widget.privateSource;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const PostComposerHeading('Post in'),
+        const SizedBox(height: 10),
+        if (source != null)
+          _communityChoice(source, fixed: true)
+        else ...[
+          PostComposerChoice(
+            title: 'Your timeline',
+            subtitle: 'Post to your profile',
+            icon: Icons.home_outlined,
+            selected: widget.selected == null,
+            onTap: widget.enabled ? () => widget.onChanged(null) : null,
+          ),
+          FutureBuilder<List<Community>>(
+            future: _choices,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text('Loading communities…',
+                      style: TextStyle(color: p.text2, fontSize: CLType.body)),
+                );
+              }
+              if (snapshot.hasError) {
                 return ListTile(
-                    minLeadingWidth: 20,
-                    minTileHeight: 52,
-                    minVerticalPadding: 4,
-                    horizontalTitleGap: 10,
-                    visualDensity: VisualDensity.compact,
-                    leading: Icon(
-                        choice.entityId.isEmpty
-                            ? Icons.home_outlined
-                            : Icons.groups_outlined,
-                        size: 20,
-                        color: cl(context).brand),
-                    title: Text(choice.name,
-                        style: const TextStyle(fontSize: CLType.label)),
-                    subtitle: Text(
-                        choice.entityId.isEmpty
-                            ? 'Personal timeline'
-                            : choice.isPrivate
-                                ? 'Private community'
-                                : 'Public community',
-                        style: TextStyle(
-                            fontSize: CLType.caption,
-                            color: cl(context).text2)),
-                    onTap: () => Navigator.pop(context, choice));
-              })));
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Couldn’t load your communities.'),
+                  trailing: TextButton(
+                    onPressed: widget.enabled ? _refresh : null,
+                    child: const Text('Retry'),
+                  ),
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final community in snapshot.requireData)
+                    _communityChoice(community),
+                ],
+              );
+            },
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _communityChoice(Community community, {bool fixed = false}) =>
+      PostComposerChoice(
+        title: community.name,
+        subtitle:
+            community.isPrivate ? 'Private community' : 'Public community',
+        icon: Icons.groups_outlined,
+        selected: widget.selected?.entityId == community.entityId,
+        onTap:
+            widget.enabled && !fixed ? () => widget.onChanged(community) : null,
+      );
 }

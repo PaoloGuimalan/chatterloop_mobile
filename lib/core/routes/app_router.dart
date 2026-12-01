@@ -13,6 +13,7 @@ import 'package:chatterloop_app/core/auth/auth_controller.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
+import 'package:chatterloop_app/core/ui/system_update_controller.dart';
 import 'package:chatterloop_app/models/call_models/incoming_call_alert_model.dart';
 import 'package:chatterloop_app/views/auth/login_view.dart';
 import 'package:chatterloop_app/views/diary/diary_compose_view.dart';
@@ -202,10 +203,11 @@ class CLPageRoute extends PageRoute<void> {
 GoRouter? _appRouter;
 GoRouter get appRouter => _appRouter!;
 
-GoRouter buildAppRouter(AuthController authController) {
+GoRouter buildAppRouter(
+    AuthController authController, SystemUpdateController updateController) {
   final router = GoRouter(
     initialLocation: '/splash',
-    refreshListenable: authController,
+    refreshListenable: Listenable.merge([authController, updateController]),
     // The app had no errorBuilder, so an unmatched location fell through to
     // go_router default screen - which says "page not found" without saying
     // WHICH path, and that is the one fact needed to fix it. This one names the
@@ -249,6 +251,14 @@ GoRouter buildAppRouter(AuthController authController) {
     },
     redirect: (context, state) {
       final path = state.matchedLocation;
+      final updateStatus = updateController.status;
+      if (updateStatus == SystemUpdateStatus.required) {
+        return path == '/splash' ? null : '/splash';
+      }
+      if (authController.discardingSavedSession &&
+          authController.status != AuthStatus.unauthenticated) {
+        return path == '/session-recovery' ? null : '/session-recovery';
+      }
       switch (authController.status) {
         case AuthStatus.unknown:
           return path == '/splash' ? null : '/splash';
@@ -260,6 +270,12 @@ GoRouter buildAppRouter(AuthController authController) {
           // as a public path here.
           return path == '/login' || path == '/signup' ? null : '/login';
         case AuthStatus.authenticated:
+          if (updateStatus == SystemUpdateStatus.unchecked) {
+            return path == '/splash' ? null : '/splash';
+          }
+          if (updateStatus == SystemUpdateStatus.unavailable) {
+            return path == '/session-recovery' ? null : '/session-recovery';
+          }
           final user = appStore.state.userAuth.user;
           // Gate order mirrors webapp's App.tsx: an unverified email is sent
           // to /verify-email; a verified-but-incomplete account (missing
@@ -292,7 +308,8 @@ GoRouter buildAppRouter(AuthController authController) {
         pageBuilder: (c, s) => _clPage(
           s,
           SessionRecoveryScreen(
-            onRetry: authController.resolve,
+            onRetry: () =>
+                authController.resolve(beforeRestore: updateController.check),
             onLogout: authController.discardSavedSession,
           ),
         ),

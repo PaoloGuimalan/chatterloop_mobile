@@ -10,15 +10,20 @@ import 'dart:math' as math;
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/requests/system_update_api.dart';
+import 'package:chatterloop_app/core/ui/system_update_controller.dart';
 import 'package:chatterloop_app/core/utils/app_version.dart';
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class SystemUpdateHost extends StatefulWidget {
+  final SystemUpdateController controller;
   final Widget child;
 
-  const SystemUpdateHost({super.key, required this.child});
+  const SystemUpdateHost({
+    super.key,
+    required this.controller,
+    required this.child,
+  });
 
   @override
   State<SystemUpdateHost> createState() => _SystemUpdateHostState();
@@ -26,23 +31,11 @@ class SystemUpdateHost extends StatefulWidget {
 
 class _SystemUpdateHostState extends State<SystemUpdateHost>
     with WidgetsBindingObserver {
-  /// The build whose optional update was skipped. By build, so the same
-  /// release does not come back every launch while a newer one still does.
-  static const _skippedBuildKey = 'system_update_skipped_build';
-
-  /// How long coming back to the app waits before asking again. A required
-  /// release has to reach someone who leaves the app in the background for
-  /// days, but not every switch back needs a request.
-  static const _recheckAfter = Duration(minutes: 30);
-
-  SystemUpdateInfo? _update;
-  DateTime? _lastCheck;
-
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _check();
+    widget.controller.check();
   }
 
   @override
@@ -53,33 +46,7 @@ class _SystemUpdateHostState extends State<SystemUpdateHost>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) return;
-    final last = _lastCheck;
-    if (last != null && DateTime.now().difference(last) < _recheckAfter) {
-      return;
-    }
-    _check();
-  }
-
-  Future<void> _check() async {
-    _lastCheck = DateTime.now();
-    final update = await SystemUpdateApi().check();
-    // Null means "nothing to offer" OR "could not ask" - so it never clears
-    // what is already showing. Going offline must not be a way past a
-    // required update; a restart (which updating is) asks afresh anyway.
-    if (update == null || !mounted) return;
-    if (!update.required) {
-      final prefs = await SharedPreferences.getInstance();
-      if (prefs.getInt(_skippedBuildKey) == update.build) return;
-    }
-    if (!mounted) return;
-    setState(() => _update = update);
-  }
-
-  Future<void> _skip(SystemUpdateInfo update) async {
-    setState(() => _update = null);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_skippedBuildKey, update.build);
+    if (state == AppLifecycleState.resumed) widget.controller.checkOnResume();
   }
 
   Future<void> _openStore(SystemUpdateInfo update) async {
@@ -98,19 +65,26 @@ class _SystemUpdateHostState extends State<SystemUpdateHost>
 
   @override
   Widget build(BuildContext context) {
-    final update = _update;
-    return Stack(
-      children: [
-        widget.child,
-        if (update != null)
-          Positioned.fill(
-            child: _SystemUpdateScreen(
-              update: update,
-              onUpdate: () => _openStore(update),
-              onSkip: update.required ? null : () => _skip(update),
-            ),
-          ),
-      ],
+    return ListenableBuilder(
+      listenable: widget.controller,
+      child: widget.child,
+      builder: (context, child) {
+        final update = widget.controller.update;
+        return Stack(
+          children: [
+            child!,
+            if (update != null)
+              Positioned.fill(
+                child: _SystemUpdateScreen(
+                  update: update,
+                  onUpdate: () => _openStore(update),
+                  onSkip:
+                      update.required ? null : widget.controller.skipOptional,
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }

@@ -16,6 +16,7 @@ import 'package:chatterloop_app/core/notifications/push_notification_service.dar
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/routes/app_router.dart';
 import 'package:chatterloop_app/core/ui/cl_alerts.dart';
+import 'package:chatterloop_app/core/ui/system_update_controller.dart';
 import 'package:chatterloop_app/core/ui/system_update_host.dart';
 import 'package:chatterloop_app/core/utils/endpoints.dart';
 import 'package:chatterloop_app/core/utils/upload_limits.dart';
@@ -125,6 +126,7 @@ class MyApp extends StatefulWidget {
 
 class _MyAppState extends State<MyApp> {
   late final AuthController _authController;
+  final _updateController = SystemUpdateController();
   late final GoRouter _router;
   final ThemeController _themeController = ThemeController();
 
@@ -153,7 +155,7 @@ class _MyAppState extends State<MyApp> {
     // tray. It now follows the theme, from the AnnotatedRegion in build() and
     // from AppBarTheme.systemOverlayStyle; see clSystemOverlayStyle.
     _authController = AuthController(appStore);
-    _router = buildAppRouter(_authController);
+    _router = buildAppRouter(_authController, _updateController);
     realmAccessRecovery.readToken = ApiClient.instance.readToken;
     realmAccessRecovery.switchBack =
         (token) => EntityApi().switchBackRequest(expectedToken: token);
@@ -180,7 +182,9 @@ class _MyAppState extends State<MyApp> {
 
   @override
   void dispose() {
+    _router.dispose();
     _authController.dispose();
+    _updateController.dispose();
     super.dispose();
   }
 
@@ -229,6 +233,7 @@ class _MyAppState extends State<MyApp> {
                     EditableTextTapOutsideIntent: _UnfocusOnTapOutside(),
                   },
                   child: SystemUpdateHost(
+                    controller: _updateController,
                     child: CLAlertHost(
                       child: CallOverlayHost(
                         child: child ?? const SizedBox.shrink(),

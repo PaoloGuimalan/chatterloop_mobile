@@ -106,7 +106,7 @@ void main() {
     });
     expect(upload.started, true);
     tester.state<NavigatorState>(find.byType(Navigator)).pop();
-    await tester.pumpAndSettle();
+    // The completion can arrive before the route's exit animation finishes.
     upload.result.complete((
       url: '/uploaded.png',
       mediaType: 'image/png',

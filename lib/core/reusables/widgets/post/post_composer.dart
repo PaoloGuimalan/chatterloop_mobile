@@ -1,6 +1,5 @@
-import 'package:chatterloop_app/core/reusables/widgets/community_identity_toggle.dart';
 // Creating a post: the inline trigger card that sits above a profile's feed,
-// and the sheet it opens. Flutter counterpart of webapp's PostsContainer
+// and the composer it opens. Flutter counterpart of webapp's PostsContainer
 // composer row + NewPostModal.
 //
 // WHO SEES THE TRIGGER is the caller's call, and the two profile screens differ:
@@ -12,22 +11,21 @@ import 'package:chatterloop_app/core/reusables/widgets/community_identity_toggle
 // someone's profile is not "posting to their wall": there is no such thing
 // server-side. It creates a post of YOUR own that TAGS them, which is exactly
 // what web does by seeding NewPostModal's taggedEntities with the profile owner
-// when `isViewingOtherProfile`. So the sheet takes an optional [autoTag] and
+// when `isViewingOtherProfile`. The composer takes an optional [autoTag] and
 // pre-selects it - removable like any other tag, and the picker stays fully
 // usable either way. Opened from your own profile, or anywhere else, it starts
 // empty.
 
-import 'dart:io';
 import 'package:chatterloop_app/core/requests/community_api.dart';
 import 'package:chatterloop_app/core/requests/api_client.dart';
 import 'package:chatterloop_app/models/user_models/community_model.dart';
 
-import 'package:chatterloop_app/core/design/rails.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/requests/newsfeed_api.dart';
 import 'package:chatterloop_app/core/requests/profile_api.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_composer_screen.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_tagging.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/community_destination_picker.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post_video_widget.dart';
@@ -38,15 +36,6 @@ import 'package:chatterloop_app/core/ui/cl_alerts.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:go_router/go_router.dart';
-
-/// Same three values web's composer sends as `privacy.status`. "custom" is
-/// deliberately absent on both clients: the backend supports it but it needs an
-/// allow-list picker that doesn't exist.
-const List<(String, String, IconData)> _kPrivacyOptions = [
-  ('public', 'Public', Icons.public),
-  ('connections', 'Contacts only', Icons.group),
-  ('private', 'Only me', Icons.lock_outline),
-];
 
 /// What the composer is being used for.
 ///
@@ -70,7 +59,7 @@ extension ComposerModeX on ComposerMode {
         ComposerMode.coverPhoto => 'cover_photo',
       };
 
-  String get sheetTitle => switch (this) {
+  String get title => switch (this) {
         ComposerMode.post => 'Create a post',
         ComposerMode.profilePhoto => 'Change profile picture',
         ComposerMode.coverPhoto => 'Change cover photo',
@@ -80,28 +69,18 @@ extension ComposerModeX on ComposerMode {
         ComposerMode.post => 'Post',
         _ => 'Save',
       };
-
-  String get captionHint => switch (this) {
-        ComposerMode.post => 'Type your caption',
-        _ => 'Say something about it (optional)',
-      };
 }
 
 /// The icon for a post's privacy status, or null when there is nothing worth
 /// showing.
 ///
-/// Reads from the same table the composer's chips are built from, so the icon
-/// on a post always matches the one you picked when you published it - the two
-/// drifting apart would be worse than showing nothing.
 IconData? postPrivacyIcon(String status) {
-  for (final option in _kPrivacyOptions) {
-    if (option.$1 == status) return option.$3;
-  }
+  if (status == 'connections') return Icons.group;
   // "custom" is a real server value with no composer chip yet (it needs an
   // allow-list picker). It IS restricted, so it gets the closest honest icon
   // rather than falling through to nothing.
   if (status == 'custom') return Icons.groups_outlined;
-  return null;
+  return composerAudienceIcon(status);
 }
 
 /// Whether [entityId] is the identity you are currently posting AS.
@@ -125,7 +104,7 @@ bool isActingEntity(String entityId) =>
 ///
 /// A private profile defaults to contacts-only, which is what the server would
 /// apply anyway when the field is absent (post_visibility.default_privacy_status_for) -
-/// mirrored here so the sheet shows what will actually happen instead of
+/// mirrored here so the composer shows what will actually happen instead of
 /// claiming "Public" and being overridden. Posting AS A PAGE always starts
 /// public: profile privacy is a person-level setting and a realm has none.
 String defaultPostPrivacy() {
@@ -134,7 +113,7 @@ String defaultPostPrivacy() {
   return user.isPrivate && !actingAsRealm ? 'connections' : 'public';
 }
 
-/// Opens the composer. Resolves true once a post has been created.
+/// Opens the full-screen composer. Resolves true once a post has been created.
 Future<bool> showCreatePostSheet(
   BuildContext context, {
   /// Pre-selected tag - the profile being visited. Null on your own profile
@@ -149,30 +128,13 @@ Future<bool> showCreatePostSheet(
   /// Normal post, or an avatar/cover change - see [ComposerMode].
   ComposerMode mode = ComposerMode.post,
 }) async {
-  final p = cl(context);
-  final result = await showModalBottomSheet<bool>(
-    context: context,
-    useRootNavigator: true,
-    isScrollControlled: true,
-    backgroundColor: p.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(CLRadii.lg)),
-    ),
-    builder: (sheetContext) => Padding(
-      // Lifts the sheet above the keyboard once you tap into the caption.
-      // The field no longer autofocuses, so this is for what you choose to do
-      // rather than for how the sheet arrives.
-      padding: EdgeInsets.only(
-          bottom: MediaQuery.of(sheetContext).viewInsets.bottom),
-      child: _CreatePostSheet(
+  FocusManager.instance.primaryFocus?.unfocus();
+  final result = await Navigator.of(context, rootNavigator: true).push<bool>(
+    MaterialPageRoute(
+      builder: (_) => _CreatePostScreen(
         autoTag: autoTag,
         community: community,
         profileApi: profileApi,
-        // NOT forced on for the avatar/cover modes. Opening the system picker
-        // the instant the sheet appears takes the decision away - you land in
-        // the gallery before you have seen the sheet, and backing out of it
-        // leaves you staring at an empty modal wondering what happened. The
-        // "Choose a photo" button is one tap and it is yours to make.
         withMedia: withMedia,
         mode: mode,
       ),
@@ -205,14 +167,14 @@ class PendingMedia {
   String get mediaType => isVideo ? 'video' : 'image';
 }
 
-class _CreatePostSheet extends StatefulWidget {
+class _CreatePostScreen extends StatefulWidget {
   final SearchResultUser? autoTag;
   final Community? community;
   final ProfileApi? profileApi;
   final bool withMedia;
   final ComposerMode mode;
 
-  const _CreatePostSheet({
+  const _CreatePostScreen({
     this.autoTag,
     this.community,
     this.profileApi,
@@ -221,10 +183,10 @@ class _CreatePostSheet extends StatefulWidget {
   });
 
   @override
-  State<_CreatePostSheet> createState() => _CreatePostSheetState();
+  State<_CreatePostScreen> createState() => _CreatePostScreenState();
 }
 
-class _CreatePostSheetState extends State<_CreatePostSheet> {
+class _CreatePostScreenState extends State<_CreatePostScreen> {
   final TextEditingController _caption = TextEditingController();
   final List<PendingMedia> _media = [];
 
@@ -233,17 +195,24 @@ class _CreatePostSheetState extends State<_CreatePostSheet> {
   late String _privacy = defaultPostPrivacy();
 
   bool _posting = false;
+  bool _pickingMedia = false;
   late Community? _community = widget.community;
   bool _anonymous = false;
-  final _actor = appStore.state.userAuth.user.entityId;
+  final _author = appStore.state.userAuth.user;
   int _submissionEpoch = 0;
   bool _accessBlocked = false;
 
-  bool _canSubmit(int epoch) =>
-      mounted &&
-      !_accessBlocked &&
-      epoch == _submissionEpoch &&
-      _actor == appStore.state.userAuth.user.entityId;
+  bool _canSubmit(int epoch) {
+    if (!mounted ||
+        ModalRoute.of(context)?.isActive != true ||
+        _accessBlocked ||
+        epoch != _submissionEpoch) {
+      return false;
+    }
+    if (_author.entityId == appStore.state.userAuth.user.entityId) return true;
+    finishPostComposer(context, false);
+    return false;
+  }
 
   void _accessChanged() {
     if (_community == null) return;
@@ -255,32 +224,23 @@ class _CreatePostSheetState extends State<_CreatePostSheet> {
     });
   }
 
-  Future<void> _pickDestination() async {
+  void _setDestination(Community? destination) {
     if (_posting || widget.autoTag != null) return;
-    try {
-      final result = await pickCommunityDestination(context,
-          taggedEntityIds: _tagged.map((entity) => entity.entityId).toList());
-      if (!mounted ||
-          result == null ||
-          _actor != appStore.state.userAuth.user.entityId) {
-        return;
-      }
-      setState(() {
-        _community = result.entityId.isEmpty ? null : result;
-        _anonymous = false;
-      });
-    } catch (error) {
-      if (mounted) {
-        CLAlerts.requestError(error,
-            fallback: 'Could not load your communities.');
-      }
+    if (_author.entityId != appStore.state.userAuth.user.entityId ||
+        destination?.entityId == _community?.entityId) {
+      return;
     }
+    setState(() {
+      _community = destination;
+      _anonymous = false;
+    });
   }
 
   /// What the progress line says while a post is going out. Uploads run one
   /// file at a time, so on a slow connection this is the difference between
   /// "it's working" and "it's stuck".
   String _progress = '';
+  double? _uploadProgress;
 
   @override
   void initState() {
@@ -288,8 +248,10 @@ class _CreatePostSheetState extends State<_CreatePostSheet> {
     communityChanges.addListener(_accessChanged);
     if (widget.withMedia) {
       // After the first frame: the picker is a platform channel, and firing it
-      // during build races the sheet's own open animation.
-      WidgetsBinding.instance.addPostFrameCallback((_) => _pickMedia());
+      // during build races the opening route's transition.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _pickMedia();
+      });
     }
   }
 
@@ -302,49 +264,53 @@ class _CreatePostSheetState extends State<_CreatePostSheet> {
   }
 
   Future<void> _pickMedia() async {
-    final mode = widget.mode;
-    // The phone's gallery (Android's photo picker), not the file manager - a
-    // post is photos and videos, browsed the way the camera roll shows them.
-    final picker = ImagePicker();
-    final List<XFile> picked;
+    if (_pickingMedia || _posting) return;
+    setState(() => _pickingMedia = true);
+    final rejected = <String>[];
     try {
-      if (mode.isMedia) {
-        // An avatar or cover is ONE image - a video can't be either, and a
-        // second file has nowhere to go.
+      final picker = ImagePicker();
+      final List<XFile> picked;
+      if (widget.mode.isMedia) {
         final image = await picker.pickImage(source: ImageSource.gallery);
         picked = [if (image != null) image];
       } else {
         picked = await picker.pickMultipleMedia();
       }
+      final additions = <PendingMedia>[];
+      final paths = _media.map((item) => item.path).toSet();
+      for (final file in picked) {
+        final size = await file.length();
+        if (size > UploadLimits.of(UploadFeature.postMedia).maxBytes) {
+          rejected.add(file.name);
+          continue;
+        }
+        if (!paths.add(file.path)) continue;
+        additions.add(PendingMedia(
+            path: file.path,
+            name: file.name,
+            size: size,
+            mimeType: file.mimeType));
+      }
+      if (!mounted ||
+          _author.entityId != appStore.state.userAuth.user.entityId) {
+        return;
+      }
+      if (additions.isNotEmpty) {
+        setState(() {
+          if (widget.mode.isMedia) _media.clear();
+          _media.addAll(additions);
+        });
+      }
+      if (rejected.isNotEmpty) {
+        _toast(
+          'Skipped ${rejected.length} file(s) over ${UploadLimits.of(UploadFeature.postMedia).label}',
+          type: CLAlertType.warning,
+        );
+      }
     } catch (_) {
       if (mounted) _toast("Couldn't open your gallery");
-      return;
-    }
-    if (picked.isEmpty || !mounted) return;
-
-    final rejected = <String>[];
-    for (final file in picked) {
-      final path = file.path;
-      final size = await File(path).length();
-      if (size > UploadLimits.of(UploadFeature.postMedia).maxBytes) {
-        rejected.add(file.name);
-        continue;
-      }
-      if (_media.any((existing) => existing.path == path)) continue;
-      // Picking again in a media mode REPLACES rather than appends: there is
-      // only ever one avatar.
-      if (widget.mode.isMedia) _media.clear();
-      _media.add(PendingMedia(
-          path: path, name: file.name, size: size, mimeType: file.mimeType));
-      if (widget.mode.isMedia) break;
-    }
-    if (!mounted) return;
-
-    setState(() {});
-    if (rejected.isNotEmpty) {
-      _toast(
-          "Skipped ${rejected.length} file(s) over ${UploadLimits.of(UploadFeature.postMedia).label}",
-          type: CLAlertType.warning);
+    } finally {
+      if (mounted) setState(() => _pickingMedia = false);
     }
   }
 
@@ -362,14 +328,16 @@ class _CreatePostSheetState extends State<_CreatePostSheet> {
       _toast("Write a caption or add a photo first", type: CLAlertType.warning);
       return;
     }
-    if (_posting || _accessBlocked) return;
+    if (_posting || _pickingMedia || _accessBlocked) return;
+    FocusManager.instance.primaryFocus?.unfocus();
     final submissionEpoch = _submissionEpoch;
     setState(() {
       _posting = true;
       _progress = 'Checking membership…';
+      _uploadProgress = null;
     });
-    if (_actor != appStore.state.userAuth.user.entityId) {
-      Navigator.of(context).pop(false);
+    if (_author.entityId != appStore.state.userAuth.user.entityId) {
+      finishPostComposer(context, false);
       return;
     }
     final token = await ApiClient.instance.readToken();
@@ -379,14 +347,15 @@ class _CreatePostSheetState extends State<_CreatePostSheet> {
         final current =
             await CommunityApi(authToken: token).detail(_community!.realmId);
         if (!_canSubmit(submissionEpoch)) return;
-        if (!current.isMember || current.capabilities.values["can_submit_posts"] == false ||
-            _actor != appStore.state.userAuth.user.entityId) {
+        if (!current.isMember ||
+            current.capabilities.values["can_submit_posts"] == false ||
+            _author.entityId != appStore.state.userAuth.user.entityId) {
           if (!mounted) return;
-          Navigator.of(context).pop(false);
+          finishPostComposer(context, false);
           return;
         }
       } catch (_) {
-        if (mounted) Navigator.of(context).pop(false);
+        if (mounted) finishPostComposer(context, false);
         return;
       }
     }
@@ -405,7 +374,10 @@ class _CreatePostSheetState extends State<_CreatePostSheet> {
       if (!_canSubmit(submissionEpoch)) return;
       final pending = _media[i];
       if (mounted) {
-        setState(() => _progress = 'Uploading ${i + 1} of ${_media.length}…');
+        setState(() {
+          _progress = 'Uploading ${i + 1} of ${_media.length} attachments';
+          _uploadProgress = null;
+        });
       }
       final result =
           await (widget.profileApi ?? ProfileApi()).uploadMediaRequest(
@@ -413,6 +385,11 @@ class _CreatePostSheetState extends State<_CreatePostSheet> {
         pending.mediaType,
         action: 'post',
         authToken: token,
+        onProgress: (value) {
+          if (_canSubmit(submissionEpoch)) {
+            setState(() => _uploadProgress = value.clamp(0.0, 1.0).toDouble());
+          }
+        },
         context: _community == null
             ? null
             : {
@@ -438,7 +415,10 @@ class _CreatePostSheetState extends State<_CreatePostSheet> {
     }
 
     if (!_canSubmit(submissionEpoch)) return;
-    setState(() => _progress = 'Posting…');
+    setState(() {
+      _progress = 'Posting…';
+      _uploadProgress = null;
+    });
 
     final ok = await NewsfeedApi(authToken: token).createPostRequest(
       caption: caption,
@@ -456,7 +436,7 @@ class _CreatePostSheetState extends State<_CreatePostSheet> {
       // What turns this from "a photo post" into an account update.
       contentType: widget.mode.contentType,
     );
-    if (!mounted) return;
+    if (!mounted || ModalRoute.of(context)?.isActive != true) return;
 
     if (!ok) {
       setState(() {
@@ -466,305 +446,171 @@ class _CreatePostSheetState extends State<_CreatePostSheet> {
       // Already reported by the request (reportedAction).
       return;
     }
-    Navigator.of(context).pop(true);
+    finishPostComposer(context, true);
+  }
+
+  void _removeTag(SearchResultUser entity) {
+    setState(() => _tagged =
+        _tagged.where((item) => item.entityId != entity.entityId).toList());
   }
 
   @override
   Widget build(BuildContext context) {
     final p = cl(context);
-
-    // No SafeArea around this: it would inset the content and then the 16
-    // below would sit on top of the inset, which is the empty band at the
-    // bottom of the sheet. clSheetBottomGap takes the larger of the two.
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-          16, 12, 16, clSheetBottomGap(context, minimum: 16, extra: 8)),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+    final photoMode = widget.mode.isMedia;
+    final canPost = !_accessBlocked &&
+        !_pickingMedia &&
+        (_media.isNotEmpty || (!photoMode && _caption.text.trim().isNotEmpty));
+    return PostComposerScreen(
+      title: widget.mode.title,
+      submitLabel: _posting ? 'Posting…' : widget.mode.submitLabel,
+      author: _author,
+      privacy: _privacy,
+      community: _community,
+      anonymous: _anonymous,
+      showDestinationSummary: !photoMode,
+      onAnonymousChanged: (value) => setState(() => _anonymous = value),
+      busy: _posting,
+      status: _posting ? _progress : null,
+      progress: _uploadProgress,
+      notice: _accessBlocked
+          ? 'Community access changed. Reopen the composer to continue.'
+          : null,
+      onSubmit: canPost ? _post : null,
+      onAudienceChanged: (value) => setState(() => _privacy = value),
+      destination: photoMode || widget.autoTag != null
+          ? null
+          : PostComposerDestination(
+              selected: _community,
+              taggedEntityIds:
+                  _tagged.map((entity) => entity.entityId).toList(),
+              enabled: !_posting,
+              onChanged: _setDestination,
+            ),
+      tags: photoMode
+          ? null
+          : TagEntityPicker(
+              communityEntityId: _community?.entityId,
+              selected: _tagged,
+              enabled: !_posting,
+              onChanged: (value) => setState(() => _tagged = value),
+            ),
+      tagCount: _tagged.length,
+      write: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Center(
-            child: Container(
-              width: 38,
-              height: 4,
-              decoration: BoxDecoration(
-                color: p.border2,
-                borderRadius: BorderRadius.circular(CLRadii.pill),
+          if (photoMode) ...[
+            if (_media.isNotEmpty) ...[
+              _profileMediaPreview(context),
+              const SizedBox(height: 10),
+            ],
+            Align(
+              alignment: Alignment.centerLeft,
+              child: IntrinsicWidth(
+                child: CLBtn(
+                  label: _media.isEmpty ? 'Choose a photo' : 'Change photo',
+                  variant: CLBtnVariant.outline,
+                  iconL: Icons.add_photo_alternate_outlined,
+                  onPressed: _posting || _pickingMedia ? null : _pickMedia,
+                ),
               ),
             ),
+            const SizedBox(height: 16),
+          ],
+          PostComposerCaption(
+            controller: _caption,
+            optional: photoMode,
+            enabled: !_posting,
+            onChanged: (_) => setState(() {}),
           ),
-          const SizedBox(height: 14),
-          Text(
-            widget.mode.sheetTitle,
-            style: TextStyle(
-              fontSize: CLType.sectionTitle,
-              fontWeight: FontWeight.w700,
-              color: p.text,
-            ),
-          ),
-          const SizedBox(height: 12),
-          // Everything above the action row scrolls: the caption grows, the
-          // media list grows, and the tag picker opens a results list under
-          // itself - any of which would otherwise push Post off the screen.
-          Flexible(
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  TextField(
-                    controller: _caption,
-                    minLines: 3,
-                    maxLines: 8,
-                    // Never. The sheet opening and the keyboard coming up at
-                    // the same time is two animations fighting over the same
-                    // space - the sheet arrives already covered, and half of
-                    // what you opened it for (attachments, tagging, privacy)
-                    // is off screen before you have looked at it. Tapping the
-                    // field is one deliberate tap and it is yours to make.
-                    autofocus: false,
-                    enabled: !_posting,
-                    textCapitalization: TextCapitalization.sentences,
-                    style: TextStyle(color: p.text, fontSize: CLType.title),
-                    decoration: InputDecoration(
-                      hintText: widget.mode.captionHint,
-                      hintStyle: TextStyle(color: p.text3),
-                      filled: true,
-                      fillColor: p.input,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(CLRadii.md),
-                        borderSide: BorderSide(color: p.border),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(CLRadii.md),
-                        borderSide: BorderSide(color: p.border),
-                      ),
-                    ),
-                  ),
-                  if (!widget.mode.isMedia && widget.autoTag == null) ...[
-                    const SizedBox(height: 8),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(CLRadii.sm),
-                      onTap: _posting ? null : _pickDestination,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Row(children: [
-                          Icon(
-                              _community == null
-                                  ? Icons.home_outlined
-                                  : Icons.groups_outlined,
-                              size: 18,
-                              color: p.brand),
-                          const SizedBox(width: 8),
-                          Expanded(
-                              child: Text.rich(
-                            TextSpan(children: [
-                              TextSpan(
-                                  text: 'Post in ',
-                                  style: TextStyle(color: p.text2)),
-                              TextSpan(
-                                  text: _community?.name ?? 'Your timeline',
-                                  style: TextStyle(
-                                      color: p.text,
-                                      fontWeight: FontWeight.w600)),
-                            ]),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: CLType.label),
-                          )),
-                          const SizedBox(width: 8),
-                          Icon(Icons.expand_more, size: 18, color: p.text3),
-                        ]),
-                      ),
-                    ),
-                    if (_community != null)
-                      CommunityIdentityToggle(
-                        compact: true,
-                        title: 'Post anonymously',
-                        subtitle:
-                            _anonymous ? 'Anonymous member' : 'My profile',
-                        value: _anonymous,
-                        onChanged: _posting
-                            ? null
-                            : (value) => setState(() => _anonymous = value),
-                      ),
-                    const SizedBox(height: 8),
-                  ],
-                  // A media mode shows the ONE picked image at full width -
-                  // you are choosing your own face or banner, and a 96px
-                  // thumbnail is not enough to judge that by. Everything else
-                  // keeps the scrolling rail.
-                  if (widget.mode.isMedia && _media.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(CLRadii.md),
-                      child: Stack(
-                        children: [
-                          // Cover for an avatar (it lands in a circle),
-                          // 3:1 for a cover photo - roughly the shape the
-                          // profile header will crop it to, so what you see
-                          // here is what you get there.
-                          AspectRatio(
-                            aspectRatio: widget.mode == ComposerMode.coverPhoto
-                                ? 3 / 1
-                                : 1,
-                            child: CLNetworkImage(
-                              src: _media.first.path,
-                              isLocal: true,
-                              fit: BoxFit.cover,
-                              width: double.infinity,
-                              errorBuilder: (_) => Container(
-                                color: p.surface2,
-                                alignment: Alignment.center,
-                                child: Icon(Icons.broken_image_outlined,
-                                    size: 26, color: p.text3),
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            top: 6,
-                            right: 6,
-                            child: InkWell(
-                              onTap: _posting
-                                  ? null
-                                  : () => setState(_media.clear),
-                              borderRadius: BorderRadius.circular(CLRadii.pill),
-                              child: Container(
-                                padding: const EdgeInsets.all(4),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.55),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(Icons.close,
-                                    size: 15, color: Colors.white),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                  if (!widget.mode.isMedia && _media.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    // The same rail the Contacts screen uses for its
-                    // sections, so a strip of media reads the same way
-                    // app-wide - and so a tenth attachment scrolls instead of
-                    // pushing the caption off the sheet.
-                    CLRailSection(
-                      title: _media.length == 1
-                          ? "1 attachment"
-                          : "${_media.length} attachments",
-                      gap: 8,
-                      children: [
-                        for (final item in _media)
-                          PostMediaPreviewTile(
-                            item: item,
-                            onRemove: _posting
-                                ? null
-                                : () => setState(() => _media.remove(item)),
-                          ),
-                      ],
-                    ),
-                  ],
-                  const SizedBox(height: 6),
-                  InkWell(
-                    onTap: _posting ? null : _pickMedia,
-                    borderRadius: BorderRadius.circular(CLRadii.sm),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: Row(
-                        children: [
-                          Icon(Icons.add_photo_alternate_outlined,
-                              size: 18, color: p.green),
-                          const SizedBox(width: 6),
-                          Expanded(
-                              child: Text(
-                            widget.mode.isMedia
-                                ? (_media.isEmpty
-                                    ? "Choose a photo"
-                                    : "Choose a different photo")
-                                : (_media.isEmpty
-                                    ? "Add photos or videos"
-                                    : "Add more"),
-                            style: TextStyle(
-                              fontSize: CLType.label,
-                              fontWeight: FontWeight.w600,
-                              color: p.green,
-                            ),
-                          )),
-                        ],
-                      ),
-                    ),
-                  ),
-                  // Hidden for an avatar/cover change: there is nobody to
-                  // tag in a picture of yourself, and web sends an empty
-                  // tagging list for these too.
-                  if (!widget.mode.isMedia)
-                    TagEntityPicker(
-                      communityEntityId: _community?.entityId,
-                      selected: _tagged,
-                      onChanged: (next) => setState(() => _tagged = next),
-                    ),
-                  const SizedBox(height: 10),
-                  if (_community != null)
-                    Text(
-                        _community!.isPrivate
-                            ? "Only members of this community can see this post."
-                            : "This post is visible in this public community.",
-                        style:
-                            TextStyle(fontSize: CLType.caption, color: p.text2))
-                  else ...[
-                    Text(
-                      "Who can see this post?",
-                      style:
-                          TextStyle(fontSize: CLType.caption, color: p.text2),
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final option in _kPrivacyOptions)
-                          CLChip(
-                            label: option.$2,
-                            icon: option.$3,
-                            active: _privacy == option.$1,
-                            onTap: _posting
-                                ? null
-                                : () => setState(() => _privacy = option.$1),
-                          ),
-                      ],
-                    ),
-                  ],
-                ],
+          if (!photoMode) ...[
+            const SizedBox(height: 16),
+            if (_media.isEmpty)
+              _AddMediaCard(
+                  onTap: _posting || _pickingMedia ? null : _pickMedia)
+            else ...[
+              Text(
+                  _media.length == 1
+                      ? '1 attachment'
+                      : '${_media.length} attachments',
+                  style: TextStyle(
+                      color: p.text,
+                      fontSize: CLType.sectionTitle,
+                      fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              _attachmentGrid(),
+            ],
+            if (_tagged.isNotEmpty) ...[
+              const SizedBox(height: 13),
+              PostTagChips(
+                  selected: _tagged, onRemove: _posting ? null : _removeTag),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _attachmentGrid() => LayoutBuilder(
+        builder: (context, constraints) {
+          const gap = 8.0;
+          // Floor to avoid floating-point rounding wrapping the third item.
+          final width = ((constraints.maxWidth - 2 * gap) / 3).floorToDouble();
+          return Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children: [
+              for (final item in _media)
+                PostMediaPreviewTile(
+                  key: ValueKey(item.path),
+                  item: item,
+                  width: width,
+                  onRemove: _posting || _pickingMedia
+                      ? null
+                      : () => setState(() => _media.remove(item)),
+                ),
+              _AddMediaCard(
+                width: width,
+                onTap: _posting || _pickingMedia ? null : _pickMedia,
               ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          if (_accessBlocked)
-            const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8),
-                child: Text(
-                    'Community access changed. Reopen the composer to continue.')),
-          if (_posting)
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2)),
-                const SizedBox(width: 10),
-                Text(_progress,
-                    style: TextStyle(fontSize: CLType.label, color: p.text2)),
-              ],
+            ],
+          );
+        },
+      );
+
+  Widget _profileMediaPreview(BuildContext context) {
+    final p = cl(context);
+    final cover = widget.mode == ComposerMode.coverPhoto;
+    final image = CLNetworkImage(
+      src: _media.single.path,
+      isLocal: true,
+      width: double.infinity,
+      height: double.infinity,
+      fit: BoxFit.cover,
+      errorBuilder: (_) => Center(
+        child: Icon(Icons.broken_image_outlined, size: 26, color: p.text3),
+      ),
+    );
+    return CLCard(
+      padding: const EdgeInsets.all(16),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          if (cover)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(CLRadii.sm),
+              child: AspectRatio(aspectRatio: 3, child: image),
             )
           else
-            CLBtn(
-              label: widget.mode.submitLabel,
-              iconL: Icons.send,
-              block: true,
-              size: CLBtnSize.lg,
-              onPressed: _accessBlocked ? null : _post,
+            SizedBox.square(dimension: 188, child: ClipOval(child: image)),
+          if (!_posting && !_pickingMedia)
+            Positioned(
+              right: 4,
+              top: 4,
+              child: _RemoveComposerMedia(
+                tooltip: 'Remove photo',
+                onPressed: () => setState(_media.clear),
+              ),
             ),
         ],
       ),
@@ -772,112 +618,164 @@ class _CreatePostSheetState extends State<_CreatePostSheet> {
   }
 }
 
-/// One chosen file as a thumbnail in the attachments rail.
-///
-/// A filename told you nothing about what you were about to publish - the
-/// point of a preview is seeing the actual photo, so images render from disk
-/// (they're local paths; nothing is uploaded until Post).
-///
-/// A VIDEO shows a placeholder rather than its first frame: pulling one means
-/// initialising a decoder per attachment, which is the same cost the feed rows
-/// were careful to avoid. Size is shown on that tile instead - it's the number
-/// that matters for a video, being the one that can hit the upload cap.
-const double _kPreviewTileSize = 96;
+const _attachmentHeight = 115.0;
+
+class _AddMediaCard extends StatelessWidget {
+  const _AddMediaCard({this.width, this.onTap});
+  final double? width;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = cl(context);
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(CLRadii.md),
+      side: BorderSide(color: p.border2),
+    );
+    return SizedBox(
+      height: _attachmentHeight,
+      width: width ?? double.infinity,
+      child: Material(
+        color: p.surface2,
+        shape: shape,
+        child: InkWell(
+          customBorder: shape,
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.add,
+                    size: 29, color: onTap == null ? p.text3 : p.brand),
+                const SizedBox(height: 5),
+                Flexible(
+                  child: Text('Add photo/video',
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          color: onTap == null ? p.text3 : p.text2,
+                          fontSize: CLType.meta,
+                          fontWeight: FontWeight.w500)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class PostMediaPreviewTile extends StatelessWidget {
-  final PendingMedia item;
-  final VoidCallback? onRemove;
-
   const PostMediaPreviewTile({
     super.key,
     required this.item,
     required this.onRemove,
+    this.width = _attachmentHeight,
   });
+
+  final PendingMedia item;
+  final VoidCallback? onRemove;
+  final double width;
 
   @override
   Widget build(BuildContext context) {
     final p = cl(context);
-    final mb = (item.size / (1024 * 1024)).toStringAsFixed(1);
-
-    return SizedBox(
-      width: _kPreviewTileSize,
-      // Column, not a bare box: the rail stretches every child to the tallest,
-      // and a Stack would let the remove button drift from the corner.
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(
-            height: _kPreviewTileSize,
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(CLRadii.sm),
-                    child: Container(
-                      color: p.surface2,
-                      child: item.isVideo
-                          // The picked file's own first frame - it is a local
-                          // path, so this costs no download. Same reason as the
-                          // grid: two chosen clips were two identical tiles.
-                          ? VideoFirstFrame(
-                              source: item.path,
-                              isLocalFile: true,
-                            )
-                          : CLNetworkImage(
-                              src: item.path,
-                              isLocal: true,
-                              fit: BoxFit.cover,
-                              width: _kPreviewTileSize,
-                              height: _kPreviewTileSize,
-                              errorBuilder: (_) => Center(
-                                child: Icon(Icons.broken_image_outlined,
-                                    size: 22, color: p.text3),
-                              ),
-                            ),
+    final video = item.isVideo;
+    final sizeMb = (item.size / (1024 * 1024)).toStringAsFixed(1);
+    return Semantics(
+      container: true,
+      label: '${video ? 'Video' : 'Photo'} · $sizeMb MB',
+      child: SizedBox(
+        width: width,
+        height: _attachmentHeight,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(CLRadii.md),
+              child: ColoredBox(
+                color: p.surface2,
+                child: video
+                    ? VideoFirstFrame(
+                        source: item.path,
+                        isLocalFile: true,
+                        showPlayBadge: false)
+                    : CLNetworkImage(
+                        src: item.path,
+                        isLocal: true,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_) => Center(
+                            child: Icon(Icons.broken_image_outlined,
+                                size: 22, color: p.text3)),
+                      ),
+              ),
+            ),
+            if (video)
+              Positioned(
+                left: 8,
+                bottom: 8,
+                child: ExcludeSemantics(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(CLRadii.xs),
+                    ),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                      child: Row(children: [
+                        Icon(Icons.play_arrow, color: Colors.white, size: 14),
+                        SizedBox(width: 3),
+                        Text('Video',
+                            style: TextStyle(
+                                color: Colors.white,
+                                fontSize: CLType.caption,
+                                fontWeight: FontWeight.w600)),
+                      ]),
                     ),
                   ),
                 ),
-                if (onRemove != null)
-                  Positioned(
-                    top: 2,
-                    right: 2,
-                    child: InkWell(
-                      onTap: onRemove,
-                      borderRadius: BorderRadius.circular(CLRadii.pill),
-                      child: Container(
-                        padding: const EdgeInsets.all(3),
-                        decoration: BoxDecoration(
-                          // Its own scrim: this sits on a photo, and a plain
-                          // icon disappears against a light one.
-                          color: Colors.black.withValues(alpha: 0.55),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(Icons.close,
-                            size: 13, color: Colors.white),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            item.isVideo ? "Video · $mb MB" : "$mb MB",
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: CLType.meta, color: p.text3),
-          ),
-        ],
+              ),
+            if (onRemove != null)
+              Positioned(
+                right: 4,
+                top: 4,
+                child: _RemoveComposerMedia(
+                    tooltip: video ? 'Remove video' : 'Remove photo',
+                    onPressed: onRemove!),
+              ),
+          ],
+        ),
       ),
     );
   }
 }
 
+class _RemoveComposerMedia extends StatelessWidget {
+  const _RemoveComposerMedia({required this.tooltip, required this.onPressed});
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        tooltip: tooltip,
+        onPressed: onPressed,
+        icon: const Icon(Icons.close, size: 17),
+        style: IconButton.styleFrom(
+          foregroundColor: Colors.white,
+          backgroundColor: Colors.black54,
+          minimumSize: const Size.square(35),
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+      );
+}
+
 /// The card above a profile's feed that opens the composer.
 ///
-/// A trigger, not an editor: tapping the field opens the sheet rather than
+/// A trigger, not an editor: tapping the field opens the composer rather than
 /// typing in place, because the real composer needs the keyboard, the media
 /// list, the tag picker and the audience row at once - the same reason web's
 /// row only focuses to open its modal.
@@ -892,7 +790,7 @@ class ProfileComposerCard extends StatelessWidget {
   /// else's - web's exact split.
   final String placeholder;
 
-  /// Passed straight to the sheet: the visited profile, or null.
+  /// Preselects the visited profile in the composer.
   final SearchResultUser? autoTag;
   final Community? community;
 
