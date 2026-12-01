@@ -1,5 +1,4 @@
 import 'package:chatterloop_app/core/design/tokens.dart';
-import 'package:chatterloop_app/core/reusables/widgets/post/post_tagging.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_card.dart';
 import 'package:chatterloop_app/core/reusables/widgets/search_cards.dart';
 import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
@@ -94,8 +93,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-      'inline destination name has a working leaf text link and centered markers',
+  testWidgets('scaled post card destination and badges open the community',
       (tester) async {
     final post = PostPreview.fromJson({
       'post_id': 'post',
@@ -111,11 +109,11 @@ void main() {
     final router = GoRouter(routes: [
       GoRoute(
           path: '/',
-          builder: (context, _) => Scaffold(
-              body: Text.rich(TextSpan(
-                  children: postDestinationSpans(context, post,
-                      baseStyle: const TextStyle(fontSize: CLType.title),
-                      linkColor: Colors.blue))))),
+          builder: (context, _) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: const TextScaler.linear(.875)),
+                child: Scaffold(body: PostCard(post: post)),
+              )),
       GoRoute(
           path: '/communities/:id',
           builder: (_, state) =>
@@ -124,18 +122,17 @@ void main() {
     addTearDown(router.dispose);
     await tester.pumpWidget(MaterialApp.router(
         theme: buildCLTheme(Brightness.light), routerConfig: router));
-    final finder = find.byWidgetPredicate(
-        (w) => w is RichText && w.text.toPlainText().contains('posted in'));
-    final span = tester.widget<RichText>(finder).text as TextSpan;
-    final destination = span.children!.last as TextSpan;
-    expect(
-        destination.children!
-            .whereType<WidgetSpan>()
-            .every((s) => s.alignment == PlaceholderAlignment.baseline),
-        isTrue);
-    await tester.tap(find.text('Photography Club'));
-    await tester.pumpAndSettle();
-    expect(find.text('Profile club'), findsOneWidget);
+    expect(find.byIcon(Icons.verified), findsOneWidget);
+    for (final target in [
+      find.text('Photography Club'),
+      find.byIcon(Icons.groups_outlined),
+    ]) {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+      expect(find.text('Profile club'), findsOneWidget);
+      router.pop();
+      await tester.pumpAndSettle();
+    }
   });
 
   testWidgets('community search result opens its profile without group actions',

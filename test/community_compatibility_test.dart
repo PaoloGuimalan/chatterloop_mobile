@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -34,6 +35,17 @@ import 'package:chatterloop_app/models/post_models/newsfeed_models.dart';
 final fixtures =
     jsonDecode(File('test/fixtures/community_stage1.json').readAsStringSync())
         as Map<String, dynamic>;
+
+class _NonlinearTextScaler extends TextScaler {
+  const _NonlinearTextScaler();
+
+  @override
+  double scale(double fontSize) => fontSize == 0 ? 0 : fontSize + 5;
+
+  @override
+  double get textScaleFactor => scale(14) / 14;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   testWidgets('community destination displays its name, kind and verification',
@@ -61,6 +73,63 @@ void main() {
           verified ? findsOneWidget : findsNothing);
     }
   });
+
+  testWidgets('post card community and author names scale together',
+      (tester) async {
+    await (FontLoader('Inter')
+          ..addFont(rootBundle.load('assets/fonts/Inter-Bold.ttf')))
+        .load();
+    const name = 'Weekend Makers';
+    final post = PostPreview.fromJson({
+      ...Map<String, dynamic>.from(fixtures['named']),
+      'entity': {
+        'id': 'author',
+        'type': 'user',
+        'details': {'first_name': name, 'username': 'author'},
+      },
+    });
+
+    Rect nameBounds(Finder finder) {
+      final paragraph = tester.renderObject<RenderParagraph>(finder);
+      final box = paragraph
+          .getBoxesForSelection(
+              const TextSelection(baseOffset: 0, extentOffset: name.length))
+          .single;
+      return MatrixUtils.transformRect(
+          paragraph.getTransformTo(null), box.toRect());
+    }
+
+    for (final scaler in const [
+      TextScaler.linear(.875),
+      TextScaler.noScaling,
+      TextScaler.linear(1.6),
+      _NonlinearTextScaler(),
+    ]) {
+      await tester.pumpWidget(MaterialApp(
+        theme: buildCLTheme(Brightness.light),
+        home: Builder(builder: (context) {
+          return MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: scaler),
+            child: Scaffold(
+              body: DefaultTextStyle.merge(
+                style: const TextStyle(fontSize: 18),
+                child: PostCard(post: post),
+              ),
+            ),
+          );
+        }),
+      ));
+      final author = nameBounds(find.byWidgetPredicate((widget) =>
+          widget is RichText &&
+          widget.text.toPlainText().contains('posted in')));
+      final destination = nameBounds(find.text(name));
+      expect(destination.height, closeTo(author.height, 1),
+          reason: 'rendered glyph height at $scaler');
+      expect(destination.width, closeTo(author.width, author.width * .025),
+          reason: 'rendered name width at $scaler');
+    }
+  });
+
   void actAs(String entityId) => appStore.dispatch(DispatchModel(
       setUserAuthT,
       UserAuth(

@@ -8,12 +8,16 @@ List<InlineSpan> communityNameSpans(
   Community community, {
   required TextStyle style,
   VoidCallback? onTap,
+  bool scaleWithParagraph = false,
 }) {
   final palette = cl(context);
   return [
     // One inline placeholder moves the destination as a unit. The name gives
     // up width before either badge, including at larger accessibility sizes.
     WidgetSpan(
+      // Flutter already scales inline widgets. Use the label's font size to
+      // select the right factor, including with nonlinear text scaling.
+      style: scaleWithParagraph ? TextStyle(fontSize: style.fontSize) : null,
       alignment: PlaceholderAlignment.baseline,
       baseline: TextBaseline.alphabetic,
       child: GestureDetector(
@@ -23,7 +27,10 @@ List<InlineSpan> communityNameSpans(
           children: [
             Flexible(
               child: Text(community.name,
-                  maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: style,
+                  textScaler: scaleWithParagraph ? TextScaler.noScaling : null),
             ),
             if (community.isVerified) ...[
               const SizedBox(width: 3),

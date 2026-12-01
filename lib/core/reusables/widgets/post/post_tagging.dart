@@ -41,6 +41,7 @@ List<InlineSpan> postDestinationSpans(
   PostPreview post, {
   required TextStyle baseStyle,
   required Color linkColor,
+  bool scaleCommunityWithParagraph = false,
 }) {
   final community = post.community;
   final tags = community == null
@@ -60,6 +61,7 @@ List<InlineSpan> postDestinationSpans(
           style: baseStyle),
       TextSpan(
           children: communityNameSpans(context, community,
+              scaleWithParagraph: scaleCommunityWithParagraph,
               onTap: () => context.push(
                   '/communities/${Uri.encodeComponent(community.realmId)}'),
               style: baseStyle.copyWith(

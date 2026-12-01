@@ -464,6 +464,7 @@ class _PostCardState extends State<PostCard> {
                                 fontSize: CLType.title,
                                 fontWeight: FontWeight.w700,
                                 color: p.text),
+                            scaleWithParagraph: true,
                             onTap:
                                 post.author.canOpenProfile ? _openAuthor : null,
                           )
@@ -509,6 +510,7 @@ class _PostCardState extends State<PostCard> {
                           baseStyle:
                               TextStyle(fontSize: CLType.title, color: p.text2),
                           linkColor: p.text,
+                          scaleCommunityWithParagraph: true,
                         ),
                       ]),
                       maxLines: 3,
