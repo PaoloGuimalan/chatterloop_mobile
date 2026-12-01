@@ -67,6 +67,7 @@ import 'package:chatterloop_app/views/settings/settings_view.dart';
 import 'package:chatterloop_app/views/shell/authenticated_shell.dart';
 import 'package:chatterloop_app/views/shell/home_tab_scaffold.dart';
 import 'package:chatterloop_app/views/user/user_menu_view.dart';
+import 'package:chatterloop_app/views/splash/session_recovery_view.dart';
 import 'package:chatterloop_app/views/splash/welcome_view.dart';
 import 'package:chatterloop_app/views/switching/switching_view.dart';
 import 'package:flutter/foundation.dart';
@@ -251,6 +252,8 @@ GoRouter buildAppRouter(AuthController authController) {
       switch (authController.status) {
         case AuthStatus.unknown:
           return path == '/splash' ? null : '/splash';
+        case AuthStatus.unavailable:
+          return path == '/session-recovery' ? null : '/session-recovery';
         case AuthStatus.unauthenticated:
           // /verify-email requires an authtoken (issued by login/signup) -
           // an unauthenticated visitor can't use it, so it's not treated
@@ -273,6 +276,7 @@ GoRouter buildAppRouter(AuthController authController) {
             '/login',
             '/signup',
             '/splash',
+            '/session-recovery',
             '/verify-email',
             '/setup',
           };
@@ -283,6 +287,16 @@ GoRouter buildAppRouter(AuthController authController) {
       GoRoute(
           path: '/splash',
           pageBuilder: (c, s) => _clPage(s, const WelcomeScreen())),
+      GoRoute(
+        path: '/session-recovery',
+        pageBuilder: (c, s) => _clPage(
+          s,
+          SessionRecoveryScreen(
+            onRetry: authController.resolve,
+            onLogout: authController.discardSavedSession,
+          ),
+        ),
+      ),
       GoRoute(
           path: '/login',
           pageBuilder: (c, s) => _clPage(s, const LoginScreen())),

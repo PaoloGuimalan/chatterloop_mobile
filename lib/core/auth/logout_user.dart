@@ -11,6 +11,7 @@ import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_redux/flutter_redux.dart';
 import 'package:go_router/go_router.dart';
+import 'package:redux/redux.dart';
 
 Future<void> logoutUser(BuildContext context) async {
   final store = StoreProvider.of<AppState>(context);
@@ -22,10 +23,15 @@ Future<void> logoutUser(BuildContext context) async {
   try {
     await ApiClient.instance.dio.post(Endpoints().logout);
   } catch (_) {}
+  await clearLocalSession(store);
+  if (context.mounted) context.go('/login');
+}
+
+Future<void> clearLocalSession(Store<AppState> store) async {
+  await ApiClient.instance.clearToken();
   store.dispatch(
       DispatchModel(resetAppStateT, UserAuth(false, UserAccount.empty)));
   SseConnection().closeConnection();
-  await ApiClient.instance.clearToken();
   // Clear the tray and every stored push thread - notifications outlive the
   // session, so without this the next account to log in on this device would
   // see the previous one's messages sitting in the notification shade.
@@ -36,5 +42,4 @@ Future<void> logoutUser(BuildContext context) async {
   await ImageByteCache.instance.clear();
   PaintingBinding.instance.imageCache.clear();
   PaintingBinding.instance.imageCache.clearLiveImages();
-  if (context.mounted) context.go('/login');
 }

@@ -172,14 +172,29 @@ class AuthApi {
 
   /// Session restore - hits the Node backend's unified jwtchecker, which
   /// merges usertoken/allowed_modules/active_entity/personal_entity_id.
-  Future<JWTCheckerResponse?> jwtCheckerRequest() async {
+  /// Startup passes a cancellation token so it can handle request failures and
+  /// distinguish an unavailable service from a rejected session.
+  Future<JWTCheckerResponse?> jwtCheckerRequest({
+    CancelToken? restoreAttempt,
+  }) async {
     ContentValidator().printer('${_endpoints.apiUrl}${_endpoints.jwtChecker}');
 
     try {
-      final response = await _mainApi.get(_endpoints.jwtChecker);
+      final response = await _mainApi.get(
+        _endpoints.jwtChecker,
+        cancelToken: restoreAttempt,
+        options: restoreAttempt == null
+            ? null
+            : Options(
+                connectTimeout: const Duration(seconds: 10),
+                sendTimeout: const Duration(seconds: 10),
+                receiveTimeout: const Duration(seconds: 15),
+              ),
+      );
       if (response.data["status"] == false) return null;
       return JWTCheckerResponse.fromJson(response.data["result"]);
     } catch (e) {
+      if (restoreAttempt != null) rethrow;
       if (kDebugMode) {
         print("ERROR");
         print(e);

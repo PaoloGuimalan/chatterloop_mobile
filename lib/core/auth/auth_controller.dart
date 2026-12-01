@@ -1,23 +1,19 @@
-// Resolves and tracks auth state once at startup, replacing main.dart's old
-// build()-time checkToken() (which ran on every rebuild with two artificial
-// Future.delayed(seconds: 3) calls). Exposed as a Listenable so GoRouter can
-// re-evaluate its redirect the moment auth state changes.
-
 import 'dart:async';
 
 import 'package:chatterloop_app/core/auth/consent_prefs.dart';
+import 'package:chatterloop_app/core/auth/logout_user.dart';
 import 'package:chatterloop_app/core/redux/state.dart';
 import 'package:chatterloop_app/core/redux/types.dart';
 import 'package:chatterloop_app/core/requests/api_client.dart';
 import 'package:chatterloop_app/core/requests/auth_api.dart';
 import 'package:chatterloop_app/core/requests/jwt_codec.dart';
-import 'package:chatterloop_app/models/http_models/response_models.dart';
 import 'package:chatterloop_app/models/redux_models/dispatch_model.dart';
 import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:redux/redux.dart';
 
-enum AuthStatus { unknown, authenticated, unauthenticated }
+enum AuthStatus { unknown, unavailable, authenticated, unauthenticated }
 
 class AuthController extends ChangeNotifier {
   AuthController(this._store) {
@@ -26,75 +22,98 @@ class AuthController extends ChangeNotifier {
 
   final Store<AppState> _store;
   late final StreamSubscription<AppState> _storeSubscription;
+  CancelToken? _restoreAttempt;
 
   AuthStatus status = AuthStatus.unknown;
 
   void _onStoreChange(AppState state) {
-    final resolved = state.userAuth.auth == null
-        ? AuthStatus.unknown
-        : (state.userAuth.auth!
-            ? AuthStatus.authenticated
-            : AuthStatus.unauthenticated);
+    final authenticated = state.userAuth.auth;
+    if (authenticated == null) return;
+    _setStatus(
+        authenticated ? AuthStatus.authenticated : AuthStatus.unauthenticated);
+  }
+
+  void _setStatus(AuthStatus resolved) {
     if (resolved != status) {
       status = resolved;
       notifyListeners();
     }
   }
 
-  /// Runs once at app start. No artificial delay - the splash route stays
-  /// up for however long the network call actually takes.
+  /// Runs at startup and when the user retries from the recovery screen.
   Future<void> resolve() async {
+    if (_restoreAttempt != null) return;
+    final attempt = _restoreAttempt = CancelToken();
+    try {
+      await _restoreSession(attempt);
+    } finally {
+      _restoreAttempt = null;
+    }
+  }
+
+  Future<void> _restoreSession(CancelToken attempt) async {
     final token = await ApiClient.instance.readToken();
-    if (token == null) {
+    if (attempt.isCancelled) return;
+    if (token == null || token.isEmpty) {
       _store.dispatch(
           DispatchModel(setUserAuthT, UserAuth(false, UserAccount.empty)));
       return;
     }
 
-    JWTCheckerResponse? response;
+    UserAccount? account;
     try {
-      response = await AuthApi().jwtCheckerRequest();
-    } catch (_) {
-      response = null;
-    }
-
-    // Another request may have recovered a revoked realm while restore waited.
-    if (await ApiClient.instance.readToken() != token) return;
-    if (response == null) {
-      await ApiClient.instance.clearToken();
-      _store.dispatch(
-          DispatchModel(setUserAuthT, UserAuth(false, UserAccount.empty)));
-      return;
-    }
-
-    try {
-      final payload = JwtCodec.decode(response.usertoken);
-      var account = UserAccount.fromNodeJwt(payload ?? const {},
-          allowedModules: response.allowedModules,
-          activeEntity: response.activeEntity,
-          personalEntityId: response.personalEntityId);
-      // Strict consent half of the restore gate: the Node token reports
-      // profile completeness but never consent state, so re-apply the pending
-      // consents persisted at the last authoritative (Django) login. Any
-      // still pending means the account isn't complete and must pass through
-      // /setup again before reaching the app.
-      final storedPending = await ConsentPrefs.read();
-      if (storedPending.isNotEmpty) {
-        account =
-            account.copyWith(pendingConsents: storedPending, isComplete: false);
+      final response =
+          await AuthApi().jwtCheckerRequest(restoreAttempt: attempt);
+      if (response != null) {
+        final payload = JwtCodec.decode(response.usertoken);
+        if (payload == null) {
+          throw const FormatException('Missing user profile');
+        }
+        final restored = UserAccount.fromNodeJwt(payload,
+            allowedModules: response.allowedModules,
+            activeEntity: response.activeEntity,
+            personalEntityId: response.personalEntityId);
+        // The Node token reports profile completeness but omits consent state.
+        final pending = await ConsentPrefs.read();
+        account = pending.isEmpty
+            ? restored
+            : restored.copyWith(pendingConsents: pending, isComplete: false);
       }
+    } catch (error) {
+      final statusCode =
+          error is DioException ? error.response?.statusCode : null;
+      if (statusCode != 401 && statusCode != 403) {
+        if (await _ownsToken(token, attempt)) {
+          _setStatus(AuthStatus.unavailable);
+        }
+        return;
+      }
+    }
+
+    // Realm recovery or sign-out may have changed the token during the check.
+    if (!await _ownsToken(token, attempt)) return;
+    if (account != null) {
       _store.dispatch(DispatchModel(setUserAuthT, UserAuth(true, account)));
-    } catch (_) {
-      // A malformed/expired token throws rather than returning null - fall
-      // back to signed-out instead of crashing the auth guard.
-      await ApiClient.instance.clearToken();
+      return;
+    }
+    await ApiClient.instance.clearToken();
+    if (!attempt.isCancelled) {
       _store.dispatch(
           DispatchModel(setUserAuthT, UserAuth(false, UserAccount.empty)));
     }
   }
 
+  Future<bool> _ownsToken(String token, CancelToken attempt) async =>
+      await ApiClient.instance.readToken() == token && !attempt.isCancelled;
+
+  Future<void> discardSavedSession() async {
+    _restoreAttempt?.cancel();
+    await clearLocalSession(_store);
+  }
+
   @override
   void dispose() {
+    _restoreAttempt?.cancel();
     _storeSubscription.cancel();
     super.dispose();
   }
