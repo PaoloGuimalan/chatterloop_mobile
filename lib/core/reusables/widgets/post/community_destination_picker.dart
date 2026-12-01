@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/requests/api_client.dart';
 import 'package:chatterloop_app/core/requests/community_api.dart';
 import 'package:chatterloop_app/models/user_models/community_model.dart';
@@ -30,6 +29,7 @@ bool communityDestinationAllowed(BuildContext context) {
 class PostComposerDestination extends StatefulWidget {
   const PostComposerDestination({
     super.key,
+    required this.intro,
     required this.selected,
     required this.taggedEntityIds,
     required this.enabled,
@@ -37,6 +37,7 @@ class PostComposerDestination extends StatefulWidget {
     this.privateSource,
   });
 
+  final PostComposerIntroBuilder intro;
   final Community? selected;
   final List<String> taggedEntityIds;
   final bool enabled;
@@ -63,7 +64,8 @@ class _PostComposerDestinationState extends State<PostComposerDestination> {
   void didUpdateWidget(covariant PostComposerDestination oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.privateSource == null &&
-        !listEquals(oldWidget.taggedEntityIds, widget.taggedEntityIds)) {
+        (oldWidget.privateSource != null ||
+            !listEquals(oldWidget.taggedEntityIds, widget.taggedEntityIds))) {
       _choices = _discover();
     }
   }
@@ -103,16 +105,29 @@ class _PostComposerDestinationState extends State<PostComposerDestination> {
 
   @override
   Widget build(BuildContext context) {
-    final p = cl(context);
     final source = widget.privateSource;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const PostComposerHeading('Post in'),
-        const SizedBox(height: 10),
-        if (source != null)
-          _communityChoice(source, fixed: true)
-        else ...[
+    if (source != null) {
+      return _content([_communityChoice(source, fixed: true)]);
+    }
+    return FutureBuilder<List<Community>>(
+      future: _choices,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return _content([const _DestinationSkeleton()], showTimeline: false);
+        }
+        if (snapshot.hasError) {
+          return _content([
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Couldn’t load your communities.'),
+              trailing: TextButton(
+                onPressed: widget.enabled ? _refresh : null,
+                child: const Text('Retry'),
+              ),
+            ),
+          ], showTimeline: false);
+        }
+        return _content([
           PostComposerChoice(
             title: 'Your timeline',
             subtitle: 'Post to your profile',
@@ -120,39 +135,22 @@ class _PostComposerDestinationState extends State<PostComposerDestination> {
             selected: widget.selected == null,
             onTap: widget.enabled ? () => widget.onChanged(null) : null,
           ),
-          FutureBuilder<List<Community>>(
-            future: _choices,
-            builder: (context, snapshot) {
-              if (snapshot.connectionState != ConnectionState.done) {
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Text('Loading communities…',
-                      style: TextStyle(color: p.text2, fontSize: CLType.body)),
-                );
-              }
-              if (snapshot.hasError) {
-                return ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Couldn’t load your communities.'),
-                  trailing: TextButton(
-                    onPressed: widget.enabled ? _refresh : null,
-                    child: const Text('Retry'),
-                  ),
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final community in snapshot.requireData)
-                    _communityChoice(community),
-                ],
-              );
-            },
-          ),
-        ],
-      ],
+          for (final community in snapshot.requireData)
+            _communityChoice(community),
+        ]);
+      },
     );
   }
+
+  Widget _content(List<Widget> choices, {bool showTimeline = true}) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          widget.intro(showTimeline),
+          const PostComposerHeading('Post in'),
+          const SizedBox(height: 10),
+          ...choices,
+        ],
+      );
 
   Widget _communityChoice(Community community, {bool fixed = false}) =>
       PostComposerChoice(
@@ -163,5 +161,27 @@ class _PostComposerDestinationState extends State<PostComposerDestination> {
         selected: widget.selected?.entityId == community.entityId,
         onTap:
             widget.enabled && !fixed ? () => widget.onChanged(community) : null,
+      );
+}
+
+class _DestinationSkeleton extends StatelessWidget {
+  const _DestinationSkeleton();
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        container: true,
+        label: 'Loading post destinations',
+        liveRegion: true,
+        excludeSemantics: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (index, width) in const [110.0, 144.0, 128.0].indexed)
+              PostComposerChoice.skeleton(
+                key: ValueKey('post-destination-skeleton-$index'),
+                lineWidth: width,
+              ),
+          ],
+        ),
       );
 }

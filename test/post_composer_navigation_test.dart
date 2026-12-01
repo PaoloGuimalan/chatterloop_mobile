@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/requests/api_client.dart';
 import 'package:chatterloop_app/core/requests/community_api.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_composer.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_composer_screen.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_share.dart';
 import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
@@ -36,6 +40,14 @@ Future<void> _open(
 }
 
 void main() {
+  setUpAll(() async {
+    final font = FontLoader('Inter');
+    for (final weight in ['Regular', 'Medium', 'SemiBold', 'Bold', 'ExtraBold']) {
+      font.addFont(rootBundle.load('assets/fonts/Inter-$weight.ttf'));
+    }
+    await font.load();
+  });
+
   testWidgets('create opens Write full-screen and keeps the draft across tabs',
       (tester) async {
     await _open(tester, showCreatePostSheet);
@@ -121,12 +133,18 @@ void main() {
     expect(tiles, findsNWidgets(3));
   });
 
+  final tagSearchTextScales = ValueVariant<double>({1.0, 1.6});
   testWidgets(
       'Tags use avatars and standard entity markers in results and chips',
       (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue =
+        tagSearchTextScales.currentValue!;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     Object? requestedTypes;
-    final request = InterceptorsWrapper(onRequest: (options, handler) {
+    final searchResponse = Completer<void>();
+    final request = InterceptorsWrapper(onRequest: (options, handler) async {
       requestedTypes = options.queryParameters['types'];
+      await searchResponse.future;
       handler.resolve(Response(requestOptions: options, data: {
         'results': [
           {
@@ -160,12 +178,37 @@ void main() {
     await tester.tap(_tab('tags'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'trail');
+    await tester.pump(const Duration(milliseconds: 100));
+    final placeholder = find.byKey(const ValueKey('post-tag-skeleton-row-0'));
+    expect(placeholder, findsOneWidget);
+    final placeholderSize = tester.getSize(placeholder);
+    final secondPlaceholder =
+        find.byKey(const ValueKey('post-tag-skeleton-row-1'));
+    expect(
+        tester.getTopLeft(secondPlaceholder).dy -
+            tester.getBottomLeft(placeholder).dy,
+        4);
+    expect(find.bySemanticsLabel('Searching for people, pages, and bots'),
+        findsOneWidget);
+    expect(find.byType(CheckboxListTile), findsNothing);
+
+    await tester.tap(_tab('write'));
+    await tester.pumpAndSettle();
+    await tester.tap(_tab('tags'));
+    await tester.pump();
+    expect(placeholder, findsOneWidget);
+
+    searchResponse.complete();
     await tester.pumpAndSettle();
     expect(requestedTypes, 'user,realm,bot');
+    expect(placeholder, findsNothing);
 
     final page = find.byKey(const ValueKey('post-tag-result-page-1'));
     final person = find.byKey(const ValueKey('post-tag-result-user-1'));
     final bot = find.byKey(const ValueKey('post-tag-result-bot-1'));
+    for (final result in [page, person, bot]) {
+      expect(tester.getSize(result), placeholderSize);
+    }
     expect(find.descendant(of: page, matching: find.byIcon(Icons.verified)),
         findsOneWidget);
     expect(
@@ -175,8 +218,7 @@ void main() {
         findsWidgets);
     expect(find.text('@trailmia'), findsOneWidget);
     expect(find.textContaining('Person'), findsNothing);
-    expect(tester.getTopLeft(person).dy - tester.getTopLeft(page).dy,
-        inInclusiveRange(48.0, 56.0));
+    expect(tester.getTopLeft(person).dy - tester.getBottomLeft(page).dy, 4);
     await tester.tap(page);
     await tester.pumpAndSettle();
     await tester.tap(_tab('write'));
@@ -184,6 +226,51 @@ void main() {
     final chip =
         tester.widget<InputChip>(find.byKey(const ValueKey('post-tag-page-1')));
     expect((chip.avatar! as CLAvatar).src, 'assets/images/default.png');
+  }, variant: tagSearchTextScales);
+
+  testWidgets('Tags centers the hint in the remaining list area',
+      (tester) async {
+    final dio = ApiClient.userService.dio;
+    final request = InterceptorsWrapper(onRequest: (options, handler) {
+      handler.resolve(Response(requestOptions: options, data: {'results': []}));
+    });
+    dio.interceptors.insert(0, request);
+    addTearDown(() => dio.interceptors.remove(request));
+
+    final post = PostPreview.fromJson({'post_id': 'share-source'});
+    await _open(tester, (context) => showSharePostSheet(context, post: post),
+        brightness: Brightness.dark);
+    await tester.tap(_tab('tags'));
+    await tester.pumpAndSettle();
+    final banner = find.byKey(const ValueKey('post-tag-empty-banner'));
+    expect(find.text('Find people to tag'), findsOneWidget);
+    expect(find.text('Search by name or @username.'), findsOneWidget);
+    expect(banner, findsOneWidget);
+
+    void expectCenteredHint() {
+      final hint =
+          find.descendant(of: banner, matching: find.byType(CLEmptyState));
+      final list = find.ancestor(of: banner, matching: find.byType(Scrollable));
+      expect(tester.getCenter(hint), tester.getCenter(banner));
+      expect(
+          tester.getBottomLeft(list).dy - tester.getBottomLeft(banner).dy, 24);
+    }
+
+    expectCenteredHint();
+    final initialHeight = tester.getSize(banner).height;
+    await tester.enterText(find.byType(TextField), 'missing');
+    await tester.pumpAndSettle();
+    expect(find.text('No matches found'), findsOneWidget);
+    expect(find.text('Try another name or @username.'), findsOneWidget);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.binding.setSurfaceSize(const Size(390, 540));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(banner).height, lessThan(initialHeight));
+    expectCenteredHint();
+
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pumpAndSettle();
+    expect(find.text('Find people to tag'), findsOneWidget);
   });
 
   testWidgets('private sharing fixes the destination and pins anonymity',
@@ -215,6 +302,93 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(anonymity).dy, footerTop);
     expect(find.text('A community post'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Post in keeps matching placeholders until the final community page',
+      (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    FlutterSecureStorage.setMockInitialValues({'token': 'fixture-token'});
+    final lastPage = Completer<void>();
+    final requestedPages = <int>[];
+    final request = InterceptorsWrapper(onRequest: (options, handler) async {
+      final page = options.queryParameters['page'] as int;
+      requestedPages.add(page);
+      if (page == 2) await lastPage.future;
+      handler.resolve(Response(requestOptions: options, data: {
+        'next': page == 1 ? '?page=2' : null,
+        'results': [
+          {
+            'realm_id': 'club-$page',
+            'entity_id': 'club-entity-$page',
+            'name': page == 1 ? 'Weekend Walks' : 'Trail Notes',
+            'is_member': true,
+          },
+        ],
+      }));
+    });
+    final dio = ApiClient.userService.dio;
+    dio.interceptors.insert(0, request);
+    addTearDown(() => dio.interceptors.remove(request));
+    await _open(tester, showCreatePostSheet, brightness: Brightness.dark);
+    await tester.tap(_tab('destination'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(requestedPages, [1, 2]);
+    expect(find.text('Your timeline'), findsNothing);
+    expect(find.text('Weekend Walks'), findsNothing);
+    expect(find.bySemanticsLabel('Loading post destinations'), findsOneWidget);
+    final placeholder =
+        find.byKey(const ValueKey('post-destination-skeleton-0'));
+    expect(placeholder, findsOneWidget);
+    final placeholderSize = tester.getSize(placeholder);
+    final heading = find.byWidgetPredicate(
+        (widget) => widget is PostComposerHeading && widget.text == 'Post in');
+    final headingGap =
+        tester.getTopLeft(placeholder).dy - tester.getBottomLeft(heading).dy;
+
+    lastPage.complete();
+    await tester.pumpAndSettle();
+    expect(placeholder, findsNothing);
+    expect(find.text('Your timeline'), findsNWidgets(2));
+    expect(find.text('Weekend Walks'), findsOneWidget);
+    expect(find.text('Trail Notes'), findsOneWidget);
+    final cards = find.byType(PostComposerChoice);
+    expect(cards, findsNWidgets(3));
+    expect(tester.getTopLeft(cards.first).dy - tester.getBottomLeft(heading).dy,
+        headingGap);
+    for (var index = 0; index < 3; index++) {
+      expect(tester.getSize(cards.at(index)), placeholderSize);
+    }
+  });
+
+  testWidgets('Post in retries failed loading and supports an empty list',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({'token': 'fixture-token'});
+    var fail = true;
+    final request = InterceptorsWrapper(onRequest: (options, handler) {
+      if (fail) {
+        handler.reject(DioException(requestOptions: options));
+      } else {
+        handler
+            .resolve(Response(requestOptions: options, data: {'results': []}));
+      }
+    });
+    final dio = ApiClient.userService.dio;
+    dio.interceptors.insert(0, request);
+    addTearDown(() => dio.interceptors.remove(request));
+    await _open(tester, showCreatePostSheet);
+    await tester.tap(_tab('destination'));
+    await tester.pumpAndSettle();
+    expect(find.text('Couldn’t load your communities.'), findsOneWidget);
+    expect(find.text('Your timeline'), findsNothing);
+
+    fail = false;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PostComposerChoice), findsOneWidget);
+    expect(find.text('Your timeline'), findsNWidgets(2));
   });
 
   testWidgets(

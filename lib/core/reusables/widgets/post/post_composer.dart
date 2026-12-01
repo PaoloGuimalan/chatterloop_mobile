@@ -480,13 +480,14 @@ class _CreatePostScreenState extends State<_CreatePostScreen> {
       onAudienceChanged: (value) => setState(() => _privacy = value),
       destination: photoMode || widget.autoTag != null
           ? null
-          : PostComposerDestination(
-              selected: _community,
-              taggedEntityIds:
-                  _tagged.map((entity) => entity.entityId).toList(),
-              enabled: !_posting,
-              onChanged: _setDestination,
-            ),
+          : (intro) => PostComposerDestination(
+                intro: intro,
+                selected: _community,
+                taggedEntityIds:
+                    _tagged.map((entity) => entity.entityId).toList(),
+                enabled: !_posting,
+                onChanged: _setDestination,
+              ),
       tags: photoMode
           ? null
           : TagEntityPicker(

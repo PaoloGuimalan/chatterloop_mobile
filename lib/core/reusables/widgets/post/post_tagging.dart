@@ -197,6 +197,12 @@ class PostTagChips extends StatelessWidget {
 String _displayName(SearchResultUser entity) =>
     entity.displayName.isEmpty ? entity.username : entity.displayName;
 
+const _tagResultAvatarSize = 35.0;
+const _tagResultMinHeight = 52.0;
+const _tagResultVerticalPadding = 6.0;
+const _tagResultTitleGap = 10.0;
+const _tagResultSpacing = 4.0;
+
 Widget _avatar(SearchResultUser entity, double size) => CLAvatar(
       id: entity.entityId,
       entityId: entity.entityId,
@@ -206,9 +212,18 @@ Widget _avatar(SearchResultUser entity, double size) => CLAvatar(
       kind: entity.type,
     );
 
+TextStyle _tagNameStyle(BuildContext context, {bool compact = false}) =>
+    TextStyle(
+      color: cl(context).text,
+      fontSize: compact ? CLType.caption : CLType.title,
+      fontWeight: FontWeight.w600,
+    );
+
+TextStyle _tagHandleStyle(BuildContext context) =>
+    TextStyle(color: cl(context).text2, fontSize: CLType.caption);
+
 Widget _name(BuildContext context, SearchResultUser entity,
     {bool compact = false}) {
-  final p = cl(context);
   return Row(
     mainAxisSize: MainAxisSize.min,
     children: [
@@ -217,11 +232,7 @@ Widget _name(BuildContext context, SearchResultUser entity,
           _displayName(entity),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: p.text,
-            fontSize: compact ? CLType.caption : CLType.title,
-            fontWeight: FontWeight.w600,
-          ),
+          style: _tagNameStyle(context, compact: compact),
         ),
       ),
       ...clEntityMarkers(
@@ -311,7 +322,6 @@ class _TagEntityPickerState extends State<TagEntityPicker> {
 
   @override
   Widget build(BuildContext context) {
-    final p = cl(context);
     final enabled = widget.enabled;
     final selectedIds = widget.selected.map((item) => item.entityId).toSet();
 
@@ -337,39 +347,129 @@ class _TagEntityPickerState extends State<TagEntityPicker> {
           PostTagChips(
               selected: widget.selected, onRemove: enabled ? _toggle : null),
         ],
+        const SizedBox(height: 10),
         if (_searching)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Text('Searching…',
-                style: TextStyle(color: p.text2, fontSize: CLType.title)),
+          const _TagSearchSkeleton()
+        else if (_results.isEmpty)
+          Expanded(
+            child: _TagSearchHint(hasQuery: _controller.text.trim().isNotEmpty),
           )
-        else if (_controller.text.trim().isNotEmpty) ...[
-          const SizedBox(height: 10),
-          if (_results.isEmpty)
-            Text('No matches',
-                style: TextStyle(color: p.text2, fontSize: CLType.title))
-          else
-            for (final entity in _results)
-              CheckboxListTile(
-                key: ValueKey('post-tag-result-${entity.entityId}'),
-                contentPadding: EdgeInsets.zero,
-                minTileHeight: 52,
-                minVerticalPadding: 6,
-                horizontalTitleGap: 10,
-                visualDensity: VisualDensity.standard,
-                dense: true,
-                controlAffinity: ListTileControlAffinity.trailing,
-                secondary: _avatar(entity, 35),
-                title: _name(context, entity),
-                subtitle: Text('@${entity.username}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: p.text2, fontSize: CLType.caption)),
-                value: selectedIds.contains(entity.entityId),
-                onChanged: enabled ? (_) => _toggle(entity) : null,
-              ),
-        ],
+        else
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: _tagResultSpacing,
+            children: [
+              for (final entity in _results)
+                CheckboxListTile(
+                  key: ValueKey('post-tag-result-${entity.entityId}'),
+                  contentPadding: EdgeInsets.zero,
+                  minTileHeight: _tagResultMinHeight,
+                  minVerticalPadding: _tagResultVerticalPadding,
+                  horizontalTitleGap: _tagResultTitleGap,
+                  visualDensity: VisualDensity.standard,
+                  dense: true,
+                  controlAffinity: ListTileControlAffinity.trailing,
+                  secondary: _avatar(entity, _tagResultAvatarSize),
+                  title: _name(context, entity),
+                  subtitle: Text('@${entity.username}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _tagHandleStyle(context)),
+                  value: selectedIds.contains(entity.entityId),
+                  onChanged: enabled ? (_) => _toggle(entity) : null,
+                ),
+            ],
+          ),
       ],
     );
   }
+}
+
+class _TagSearchHint extends StatelessWidget {
+  const _TagSearchHint({required this.hasQuery});
+
+  final bool hasQuery;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = cl(context);
+    return DecoratedBox(
+      key: const ValueKey('post-tag-empty-banner'),
+      decoration: BoxDecoration(
+        color: p.surface2,
+        border: Border.all(color: p.border),
+        borderRadius: BorderRadius.circular(CLRadii.md),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Center(
+          child: CLEmptyState(
+            compact: true,
+            icon: hasQuery ? Icons.search_off : Icons.person_search_outlined,
+            iconBg: p.surface3,
+            iconColor: p.text2,
+            iconBorderColor: p.border,
+            title: hasQuery ? 'No matches found' : 'Find people to tag',
+            subtitle: hasQuery
+                ? 'Try another name or @username.'
+                : 'Search by name or @username.',
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TagSearchSkeleton extends StatelessWidget {
+  const _TagSearchSkeleton();
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        container: true,
+        label: 'Searching for people, pages, and bots',
+        liveRegion: true,
+        excludeSemantics: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: _tagResultSpacing,
+          children: [
+            for (var index = 0; index < 3; index++)
+              ListTile(
+                key: ValueKey('post-tag-skeleton-row-$index'),
+                contentPadding: EdgeInsets.zero,
+                minTileHeight: _tagResultMinHeight,
+                minVerticalPadding: _tagResultVerticalPadding,
+                horizontalTitleGap: _tagResultTitleGap,
+                visualDensity: VisualDensity.standard,
+                dense: true,
+                leading: const CLSkeleton(
+                  width: _tagResultAvatarSize,
+                  height: _tagResultAvatarSize,
+                  borderRadius: BorderRadius.all(
+                      Radius.circular(_tagResultAvatarSize / 2)),
+                ),
+                title: PostComposerSkeletonLine(
+                  style: _tagNameStyle(context),
+                  width: 140,
+                  height: 10,
+                ),
+                subtitle: PostComposerSkeletonLine(
+                  style: _tagHandleStyle(context),
+                  width: 90,
+                  height: 8,
+                ),
+                trailing: const SizedBox.square(
+                  dimension: kMinInteractiveDimension - 8,
+                  child: Center(
+                    child: CLSkeleton(
+                      width: 18,
+                      height: 18,
+                      borderRadius: BorderRadius.all(Radius.circular(4)),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
 }

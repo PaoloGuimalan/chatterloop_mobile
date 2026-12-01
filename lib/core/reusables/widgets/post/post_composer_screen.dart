@@ -46,6 +46,8 @@ enum _ComposerTab {
   final IconData icon;
 }
 
+typedef PostComposerIntroBuilder = Widget Function(bool showTimeline);
+
 /// Shared presentation for new posts, reposts, and profile media updates.
 /// Each caller still owns its draft, eligibility rules, and publishing.
 class PostComposerScreen extends StatefulWidget {
@@ -78,7 +80,7 @@ class PostComposerScreen extends StatefulWidget {
   final String privacy;
   final VoidCallback? onSubmit;
   final ValueChanged<String>? onAudienceChanged;
-  final Widget? destination;
+  final Widget Function(PostComposerIntroBuilder intro)? destination;
   final Widget? tags;
   final int tagCount;
   final Community? community;
@@ -165,44 +167,7 @@ class _PostComposerScreenState extends State<PostComposerScreen> {
                       if (_visited.contains(tab) && _available(tab))
                         ExcludeFocus(
                           excluding: tab != _active || widget.busy,
-                          child: ListView(
-                            key: PageStorageKey(tab),
-                            primary: false,
-                            padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
-                            children: [
-                              _identity(context),
-                              const SizedBox(height: 18),
-                              if (widget.notice case final notice?) ...[
-                                Text(notice,
-                                    style: TextStyle(
-                                        color: p.text2, fontSize: CLType.body)),
-                                const SizedBox(height: 12),
-                              ],
-                              if (widget.status case final status?) ...[
-                                Semantics(
-                                  liveRegion: true,
-                                  child: Text(status,
-                                      style: TextStyle(
-                                          color: p.text,
-                                          fontSize: CLType.title,
-                                          fontWeight: FontWeight.w600)),
-                                ),
-                                const SizedBox(height: 8),
-                                LinearProgressIndicator(
-                                  value: widget.progress,
-                                  minHeight: 4,
-                                  backgroundColor: p.brandSoft,
-                                  borderRadius:
-                                      BorderRadius.circular(CLRadii.pill),
-                                ),
-                                const SizedBox(height: 16),
-                              ],
-                              IgnorePointer(
-                                ignoring: widget.busy,
-                                child: _panel(context, tab),
-                              ),
-                            ],
-                          ),
+                          child: _tabContent(context, tab),
                         )
                       else
                         const SizedBox.shrink(),
@@ -230,11 +195,78 @@ class _PostComposerScreenState extends State<PostComposerScreen> {
     );
   }
 
+  Widget _tabContent(BuildContext context, _ComposerTab tab) {
+    final panel = IgnorePointer(
+      ignoring: widget.busy,
+      child: TickerMode(enabled: tab == _active, child: _panel(context, tab)),
+    );
+    if (tab == _ComposerTab.tags) {
+      return CustomScrollView(
+        key: PageStorageKey(tab),
+        primary: false,
+        slivers: [
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
+              child: _intro(context),
+            ),
+          ),
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              child: panel,
+            ),
+          ),
+        ],
+      );
+    }
+    return ListView(
+      key: PageStorageKey(tab),
+      primary: false,
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+      children: [if (tab != _ComposerTab.destination) _intro(context), panel],
+    );
+  }
+
+  Widget _intro(BuildContext context, {bool showTimeline = true}) {
+    final p = cl(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _identity(context, showTimeline: showTimeline),
+        const SizedBox(height: 18),
+        if (widget.notice case final notice?) ...[
+          Text(notice, style: TextStyle(color: p.text2, fontSize: CLType.body)),
+          const SizedBox(height: 12),
+        ],
+        if (widget.status case final status?) ...[
+          Semantics(
+            liveRegion: true,
+            child: Text(status,
+                style: TextStyle(
+                    color: p.text,
+                    fontSize: CLType.title,
+                    fontWeight: FontWeight.w600)),
+          ),
+          const SizedBox(height: 8),
+          LinearProgressIndicator(
+            value: widget.progress,
+            minHeight: 4,
+            backgroundColor: p.brandSoft,
+            borderRadius: BorderRadius.circular(CLRadii.pill),
+          ),
+          const SizedBox(height: 16),
+        ],
+      ],
+    );
+  }
+
   String get _authorName => widget.author.activeDisplayName.trim().isEmpty
       ? 'My profile'
       : widget.author.activeDisplayName;
 
-  Widget _identity(BuildContext context) {
+  Widget _identity(BuildContext context, {required bool showTimeline}) {
     final p = cl(context);
     final community = widget.community;
     final anonymous = community != null && widget.anonymous;
@@ -270,7 +302,8 @@ class _PostComposerScreenState extends State<PostComposerScreen> {
                 spacing: 7,
                 runSpacing: 5,
                 children: [
-                  if (widget.showDestinationSummary)
+                  if (widget.showDestinationSummary &&
+                      (showTimeline || community != null))
                     _summary(
                         context,
                         community?.name ?? 'Your timeline',
@@ -326,7 +359,8 @@ class _PostComposerScreenState extends State<PostComposerScreen> {
   Widget _panel(BuildContext context, _ComposerTab tab) => switch (tab) {
         _ComposerTab.write => widget.write,
         _ComposerTab.tags => widget.tags!,
-        _ComposerTab.destination => widget.destination!,
+        _ComposerTab.destination => widget.destination!(
+            (showTimeline) => _intro(context, showTimeline: showTimeline)),
         _ComposerTab.audience => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -504,16 +538,33 @@ class PostComposerChoice extends StatelessWidget {
     required this.icon,
     required this.selected,
     required this.onTap,
-  });
+  }) : _skeletonWidth = null;
+
+  const PostComposerChoice.skeleton({super.key, required double lineWidth})
+      : _skeletonWidth = lineWidth,
+        title = '',
+        subtitle = '',
+        icon = Icons.groups_outlined,
+        selected = false,
+        onTap = null;
+
   final String title;
   final String subtitle;
   final IconData icon;
   final bool selected;
   final VoidCallback? onTap;
+  final double? _skeletonWidth;
 
   @override
   Widget build(BuildContext context) {
     final p = cl(context);
+    final lineWidth = _skeletonWidth;
+    final titleStyle = TextStyle(
+      color: p.text,
+      fontSize: CLType.title,
+      fontWeight: FontWeight.w600,
+    );
+    final subtitleStyle = TextStyle(color: p.text2, fontSize: CLType.caption);
     return Padding(
       padding: const EdgeInsets.only(bottom: 7),
       child: Material(
@@ -526,14 +577,17 @@ class PostComposerChoice extends StatelessWidget {
         child: ListTile(
           onTap: onTap,
           selected: selected,
-          leading: Icon(icon, size: 21, color: selected ? p.brand : p.text2),
-          title: Text(title,
-              style: TextStyle(
-                  color: p.text,
-                  fontSize: CLType.title,
-                  fontWeight: FontWeight.w600)),
-          subtitle: Text(subtitle,
-              style: TextStyle(color: p.text2, fontSize: CLType.caption)),
+          leading: lineWidth == null
+              ? Icon(icon, size: 21, color: selected ? p.brand : p.text2)
+              : const CLSkeleton(width: 21, height: 21),
+          title: lineWidth == null
+              ? Text(title, style: titleStyle)
+              : PostComposerSkeletonLine(
+                  style: titleStyle, width: lineWidth, height: 10),
+          subtitle: lineWidth == null
+              ? Text(subtitle, style: subtitleStyle)
+              : PostComposerSkeletonLine(
+                  style: subtitleStyle, width: lineWidth * .64, height: 8),
           trailing:
               selected ? Icon(Icons.check, size: 19, color: p.brand) : null,
           shape: RoundedRectangleBorder(
@@ -543,4 +597,28 @@ class PostComposerChoice extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Uses the row's text metrics to keep a skeleton aligned at larger text sizes.
+class PostComposerSkeletonLine extends StatelessWidget {
+  const PostComposerSkeletonLine({
+    super.key,
+    required this.style,
+    required this.width,
+    required this.height,
+  });
+
+  final TextStyle style;
+  final double width;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+        alignment: AlignmentDirectional.centerStart,
+        children: [
+          Text('Ag',
+              maxLines: 1, style: style.copyWith(color: Colors.transparent)),
+          CLSkeleton(width: width, height: height),
+        ],
+      );
 }

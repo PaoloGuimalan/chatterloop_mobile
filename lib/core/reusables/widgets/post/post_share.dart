@@ -142,14 +142,15 @@ class _SharePostScreenState extends State<_SharePostScreen> {
       onAudienceChanged:
           _canShare ? (value) => setState(() => _privacy = value) : null,
       destination: widget.allowCommunity
-          ? PostComposerDestination(
-              selected: _community,
-              taggedEntityIds:
-                  _tagged.map((entity) => entity.entityId).toList(),
-              privateSource: _privateSource,
-              enabled: !_sharing,
-              onChanged: _setDestination,
-            )
+          ? (intro) => PostComposerDestination(
+                intro: intro,
+                selected: _community,
+                taggedEntityIds:
+                    _tagged.map((entity) => entity.entityId).toList(),
+                privateSource: _privateSource,
+                enabled: !_sharing,
+                onChanged: _setDestination,
+              )
           : null,
       tags: _canShare
           ? TagEntityPicker(
