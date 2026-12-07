@@ -1,14 +1,3 @@
-// The newsfeed - the app's first tab.
-//
-// Deliberately thin: the composer, the row and the paging behaviour all
-// already exist because the profile feed needed them first, so this screen is
-// mostly an endpoint and a scroll. Anything it invented for itself would be a
-// second version of something a profile already does.
-//
-// It owns its own list rather than reusing ProfileFeed, though, because the
-// two differ where it counts: ProfileFeed is a SECTION inside a profile's
-// scroll view (its parent drives paging), while this IS the scroll view.
-
 import 'dart:async';
 
 import 'package:chatterloop_app/core/design/tokens.dart';
@@ -21,25 +10,13 @@ import 'package:chatterloop_app/core/reusables/widgets/post/post_composer.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_item.dart';
 import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
 import 'package:chatterloop_app/views/moments/moments_strip.dart';
-import 'package:flutter/foundation.dart';
+import 'package:dio/dio.dart';
 import 'package:chatterloop_app/core/reusables/widgets/popular_topics.dart';
 import 'package:go_router/go_router.dart';
 import 'package:chatterloop_app/models/user_models/popular_topic_model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_redux/flutter_redux.dart';
 import 'package:visibility_detector/visibility_detector.dart';
-
-/// 20, matching web's `GetFeedRequest(range: 20)` - and it is load-bearing,
-/// not a preference.
-///
-/// The server's `count` mirrors whatever page_size is sent, because page_size
-/// caps the CANDIDATE query (fetch_friends_posts / fetch_trending_posts) before
-/// visibility filtering runs against it. Ask for 10 candidates and, if those 10
-/// all fail the filter, the response is `{count: 10, results: []}` - a page
-/// that looks like "the feed is empty" while the next 10 candidates were never
-/// asked for. That is exactly what a page's feed did on mobile at 10 while web
-/// showed posts at 20.
-const int _kPageSize = 20;
 
 /// Bumped when the Home tab is tapped while the newsfeed is already showing.
 ///
@@ -62,38 +39,30 @@ class _NewsfeedViewState extends State<NewsfeedView>
   final ScrollController _scrollController = ScrollController();
   final List<PostPreview> _posts = [];
 
-  int _page = 0;
-  bool _hasNext = false;
+  String? _nextCursor;
+  CancelToken? _request;
+  bool _loadError = false;
+  bool _cursorExpired = false;
   bool _isLoading = true;
   bool _isLoadingMore = false;
 
   @override
   void initState() {
     super.initState();
-    _fetch(1);
+    _fetch();
     _scrollController.addListener(_onScroll);
     WidgetsBinding.instance.addObserver(this);
     newsfeedRefreshRequests.addListener(_onRefreshRequested);
   }
 
-  /// Tapping Home on the feed you are already looking at means "give me
-  /// something new" - the same thing the pull-to-refresh gesture means, so it
-  /// runs the same code AND drives the same indicator, rather than silently
-  /// refetching with no sign anything happened.
-  /// Tapping Home while already on Home: refetch page 1, nothing else.
-  ///
-  /// Identical to what pull-to-refresh does, because it is the same call -
-  /// _fetch(1) sets _isLoading, which puts the skeletons on screen. Earlier
-  /// versions of this also animated the scroll and drove the RefreshIndicator's
-  /// spinner through a GlobalKey; both were unnecessary and both failed
-  /// silently, which is why this is now one line.
   void _onRefreshRequested() {
-    if (!mounted) return;
-    _fetch(1);
+    _fetch();
+    if (_scrollController.hasClients) _scrollController.jumpTo(0);
   }
 
   @override
   void dispose() {
+    _request?.cancel();
     newsfeedRefreshRequests.removeListener(_onRefreshRequested);
     WidgetsBinding.instance.removeObserver(this);
     _scrollController.removeListener(_onScroll);
@@ -133,63 +102,98 @@ class _NewsfeedViewState extends State<NewsfeedView>
   }
 
   void _onScroll() {
-    if (!_scrollController.hasClients) return;
-    final position = _scrollController.position;
-    if (position.pixels >= position.maxScrollExtent - 400) {
-      if (_hasNext && !_isLoadingMore && !_isLoading) _fetch(_page + 1);
+    final cursor = _nextCursor;
+    if (cursor == null ||
+        _posts.isEmpty ||
+        _request != null ||
+        _loadError ||
+        !_scrollController.hasClients) {
+      return;
     }
+    if (_scrollController.position.extentAfter <= 400) _fetch(cursor: cursor);
   }
 
-  /// How many all-duplicate pages in a row to walk past before giving up.
-  /// See [_fetch].
-  static const _maxDuplicatePageSkips = 3;
+  Future<void> _fetch({String? cursor}) async {
+    final loadMore = cursor != null;
+    if (loadMore && (_request != null || _posts.isEmpty)) return;
 
-  Future<void> _fetch(int page, {int skips = 0}) async {
-    if (page == 1) {
-      setState(() => _isLoading = true);
-    } else {
-      if (_isLoadingMore || !_hasNext) return;
-      setState(() => _isLoadingMore = true);
-    }
-
-    if (kDebugMode) {
-      print("[newsfeed-view] fetch page=$page "
-          "entity=${appStore.state.userAuth.user.entityId}");
-    }
-    final result = await NewsfeedApi().getNewsfeedRequest(
-      page: page,
-      pageSize: _kPageSize,
-    );
-    if (!mounted) return;
-
-    int added = 0;
+    _request?.cancel();
+    final request = CancelToken();
+    _request = request;
+    final entityId = appStore.state.userAuth.user.entityId;
     setState(() {
-      if (page == 1) _posts.clear();
-      // Ranked feed: a post that was #10 on page 1 can be #11 by the time
-      // page 2 is fetched, so the same post legitimately arrives twice.
-      added = appendDistinctPosts(_posts, result.results);
-      _page = page;
-      _hasNext = result.hasNext;
-      _isLoading = false;
-      _isLoadingMore = false;
+      _isLoading = !loadMore;
+      _isLoadingMore = loadMore;
+      _loadError = false;
+      _cursorExpired = false;
+      if (!loadMore) {
+        _posts.clear();
+        _nextCursor = null;
+      }
     });
 
-    // A page that dedupes away entirely adds no height, so the scroll
-    // position that asked for it is still at the bottom and _onScroll never
-    // fires again - the feed just stops, short of the end. Pull the next page
-    // inline instead. Bounded so a server stuck returning one page can't spin.
-    if (added == 0 &&
-        result.results.isNotEmpty &&
-        _hasNext &&
-        skips < _maxDuplicatePageSkips) {
-      return _fetch(page + 1, skips: skips + 1);
+    try {
+      final api = NewsfeedApi();
+      var after = cursor;
+      NewsfeedPage result;
+      String? next;
+      do {
+        result =
+            await api.getNewsfeedRequest(cursor: after, cancelToken: request);
+        if (!mounted ||
+            _request != request ||
+            appStore.state.userAuth.user.entityId != entityId) {
+          return;
+        }
+        next = result.nextCursor == after ? null : result.nextCursor;
+        after = next;
+        // Parsing skips malformed cards. Resolve a usable first page before
+        // showing the empty state when there is still a continuation.
+      } while (!loadMore && result.posts.isEmpty && next != null);
+      int added = 0;
+      setState(() {
+        added = appendDistinctPosts(_posts, result.posts);
+        _nextCursor = next;
+      });
+      if (next != null && _posts.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted ||
+              !_scrollController.hasClients ||
+              _nextCursor != next) {
+            return;
+          }
+          // Content that adds no scroll extent needs no extra user gesture.
+          if (added == 0 || _scrollController.position.maxScrollExtent <= 0) {
+            _onScroll();
+          }
+        });
+      }
+    } catch (error) {
+      if (!mounted ||
+          _request != request ||
+          appStore.state.userAuth.user.entityId != entityId) {
+        return;
+      }
+      setState(() {
+        _loadError = true;
+        _cursorExpired =
+            error is DioException && error.response?.statusCode == 410;
+      });
+    } finally {
+      if (mounted && _request == request) {
+        _request = null;
+        setState(() {
+          _isLoading = false;
+          _isLoadingMore = false;
+        });
+      }
     }
   }
 
   Future<void> _refresh() {
     // The Moments board reloads with the feed.
     EphemeralEvents.moments.value++;
-    return _fetch(1);
+    return _fetch();
   }
 
   /// The acting entity this feed's contents belong to.
@@ -218,7 +222,7 @@ class _NewsfeedViewState extends State<NewsfeedView>
           // After the frame: this runs during build, and _fetch calls
           // setState.
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _fetch(1);
+            if (mounted) _onRefreshRequested();
           });
         }
         _lastEntityId = entityId;
@@ -228,7 +232,7 @@ class _NewsfeedViewState extends State<NewsfeedView>
   }
 
   Widget _feed() {
-    final isEmpty = !_isLoading && _posts.isEmpty;
+    final isEmpty = !_isLoading && !_loadError && _posts.isEmpty;
 
     return VisibilityDetector(
       // The other flush trigger: switching tabs, or pushing any screen over
@@ -344,8 +348,19 @@ class _NewsfeedViewState extends State<NewsfeedView>
                   },
                 ),
               ),
-            if (_isLoadingMore)
+            if (_posts.isNotEmpty && _isLoadingMore)
               const SliverToBoxAdapter(child: CLLoadMoreIndicator()),
+            if (_loadError)
+              SliverToBoxAdapter(
+                child: Center(
+                  child: TextButton(
+                    onPressed: _cursorExpired
+                        ? _onRefreshRequested
+                        : () => _fetch(cursor: _nextCursor),
+                    child: Text(_cursorExpired ? 'Refresh feed' : 'Try again'),
+                  ),
+                ),
+              ),
           ],
         ),
       ),

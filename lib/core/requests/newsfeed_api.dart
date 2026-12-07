@@ -61,6 +61,13 @@ bool isOwnProfileHandle(String handle) {
   return username.isNotEmpty && username == handle;
 }
 
+class NewsfeedPage {
+  const NewsfeedPage({required this.posts, required this.nextCursor});
+
+  final List<PostPreview> posts;
+  final String? nextCursor;
+}
+
 class NewsfeedApi {
   final String? _authToken;
   NewsfeedApi({String? authToken, Dio? client})
@@ -383,81 +390,46 @@ class NewsfeedApi {
     }
   }
 
-  /// The main newsfeed - everything ranked for this viewer.
-  ///
-  /// Same shape and quirks as [getProfilePostsRequest]: a POST rather than a
-  /// GET because the body carries `viewcache` (which posts the viewer has
-  /// already seen, for engagement scoring), and DRF pagination in the response.
-  ///
-  /// This is the request that most needs its `viewcache` to be real: the
-  /// server DELETES every post id it receives from this viewer's
-  /// NewsfeedIndex bucket, and that deletion is the only thing that drains
-  /// the fan-out inbox. Send an empty list forever and page 1 never moves.
-  Future<PagedResult<PostPreview>> getNewsfeedRequest({
-    int page = 1,
-    // 20, like web. See _kPageSize in newsfeed_view.dart - page_size caps the
-    // server's candidate query before it filters for visibility, so too small
-    // a page can come back empty with a non-zero count.
+  /// Home uses a server cursor. The POST body still carries recorded views.
+  Future<NewsfeedPage> getNewsfeedRequest({
+    String? cursor,
     int pageSize = 20,
+    CancelToken? cancelToken,
   }) async {
-    try {
-      // Logged either side of the await, deliberately. The Node requests print
-      // their URL via ContentValidator and this one printed nothing at all, so
-      // a silent log was indistinguishable from three different failures: the
-      // call never being made, the viewcache read never completing, and the
-      // POST hanging. Now each of those looks different in the console.
-      if (kDebugMode) {
-        print("[newsfeed] GET page=$page size=$pageSize - reading viewcache");
-      }
-      final viewCache = await _pendingViewCache();
-      if (kDebugMode) {
-        print("[newsfeed] POST ${_endpoints.userApiUrl}"
-            "${_endpoints.newsfeedDefault} viewcache=${viewCache.length}");
-      }
-      final response = await _dio.post(
-        _endpoints.newsfeedDefault,
-        data: {'viewcache': viewCache},
-        queryParameters: {'page': page, 'page_size': pageSize},
-      );
-      if (kDebugMode) {
-        final body = response.data;
-        final rows = body is Map ? body['results'] : null;
-        print("[newsfeed] ${response.statusCode} "
-            "type=${body.runtimeType} "
-            "count=${body is Map ? body['count'] : 'n/a'}");
-        // count mirrors page_size on this endpoint (it counts CANDIDATES,
-        // not matches), so logging both together is what made the empty-page
-        // cause visible.
-        print("[newsfeed] rows=${rows is List ? rows.length : 'n/a'}");
-      }
-      // Parse FIRST, and never let bookkeeping cost us a page that already
-      // arrived. _flushViewCache writes to disk; if that throws, the old shape
-      // of this method fell into the catch below and returned an empty page -
-      // discarding posts the server had successfully sent. The flush is a
-      // side effect, not part of the answer.
-      final result = PagedResult.fromDrf(response.data, PostPreview.fromJson);
-      try {
-        await _flushViewCache(viewCache);
-      } catch (e) {
-        if (kDebugMode) print("[newsfeed] viewcache flush failed: $e");
-      }
-      if (kDebugMode) {
-        print("[newsfeed] parsed ${result.results.length} posts "
-            "(hasNext=${result.hasNext})");
-      }
-      return result;
-    } catch (e) {
-      if (kDebugMode) {
-        // Named, and with the status when there is one - "ERROR" alone told us
-        // nothing while this was being diagnosed.
-        print("[newsfeed] request failed: $e");
-        if (e is DioException) {
-          print("[newsfeed] status=${e.response?.statusCode} "
-              "body=${e.response?.data}");
-        }
-      }
-      return PagedResult.empty();
+    final entityId = appStore.state.userAuth.user.entityId;
+    // Switching identity can update secure storage before Redux is refreshed.
+    // Use the same acting identity for the cache and the authenticated request.
+    final token = _authToken ?? await ApiClient.userService.readToken();
+    if (token != null && JwtCodec.readClaims(token)?['entity'] != entityId) {
+      throw StateError('Home feed identity has changed');
     }
+    final viewCache = await ViewCache.instance.snapshot(entityId);
+    final response = await _dio.post(
+      _endpoints.newsfeedDefault,
+      data: {'viewcache': viewCache},
+      queryParameters: {
+        'pagination': 'cursor',
+        'page_size': pageSize,
+        if (cursor != null) 'cursor': cursor,
+      },
+      options: Options(extra: {'authToken': token ?? ''}),
+      cancelToken: cancelToken,
+    );
+    final body = response.data;
+    if (body is! Map || body['results'] is! List) {
+      throw const FormatException('Invalid Home feed response');
+    }
+    final next = body['next'];
+    final posts = PagedResult.fromDrf(body, PostPreview.fromJson).results;
+    try {
+      await _flushViewCache(viewCache);
+    } catch (e) {
+      if (kDebugMode) print('[newsfeed] viewcache flush failed: $e');
+    }
+    return NewsfeedPage(
+      posts: posts,
+      nextCursor: next is String && next.isNotEmpty ? next : null,
+    );
   }
 
   /// Delivers banked view durations WITHOUT wanting the posts back.
