@@ -337,6 +337,11 @@ void main() {
           'post_id': 'scene-2',
           'content_type': 'scene',
           'caption': 'On the trail',
+          'entity': {
+            'id': 'author',
+            'type': 'user',
+            'details': {'first_name': 'Maya', 'last_name': 'Reyes'},
+          },
           'references': [
             {
               'reference': 'https://example.test/scene.mp4',
@@ -361,6 +366,11 @@ void main() {
       expect(find.text('Sent a Scene'), findsOneWidget);
       expect(find.byType(SceneItem), findsOneWidget);
       expect(find.byTooltip('Play Scene'), findsOneWidget);
+      expect(find.byTooltip('Back'), findsNothing);
+      expect(find.byTooltip('Post options'), findsNothing);
+      final author = find.text('Maya Reyes', findRichText: true);
+      expect(tester.getTopLeft(author).dy,
+          lessThan(tester.getTopLeft(find.byType(SceneItem)).dy + 35));
     });
 
     testWidgets('a message reply keeps its quote and gets no card',

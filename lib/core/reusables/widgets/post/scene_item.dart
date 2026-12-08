@@ -671,6 +671,13 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
               child: widget.options!(
                   widget.fullscreen ? _onOptionsMenuVisibilityChanged : null),
             ),
+          if (overlays && !widget.fullscreen)
+            Positioned(
+              left: 16,
+              right: widget.options == null ? 16 : 60,
+              top: 14,
+              child: widget.header,
+            ),
           if (overlays)
             AnimatedPositioned(
               duration: const Duration(milliseconds: 140),
@@ -681,11 +688,11 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  widget.header,
-                  if (post.caption.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    _caption(),
+                  if (widget.fullscreen) ...[
+                    widget.header,
+                    if (post.caption.isNotEmpty) const SizedBox(height: 6),
                   ],
+                  if (post.caption.isNotEmpty) _caption(),
                 ],
               ),
             ),

@@ -134,7 +134,9 @@ void main() {
       expect(tester.getTopLeft(find.byTooltip('Post options')).dy,
           lessThan(tester.getTopLeft(author).dy));
     }
-    expectAuthorAboveCaption();
+    final feedAuthor = find.text('Anya Reyes', findRichText: true);
+    final cardTop = tester.getTopLeft(find.byType(SceneItem)).dy;
+    expect(tester.getTopLeft(feedAuthor).dy, lessThan(cardTop + 35));
     await tester.tapAt(const Offset(160, 155));
     await tester.pumpAndSettle();
     final screen =
