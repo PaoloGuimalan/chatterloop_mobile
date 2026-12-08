@@ -1384,17 +1384,18 @@ void main() {
       expect(player(tester).value.isPlaying, isTrue);
     });
 
-    testWidgets('ordinary posts and Scenes share the same feed autoplay slot',
+    testWidgets('three fully visible posts share one feed autoplay slot',
         (tester) async {
+      const thirdUrl = 'https://example.invalid/third.mp4';
       VideoPlayerPlatform.instance =
           _FakeVideoPlayerPlatform(const Size(1280, 720));
-      tester.view.physicalSize = const Size(390, 440);
+      tester.view.physicalSize = const Size(390, 1100);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final scroll = ScrollController();
       addTearDown(scroll.dispose);
       PostPreview withVideo(String type, String source) => PostPreview.fromJson({
-            'post_id': type,
+            'post_id': source,
             'content_type': type,
             'references': [
               {'reference': source, 'reference_media_type': 'video/mp4'},
@@ -1419,6 +1420,13 @@ void main() {
                       post: withVideo('media', _otherUrl), autoplayScene: true),
                 ),
               ),
+              Center(
+                child: SizedBox(
+                  width: 240,
+                  child: PostItem(
+                      post: withVideo('media', thirdUrl), autoplayScene: true),
+                ),
+              ),
               const SizedBox(height: 900),
             ],
           ),
@@ -1430,16 +1438,25 @@ void main() {
           .map((widget) => widget.controller)
           .where((controller) => controller.dataSource == source)
           .firstOrNull;
-      expect(controllerFor(_videoUrl)?.value.isPlaying, isTrue);
-      expect(controllerFor(_otherUrl)?.value.isPlaying, isNot(true));
-      tester.view.physicalSize = const Size(390, 800);
-      await settle(tester);
+      final items = find.byType(PostItem);
+      expect(items, findsNWidgets(3));
+      expect(tester.getRect(items.last).bottom, lessThan(1100));
       expect(controllerFor(_videoUrl)?.value.isPlaying, isTrue);
       expect(controllerFor(_otherUrl)?.value.isPlaying, isFalse);
+      expect(controllerFor(thirdUrl)?.value.isPlaying, isFalse);
       scroll.jumpTo(50);
       await settle(tester);
       expect(controllerFor(_videoUrl)?.value.isPlaying, isFalse);
       expect(controllerFor(_otherUrl)?.value.isPlaying, isTrue);
+      expect(controllerFor(thirdUrl)?.value.isPlaying, isFalse);
+      scroll.jumpTo(0);
+      await settle(tester);
+      expect(controllerFor(_videoUrl)?.value.isPlaying, isFalse);
+      expect(controllerFor(_otherUrl)?.value.isPlaying, isTrue);
+      scroll.jumpTo(420);
+      await settle(tester);
+      expect(controllerFor(_otherUrl)?.value.isPlaying, isNot(true));
+      expect(controllerFor(thirdUrl)?.value.isPlaying, isTrue);
     });
 
     testWidgets('less than half in view, it waits', (tester) async {

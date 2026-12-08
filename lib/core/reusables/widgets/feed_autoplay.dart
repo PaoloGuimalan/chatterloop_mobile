@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
-/// Gives the first fully visible video card in the feed the autoplay slot.
+/// Gives the autoplay slot to the topmost fully visible card when available.
 class FeedAutoplay extends StatefulWidget {
   const FeedAutoplay({super.key, required this.eligible, required this.child});
 
@@ -18,8 +18,9 @@ class FeedAutoplay extends StatefulWidget {
 }
 
 class _FeedAutoplayState extends State<FeedAutoplay> {
-  static final _visible = <Object>{};
-  static final _active = ValueNotifier<Object?>(null);
+  static final _visible = <_FeedAutoplayState>{};
+  static final _active = ValueNotifier<_FeedAutoplayState?>(null);
+  static bool _choosing = false;
   final _key = UniqueKey();
   bool _fullyVisible = false;
   bool _routeCurrent = false;
@@ -27,9 +28,30 @@ class _FeedAutoplayState extends State<FeedAutoplay> {
   void _updateCandidate() {
     final added = widget.eligible && _fullyVisible && _routeCurrent;
     if (added ? !_visible.add(this) : !_visible.remove(this)) return;
+    if (_choosing) return;
     // Visibility callbacks arrive in batches. Pick from the final set for
     // this frame before notifying any of the players.
-    scheduleMicrotask(() => _active.value = _visible.firstOrNull);
+    _choosing = true;
+    scheduleMicrotask(_choose);
+  }
+
+  static void _choose() {
+    _choosing = false;
+    if (_visible.contains(_active.value)) return;
+    _FeedAutoplayState? next;
+    var top = double.infinity;
+    var left = double.infinity;
+    for (final candidate in _visible) {
+      final render = candidate.context.findRenderObject();
+      if (render is! RenderBox || !render.attached || !render.hasSize) continue;
+      final offset = render.localToGlobal(Offset.zero);
+      if (offset.dy < top || (offset.dy == top && offset.dx < left)) {
+        next = candidate;
+        top = offset.dy;
+        left = offset.dx;
+      }
+    }
+    _active.value = next;
   }
 
   @override
@@ -69,7 +91,7 @@ class _FeedAutoplayState extends State<FeedAutoplay> {
         _fullyVisible = info.visibleFraction == 1;
         _updateCandidate();
       },
-      child: ValueListenableBuilder<Object?>(
+      child: ValueListenableBuilder<_FeedAutoplayState?>(
         valueListenable: _active,
         child: widget.child,
         builder: (_, active, child) =>
