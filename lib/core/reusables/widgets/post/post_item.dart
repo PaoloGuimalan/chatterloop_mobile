@@ -51,6 +51,9 @@ class PostItem extends StatelessWidget {
   /// [PostViewTracker] for why the answer differs by surface.
   final bool trackOwnPosts;
 
+  /// Play a Scene when its feed card is in view.
+  final bool autoplayScene;
+
   /// False drops the reaction summary and the react/comment/share row,
   /// keeping the post itself. For the archive, where the post is hidden from
   /// everyone but its author: there is no audience to react, and offering
@@ -67,6 +70,7 @@ class PostItem extends StatelessWidget {
     this.onOpen,
     this.onDeleted,
     this.trackOwnPosts = false,
+    this.autoplayScene = false,
     this.showEngagement = true,
     this.embedded = false,
   });
@@ -108,6 +112,7 @@ class PostItem extends StatelessWidget {
               FeedReasonBanner(reason: post.feedReason!),
             PostCard(
               post: post,
+              autoplayScene: autoplayScene,
               onChanged: onChanged,
               // onOpen marks this as a FEED row rather than the post's own screen -
               // that's what clamps the caption. It is no longer a body tap target:

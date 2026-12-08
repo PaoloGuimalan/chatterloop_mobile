@@ -58,6 +58,7 @@ class ReplyTarget {
   final String? thumbnail;
   final String? mediaType;
   final String? fileType;
+  final String? postType;
 
   /// Set when the post is itself a share: its single reference is the
   /// ORIGINAL post's id, which is where tapping the card should go.
@@ -81,12 +82,15 @@ class ReplyTarget {
     this.thumbnail,
     this.mediaType,
     this.fileType,
+    this.postType,
     this.sharedPostId,
     this.expiresAt,
     this.attached,
   });
 
   bool get isMessage => type == typeMessage;
+
+  bool get isScene => type == typePost && postType == "scene";
 
   bool get isUnavailable => status == "unavailable";
 
@@ -100,7 +104,7 @@ class ReplyTarget {
 
   bool get isVideo => mediaType?.startsWith("video") == true;
 
-  static ReplyTarget? tryParse(dynamic raw) {
+  static ReplyTarget? tryParse(dynamic raw, {String? postType}) {
     if (raw is! Map) return null;
     final json = Map<String, dynamic>.from(raw);
     final type = (json["type"] ?? "").toString();
@@ -130,6 +134,7 @@ class ReplyTarget {
       thumbnail: str("thumbnail") ?? str("url"),
       mediaType: str("media_type"),
       fileType: str("file_type"),
+      postType: str("postType") ?? postType,
       sharedPostId: str("shared_post_id"),
       expiresAt: DateTime.tryParse(str("expires_at") ?? "")?.toLocal(),
       attached: tryParse(content["attached"]),

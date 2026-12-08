@@ -31,6 +31,23 @@ class MessageContent {
   /// messageType "post" (a post sent with no note): the post's card, which
   /// IS the message. Its content is the post id.
   ReplyTarget? postcard;
+  final String? postType;
+
+  ReplyTarget? get sentPost {
+    if (postcard != null) return postcard;
+    if (messageType != "post" ||
+        postType != "scene" ||
+        content.trim().isEmpty) {
+      return null;
+    }
+    // Live deliveries can contain the source ID before the card is hydrated.
+    return ReplyTarget(
+      type: ReplyTarget.typePost,
+      id: content,
+      status: "active",
+      postType: postType,
+    );
+  }
 
   /// A file message's file: name, link, size. See MessageAttachment.
   MessageAttachment? attachment;
@@ -55,6 +72,7 @@ class MessageContent {
       this.linkPreview,
       {this.replyedtarget,
       this.postcard,
+      this.postType,
       this.attachment});
 
   /// Every field is defensive - a real persisted message threw here (Null
@@ -63,6 +81,7 @@ class MessageContent {
   /// this assumed were always present. Degrading missing fields to sane
   /// defaults beats losing the whole conversation to one malformed message.
   factory MessageContent.fromJson(Map<String, dynamic> json) {
+    final postType = json["postType"]?.toString();
     return MessageContent(
         (json["messageID"] ?? "").toString(),
         (json["conversationID"] ?? "").toString(),
@@ -111,7 +130,8 @@ class MessageContent {
                 Map<String, dynamic>.from(json["linkPreview"]))
             : null,
         replyedtarget: ReplyTarget.tryParse(json["replyedtarget"]),
-        postcard: ReplyTarget.tryParse(json["postcard"]),
+        postcard: ReplyTarget.tryParse(json["postcard"], postType: postType),
+        postType: postType,
         attachment: MessageAttachment.tryParse(json["attachment"]));
   }
 }

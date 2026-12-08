@@ -8,17 +8,21 @@
 
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
+import 'package:chatterloop_app/core/requests/api_client.dart';
 import 'package:chatterloop_app/core/redux/state.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/reusables/widgets/message_content_widget.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_send.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/scene_item.dart';
 import 'package:chatterloop_app/core/reusables/widgets/reply_target_card.dart';
 import 'package:chatterloop_app/models/messages_models/message_content_model.dart';
 import 'package:chatterloop_app/models/messages_models/messages_list_model.dart';
 import 'package:chatterloop_app/models/messages_models/reply_target_model.dart';
 import 'package:chatterloop_app/models/messages_models/send_post_targets_model.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_redux/flutter_redux.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _longName = 'Bartholomew Maximilian Villaverde-Santos de la Cruz';
@@ -100,6 +104,14 @@ void main() {
   });
 
   group('ReplyTarget', () {
+    test('Scene card metadata has Scene sharing language', () {
+      final target = ReplyTarget.tryParse(_target(content: {
+        'caption': 'The trail',
+        'postType': 'scene',
+      }))!;
+      expect(replyTargetSummary(target), 'Sent a Scene · The trail');
+    });
+
     test('parses a live post card', () {
       final target = ReplyTarget.tryParse(_target(content: {
         'caption': 'hello',
@@ -315,6 +327,40 @@ void main() {
       expect(find.byType(ReplyTargetCard), findsOneWidget);
       expect(find.text('sent a post'), findsOneWidget);
       expect(find.text('hello there'), findsOneWidget);
+    });
+
+    testWidgets('a sent Scene becomes a playable Scene card',
+        (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final interceptor = InterceptorsWrapper(onRequest: (options, handler) {
+        handler.resolve(Response(requestOptions: options, data: {
+          'post_id': 'scene-2',
+          'content_type': 'scene',
+          'caption': 'On the trail',
+          'references': [
+            {
+              'reference': 'https://example.test/scene.mp4',
+              'reference_media_type': 'video/mp4',
+            },
+          ],
+        }));
+      });
+      final dio = ApiClient.userService.dio;
+      dio.interceptors.insert(0, interceptor);
+      addTearDown(() => dio.interceptors.remove(interceptor));
+      await pumpBubble(tester, MessageContent.fromJson({
+        'messageID': 'm2',
+        'conversationID': 'c1',
+        'sender': 'them',
+        'content': 'scene-2',
+        'messageType': 'post',
+        'postType': 'scene',
+        'messageDate': '2026-09-24T08:00:00.000Z',
+      }));
+      await tester.pumpAndSettle();
+      expect(find.text('Sent a Scene'), findsOneWidget);
+      expect(find.byType(SceneItem), findsOneWidget);
+      expect(find.byTooltip('Play Scene'), findsOneWidget);
     });
 
     testWidgets('a message reply keeps its quote and gets no card',

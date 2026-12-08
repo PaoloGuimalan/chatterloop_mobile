@@ -1,4 +1,5 @@
 import 'package:chatterloop_app/core/reusables/widgets/community_content_guard.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_card.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_tagging.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
@@ -29,6 +30,7 @@ class MomentSharedPostCard extends StatefulWidget {
   /// Tapping the card (not its video) - the viewer opens the post.
   final VoidCallback? onOpen;
   final double mediaHeight;
+  final ValueChanged<bool>? onScenePlaybackChanged;
 
   /// Drawn inside another card: flat, and never nests again.
   final bool nested;
@@ -39,6 +41,7 @@ class MomentSharedPostCard extends StatefulWidget {
     this.onOpen,
     this.mediaHeight = 200,
     this.nested = false,
+    this.onScenePlaybackChanged,
   });
 
   @override
@@ -99,6 +102,30 @@ class _MomentSharedPostCardState extends State<MomentSharedPostCard> {
   Widget _buildContent(BuildContext context) {
     final p = cl(context);
     final post = PostUpdates.instance.resolve(widget.post);
+    if (post.isScene) {
+      return Material(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(CLRadii.md),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(10),
+              child: Text('Shared Scene',
+                  style: TextStyle(fontSize: CLType.caption, color: p.text2)),
+            ),
+            PostCard(
+              post: post,
+              showOptions: false,
+              showEngagement: false,
+              onScenePlaybackChanged: widget.onScenePlaybackChanged,
+            ),
+          ],
+        ),
+      );
+    }
     final isReshare = post.isShared;
     // A reshare's own reference is the original, not media.
     final media = isReshare
@@ -185,7 +212,8 @@ class _MomentSharedPostCardState extends State<MomentSharedPostCard> {
               MomentSharedPostCard(
                   post: _original!,
                   nested: true,
-                  mediaHeight: widget.mediaHeight)
+                  mediaHeight: widget.mediaHeight,
+                  onScenePlaybackChanged: widget.onScenePlaybackChanged)
             else if (_originalMissing)
               Container(
                 padding: const EdgeInsets.all(10),

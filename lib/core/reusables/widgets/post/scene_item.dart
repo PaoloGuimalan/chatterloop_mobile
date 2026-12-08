@@ -8,10 +8,13 @@ import 'package:chatterloop_app/core/reusables/widgets/post_video_widget.dart';
 import 'package:chatterloop_app/core/ui/cl_alerts.dart';
 import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:video_player/video_player.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
 typedef SceneViewerState = ({bool muted, bool anonymous, Duration position});
+
+const double _railGlyphSize = 28;
 
 /// A Scene's video and overlays. PostCard supplies the stock author and post
 /// actions, and the fullscreen host supplies the stock comments section.
@@ -33,6 +36,8 @@ class SceneItem extends StatefulWidget {
     this.fullscreen = false,
     this.commentsOpen = false,
     this.showEngagement = true,
+    this.autoplay = false,
+    this.onPlaybackChanged,
     this.start,
   });
 
@@ -51,6 +56,8 @@ class SceneItem extends StatefulWidget {
   final bool fullscreen;
   final bool commentsOpen;
   final bool showEngagement;
+  final bool autoplay;
+  final ValueChanged<bool>? onPlaybackChanged;
   final SceneViewerState? start;
 
   @override
@@ -63,35 +70,47 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
   VideoPlayerController? _controller;
   int _loadGeneration = 0;
   bool _loading = false;
+  bool _reportedPlaying = false;
   bool _expanded = false;
-  bool _muted = true;
+  late bool _muted;
+  bool _pausedByUser = false;
+  VideoVisibility _visibility = VideoVisibility.hidden;
   Duration _position = Duration.zero;
   Duration? _scrubbing;
   bool _wasPlaying = false;
   bool _routeWasCurrent = true;
   bool _appActive = true;
+  bool get _canPlay => _routeWasCurrent && _appActive;
   late final _visibilityKey = ObjectKey(this);
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _muted = widget.start?.muted ?? true;
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _appActive = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    _muted = widget.start?.muted ?? !widget.autoplay;
     _position = widget.start?.position ?? Duration.zero;
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final current = ModalRoute.isCurrentOf(context) ?? true;
+    final current = (ModalRoute.isCurrentOf(context) ?? true) &&
+        TickerMode.valuesOf(context).enabled;
     if (_routeWasCurrent && !current) unawaited(_controller?.pause());
+    if (!_routeWasCurrent && current) _scheduleAutoplay();
     _routeWasCurrent = current;
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appActive = state == AppLifecycleState.resumed;
-    if (!_appActive) unawaited(_controller?.pause());
+    if (_appActive) {
+      _scheduleAutoplay();
+    } else {
+      unawaited(_controller?.pause());
+    }
   }
 
   @override
@@ -101,6 +120,8 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
       _releaseVideo();
       _position = Duration.zero;
       _scrubbing = null;
+      _pausedByUser = false;
+      _scheduleAutoplay();
     }
   }
 
@@ -117,18 +138,23 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
     _loading = false;
     final controller = _controller;
     _controller = null;
+    _reportedPlaying = false;
     controller?.removeListener(_videoChanged);
     final source = _heldSource;
     _heldSource = null;
     if (source != null) {
-      unawaited(controller?.pause());
       SharedVideoControllers.release(source, isLocalFile: false);
     }
   }
 
   void _videoChanged() {
-    if (!mounted || _controller == null) return;
-    setState(() => _position = _controller!.value.position);
+    final value = _controller?.value;
+    if (!mounted || value == null) return;
+    setState(() => _position = value.position);
+    if (_reportedPlaying != value.isPlaying) {
+      _reportedPlaying = value.isPlaying;
+      widget.onPlaybackChanged?.call(_reportedPlaying);
+    }
   }
 
   Duration get _duration {
@@ -144,7 +170,7 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
         position: _scrubbing ?? _position,
       );
 
-  Future<VideoPlayerController?> _loadVideo() async {
+  Future<VideoPlayerController?> _loadVideo({bool showError = true}) async {
     if (_controller != null) return _controller;
     final source = _source;
     if (_loading || source == null) return null;
@@ -168,7 +194,7 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
       if (mounted && generation == _loadGeneration) {
         setState(_releaseVideo);
         SharedVideoControllers.evict(source, isLocalFile: false);
-        CLAlerts.show("Couldn't play this Scene.");
+        if (showError) CLAlerts.show("Couldn't play this Scene.");
       }
       return null;
     } finally {
@@ -184,22 +210,71 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
   }
 
   void _onVisibilityChanged(VisibilityInfo info) {
-    if (!mounted || _heldSource == null || info.visibleFraction > 0) return;
-    setState(_releaseVideo);
+    if (!mounted) return;
+    final fraction = info.visibleFraction;
+    final visibility = fraction <= 0
+        ? VideoVisibility.hidden
+        : fraction > .5
+            ? VideoVisibility.watching
+            : VideoVisibility.partly;
+    if (_visibility == visibility) return;
+    _visibility = visibility;
+    if (visibility == VideoVisibility.hidden && _heldSource != null) {
+      if (_routeWasCurrent) unawaited(_controller?.pause());
+      setState(_releaseVideo);
+      return;
+    }
+    unawaited(_autoplay());
+  }
+
+  void _scheduleAutoplay() {
+    if (!widget.autoplay) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_autoplay()));
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  bool get _shouldAutoplay =>
+      mounted &&
+      widget.autoplay &&
+      _canPlay &&
+      _visibility == VideoVisibility.watching &&
+      !_pausedByUser &&
+      _scrubbing == null;
+
+  Future<void> _autoplay() async {
+    if (!_shouldAutoplay) return;
+    final controller = await _loadVideo(showError: false);
+    if (controller == null ||
+        !_shouldAutoplay ||
+        _controller != controller ||
+        controller.value.isPlaying) {
+      return;
+    }
+    await controller.setVolume(_muted ? 0 : 1);
+    if (_shouldAutoplay && _controller == controller) {
+      await controller.play();
+    }
   }
 
   Future<void> _playPause() async {
     final controller = await _loadVideo();
-    if (!mounted || !_routeWasCurrent || !_appActive || controller == null) {
+    if (!mounted ||
+        !_canPlay ||
+        controller == null ||
+        _controller != controller) {
       return;
     }
     if (controller.value.isPlaying) {
+      _pausedByUser = true;
       await controller.pause();
     } else {
+      _pausedByUser = false;
       if (controller.value.position >= controller.value.duration) {
         await controller.seekTo(Duration.zero);
       }
-      await controller.play();
+      if (mounted && _canPlay && _controller == controller) {
+        await controller.play();
+      }
     }
   }
 
@@ -229,12 +304,11 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
       _scrubbing = null;
       _wasPlaying = false;
     });
-    // Scrubbing a poster records the timestamp without opening a feed
-    // decoder. A player that is already open previews the selected frame.
+    // Scrubbing a poster records the timestamp for the player when it opens.
     final controller = widget.fullscreen ? await _loadVideo() : _controller;
     if (!mounted || controller == null) return;
     await controller.seekTo(at);
-    if (resume && mounted && _routeWasCurrent && _appActive) {
+    if (resume && mounted && _canPlay && _controller == controller) {
       await controller.play();
     }
   }
@@ -354,7 +428,7 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
       name: widget.anonymous ? 'Anonymous member' : viewer.activeDisplayName,
       src: widget.anonymous ? null : viewer.activeAvatarSrc,
       kind: widget.anonymous ? 'anonymous' : viewer.activeEntity?.type,
-      size: 26,
+      size: 32,
     );
     if (widget.post.community?.canInteract != true) return avatar;
     return PopupMenuButton<bool>(
@@ -367,8 +441,8 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
         PopupMenuItem<bool>(value: true, child: Text('Anonymous member')),
       ],
       child: SizedBox(
-        width: 44,
-        height: 34,
+        width: 52,
+        height: 40,
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -437,6 +511,7 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
     final fit = widget.fullscreen ? BoxFit.contain : BoxFit.cover;
     final overlays = !widget.commentsOpen;
     final engagement = widget.showEngagement && !post.readOnly;
+    final hidePlaybackControls = playing;
     final body = Material(
       color: const Color(0xFF101419),
       child: Stack(
@@ -469,24 +544,47 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
                 onTap: _openViewer,
               ),
             ),
-          Center(
-            child: _loading
-                ? const SizedBox.square(
-                    dimension: 24,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: Colors.white),
-                  )
-                : IconButton(
-                    tooltip: playing ? 'Pause Scene' : 'Play Scene',
-                    onPressed: _source == null ? null : _playPause,
-                    color: Colors.white,
-                    iconSize: 44,
-                    icon: Icon(playing
-                        ? Icons.pause_rounded
-                        : Icons.play_arrow_rounded),
-                  ),
-          ),
-          if (post.sceneHasAudio)
+          if (hidePlaybackControls)
+            Center(
+              child: Semantics(
+                container: true,
+                label: 'Pause Scene',
+                button: true,
+                onTap: _playPause,
+                customSemanticsActions: post.sceneHasAudio
+                    ? {
+                        CustomSemanticsAction(
+                          label: _muted ? 'Unmute Scene' : 'Mute Scene',
+                        ): _mute,
+                      }
+                    : null,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  excludeFromSemantics: true,
+                  onTap: _playPause,
+                  child: const SizedBox.square(dimension: 60),
+                ),
+              ),
+            ),
+          if (!hidePlaybackControls)
+            Center(
+              child: _loading
+                  ? const SizedBox.square(
+                      dimension: 24,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : IconButton(
+                      tooltip: playing ? 'Pause Scene' : 'Play Scene',
+                      onPressed: _source == null ? null : _playPause,
+                      color: Colors.white,
+                      iconSize: 44,
+                      icon: Icon(playing
+                          ? Icons.pause_rounded
+                          : Icons.play_arrow_rounded),
+                    ),
+            ),
+          if (post.sceneHasAudio && !hidePlaybackControls)
             Align(
               alignment: Alignment.center,
               child: SizedBox(
@@ -529,62 +627,63 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
             AnimatedPositioned(
               duration: const Duration(milliseconds: 140),
               left: 16,
-              right: engagement ? 60 : 16,
+              right: engagement ? 66 : 16,
               bottom: _scrubbing == null ? 20 : 36,
               child: _caption(),
             ),
-          if (overlays && engagement)
+          if (engagement)
             Positioned(
               right: 8,
               bottom: 16,
-              width: 44,
+              width: 52,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                spacing: 8,
                 children: [
-                  if (post.community?.canInteract ?? true)
+                  if (overlays && (post.community?.canInteract ?? true))
                     _SceneAction(
                       label: 'React',
                       count: post.reactionTotal,
                       onTap: widget.onReact,
                       onLongPress: widget.onChooseReaction,
                       icon: widget.reactionGlyph == null
-                          ? const PostGlyph.react(color: Colors.white, size: 24)
+                          ? const PostGlyph.react(
+                              color: Colors.white, size: _railGlyphSize)
                           : Text(widget.reactionGlyph!,
-                              style: const TextStyle(fontSize: 22, height: 1)),
+                              style: const TextStyle(fontSize: 26, height: 1)),
                     ),
-                  if (post.community?.canInteract ?? true)
-                    const SizedBox(height: 6),
                   _SceneAction(
-                    label: 'Comments',
+                    key: const ValueKey('scene-comments'),
+                    label: widget.commentsOpen ? 'Hide comments' : 'Comments',
                     count: post.commentsCount,
                     onTap: widget.onComment == null
                         ? null
                         : () => widget.onComment!.call(_start),
-                    icon:
-                        const PostGlyph.comment(color: Colors.white, size: 24),
+                    icon: const PostGlyph.comment(
+                        color: Colors.white, size: _railGlyphSize),
                   ),
-                  const SizedBox(height: 6),
-                  _SceneAction(
-                    label: 'Share',
-                    count: post.sharesCount,
-                    onTap: widget.onShare,
-                    icon: const PostGlyph.share(color: Colors.white, size: 24),
-                  ),
-                  const SizedBox(height: 6),
-                  _SceneAction(
-                    label: post.isSaved ? 'Unsave Scene' : 'Save Scene',
-                    count: post.savesCount,
-                    onTap: widget.onSave,
-                    icon: Icon(
-                      post.isSaved
-                          ? Icons.bookmark_rounded
-                          : Icons.bookmark_border_rounded,
-                      color: Colors.white,
-                      size: 24,
+                  if (overlays) ...[
+                    _SceneAction(
+                      label: 'Share',
+                      count: post.sharesCount,
+                      onTap: widget.onShare,
+                      icon: const PostGlyph.share(
+                          color: Colors.white, size: _railGlyphSize),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  _identity(),
+                    _SceneAction(
+                      label: post.isSaved ? 'Unsave Scene' : 'Save Scene',
+                      count: post.savesCount,
+                      onTap: widget.onSave,
+                      icon: Icon(
+                        post.isSaved
+                            ? Icons.bookmark_rounded
+                            : Icons.bookmark_border_rounded,
+                        color: Colors.white,
+                        size: _railGlyphSize,
+                      ),
+                    ),
+                    SizedBox(height: 48, child: Center(child: _identity())),
+                  ],
                 ],
               ),
             ),
@@ -598,10 +697,17 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
         ],
       ),
     );
-    if (widget.fullscreen) return body;
+    if (widget.fullscreen) {
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTap: _source == null ? null : _playPause,
+        child: body,
+      );
+    }
     return AspectRatio(
       aspectRatio: 2 / 3,
-      child: _heldSource == null
+      child: !widget.autoplay && _heldSource == null
           ? body
           : VisibilityDetector(
               key: _visibilityKey,
@@ -614,6 +720,7 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
 
 class _SceneAction extends StatelessWidget {
   const _SceneAction({
+    super.key,
     required this.label,
     required this.count,
     required this.icon,
@@ -635,11 +742,12 @@ class _SceneAction extends StatelessWidget {
           onTap: onTap,
           onLongPress: onLongPress,
           child: SizedBox.square(
-            dimension: 44,
+            dimension: 48,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                SizedBox.square(dimension: 24, child: Center(child: icon)),
+                SizedBox.square(
+                    dimension: _railGlyphSize, child: Center(child: icon)),
                 const SizedBox(height: 2),
                 Flexible(
                   child: FittedBox(

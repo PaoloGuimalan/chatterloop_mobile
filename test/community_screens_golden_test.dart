@@ -26,6 +26,8 @@ import 'community_flows_test.dart' show FixtureCommunityApi;
 void main() {
   for (final brightness in Brightness.values) {
     testWidgets('actual community screens ${brightness.name}', (tester) async {
+      ReactionPalette.seed(const []);
+      addTearDown(() => ReactionPalette.seed(const []));
       final previousAuth = appStore.state.userAuth;
       addTearDown(
           () => appStore.dispatch(DispatchModel(setUserAuthT, previousAuth)));
@@ -148,6 +150,7 @@ void main() {
       dio.interceptors.insert(0, interceptor);
       addTearDown(() => dio.interceptors.remove(interceptor));
       const root = ValueKey('native-community-preview');
+      var postGlyphsReady = false;
       Future<void> screen(String name, Widget widget) async {
         final navigator = GlobalKey<NavigatorState>();
         await tester.pumpWidget(RepaintBoundary(
@@ -158,6 +161,17 @@ void main() {
                 key: ValueKey(name),
                 theme: buildCLTheme(brightness),
                 home: const Scaffold())));
+        if (!postGlyphsReady) {
+          // Asset decoding can finish after animations have settled.
+          final context = tester.element(find.byType(Scaffold).first);
+          await tester.runAsync(() async {
+            for (final glyph in ['react', 'comment', 'share', 'options']) {
+              await precacheImage(
+                  AssetImage('assets/images/post_${glyph}_glyph.png'), context);
+            }
+          });
+          postGlyphsReady = true;
+        }
         navigator.currentState!
             .push(MaterialPageRoute<void>(builder: (_) => widget));
         await tester.pumpAndSettle();

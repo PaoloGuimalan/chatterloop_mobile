@@ -64,7 +64,8 @@ class MessageItemView extends StatelessWidget {
     if (message.isDeleted) return "$prefix[Deleted message]";
     // "post": a post sent with no note - its list text is "Sent a post".
     if (message.messageType == "post") {
-      return "${prefix}Sent a post";
+      final kind = message.postType == "scene" ? "Scene" : "post";
+      return "${prefix}Sent a $kind";
     }
     if (message.messageType == "text" || message.messageType == "notif") {
       // Stripped, not raw: this is one clipped line, so "**ship it**" should

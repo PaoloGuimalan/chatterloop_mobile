@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:dio/dio.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter/material.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
@@ -111,7 +112,9 @@ class _CommunityProfileViewState extends State<CommunityProfileView>
       });
     } catch (e) {
       if (!mounted || generation != _generation) return;
-      CLAlerts.requestError(e, fallback: 'Could not load community.');
+      if (e is! DioException || e.response?.statusCode != 404) {
+        CLAlerts.requestError(e, fallback: 'Could not load community.');
+      }
       PostUpdates.instance.clear();
       setState(() {
         _posts.clear();
@@ -422,7 +425,6 @@ class _CommunityProfileViewState extends State<CommunityProfileView>
                       Padding(
                           padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
                           child: ProfileComposerCard.forActingEntity(
-                            showMoment: true,
                             community: community,
                             placeholder:
                                 'Share something with ${community.name}…',
@@ -443,6 +445,7 @@ class _CommunityProfileViewState extends State<CommunityProfileView>
                                 entityId: community.entityId,
                                 child: PostItem(
                                     post: post,
+                                    autoplayScene: true,
                                     onChanged: (updated) => setState(() {
                                           final i = _posts.indexWhere((p) =>
                                               p.postId == updated.postId);

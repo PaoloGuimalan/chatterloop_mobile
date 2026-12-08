@@ -11,7 +11,9 @@ import 'package:chatterloop_app/core/reusables/widgets/post/post_share.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/scene_item.dart';
 import 'package:chatterloop_app/core/utils/upload_limits.dart';
 import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
+import 'package:chatterloop_app/models/user_models/community_model.dart';
 import 'package:chatterloop_app/views/moments/create_moment_screen.dart';
+import 'package:chatterloop_app/views/moments/moment_shared_post_card.dart';
 import 'package:chatterloop_app/views/search/post_preview_view.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -61,6 +63,26 @@ void main() {
     expect(find.text('Photos/Videos'), findsOneWidget);
     expect(find.text('Moments'), findsOneWidget);
     expect(find.text('Scenes'), findsOneWidget);
+  });
+
+  testWidgets('the community composer offers Scenes but leaves out Moments',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ProfileComposerCard.forActingEntity(
+          placeholder: 'Share your thoughts…',
+          community: const Community(
+            realmId: 'realm',
+            entityId: 'community',
+            name: 'Community',
+          ),
+          showMoment: true,
+          onPosted: () {},
+        ),
+      ),
+    ));
+    expect(find.text('Scenes'), findsOneWidget);
+    expect(find.text('Moments'), findsNothing);
   });
 
   testWidgets('a feed Scene opens its fullscreen viewer and stock comments',
@@ -116,11 +138,19 @@ void main() {
     expect(tester.getSize(find.byType(SceneItem)).height, closeTo(760, 1));
 
     await tester.tap(find.text('12'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(tester.getSize(find.byType(SceneItem)).height,
+        inExclusiveRange(228, 760));
     await tester.pumpAndSettle();
     expect(tester.getSize(find.byType(SceneItem)).height, closeTo(228, 1));
     expect(find.byType(PostComments), findsOneWidget);
     expect(find.byType(CommentComposer), findsOneWidget);
-    await tester.tap(find.byTooltip('Close comments'));
+    await tester.tap(find.text('12'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(tester.getSize(find.byType(SceneItem)).height,
+        inExclusiveRange(228, 760));
     await tester.pumpAndSettle();
     expect(find.byType(PostComments), findsNothing);
     expect(tester.getSize(find.byType(SceneItem)).height, closeTo(760, 1));
@@ -129,6 +159,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(SceneItem), findsOneWidget);
     expect(find.byType(AppBar), findsNothing);
+
+    router.go('/');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('12'));
+    final openedScene = find.descendant(
+      of: find.byType(PostPreviewScreen),
+      matching: find.byType(SceneItem),
+    );
+    for (var i = 0; i < 10 && openedScene.evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(openedScene, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(tester.getSize(openedScene).height, inExclusiveRange(228, 760));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(openedScene).height, closeTo(228, 1));
   });
 
   testWidgets('a shared Scene uses a regular post with a nested Scene',
@@ -183,6 +229,63 @@ void main() {
 
     expect(find.byType(PostComposerScreen), findsOneWidget);
     expect(find.byType(SceneItem), findsOneWidget);
+  });
+
+  testWidgets('a Scene shared as a Moment offers inline Scene playback',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Align(
+          alignment: Alignment.topCenter,
+          child: SizedBox(
+            width: 280,
+            child: MomentSharedPostCard(post: PostPreview.fromJson(_scene)),
+          ),
+        ),
+      ),
+    ));
+    expect(find.text('Shared Scene'), findsOneWidget);
+    expect(find.byType(SceneItem), findsOneWidget);
+    expect(find.byTooltip('Play Scene'), findsOneWidget);
+  });
+
+  testWidgets('selected Scene tags appear outside the settings sheet',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    _serve(
+        ApiClient.userService.dio,
+        InterceptorsWrapper(
+          onRequest: (options, handler) => handler.resolve(
+            Response(requestOptions: options, data: {
+              'results': [
+                {
+                  'entity_id': 'user-1',
+                  'type': 'user',
+                  'display_name': 'Mia Walker',
+                  'handle': 'mia',
+                },
+              ],
+            }),
+          ),
+        ));
+    await tester.binding.setSurfaceSize(const Size(390, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      const MaterialApp(home: CreateMomentScreen(isScene: true)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tags'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Mia');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mia Walker'));
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('post-tag-user-1')), findsOneWidget);
+    await tester.tap(find.byTooltip('Remove Mia Walker'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('post-tag-user-1')), findsNothing);
   });
 
   testWidgets('configured Scene limits gate publishing while keeping export',

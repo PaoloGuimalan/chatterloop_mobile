@@ -1454,8 +1454,10 @@ class ConversationStateView extends State<ConversationView> {
     if (quoted == null) return "";
     // A post message (a post sent with no note): which post.
     if (quoted.messageType == "post") {
-      final card = quoted.postcard;
-      return card == null ? "Sent a post" : replyTargetSummary(card);
+      final card = quoted.sentPost;
+      return card == null
+          ? (quoted.postType == "scene" ? "Sent a Scene" : "Sent a post")
+          : replyTargetSummary(card);
     }
     // A sent post / moment or thought reply with no note: say what it was
     // (the panel was otherwise blank).
@@ -1923,7 +1925,7 @@ class ConversationStateView extends State<ConversationView> {
     // A message with no text of its own - a post sent with no note, a moment
     // or thought reply - is quoted as the card it carried.
     final card = target.messageType == "post"
-        ? target.postcard
+        ? target.sentPost
         : (target.messageType == "text" &&
                 target.content.toString().trim().isEmpty &&
                 target.replyedtarget != null &&

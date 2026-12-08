@@ -160,6 +160,7 @@ class ProfileFeedState extends State<ProfileFeed> {
           else
             ..._posts.map((post) => PostItem(
                   post: post,
+                  autoplayScene: !widget.archive,
                   // Archived posts are visible to nobody but their author, so
                   // the react/comment/share row has no one to act on.
                   showEngagement: !widget.archive,

@@ -974,7 +974,7 @@ class ProfileComposerCard extends StatelessWidget {
                         onTap: () => _open(context, withMedia: true),
                       ),
                     ),
-                    if (showMoment)
+                    if (showMoment && community == null)
                       Flexible(
                         flex: 4,
                         child: _ComposerAction(

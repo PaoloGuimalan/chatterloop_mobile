@@ -17,9 +17,12 @@ import 'dart:async';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_attachments.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_card.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_item.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/scene_item.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post_video_widget.dart';
 import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:video_player/video_player.dart';
@@ -218,6 +221,7 @@ void main() {
 
   testWidgets('Scene playback starts inline, seeks, and releases offscreen',
       (tester) async {
+    final semantics = tester.ensureSemantics();
     final fake = _FakeVideoPlayerPlatform(
       const Size(1080, 1920),
       duration: const Duration(minutes: 5),
@@ -237,7 +241,7 @@ void main() {
                 post: PostPreview.fromJson({
               'post_id': 'inline-scene',
               'content_type': 'scene',
-              'details': {'duration_ms': 300000},
+              'details': {'duration_ms': 300000, 'has_audio': true},
               'references': [
                 {'reference': _videoUrl, 'reference_media_type': 'video/mp4'},
               ],
@@ -251,12 +255,19 @@ void main() {
     await tester.tap(find.byTooltip('Play Scene'));
     await tester.pumpAndSettle();
     expect(fake.created, 1);
-    expect(find.byTooltip('Pause Scene'), findsOneWidget);
+    expect(find.byTooltip('Pause Scene'), findsNothing);
+    expect(find.byTooltip('Unmute Scene'), findsNothing);
+    final pause = find.bySemanticsLabel('Pause Scene');
+    expect(pause, findsOneWidget);
     final bar = tester.getRect(find.bySemanticsLabel('Seek Scene'));
     await tester.tapAt(bar.center);
     await tester.pumpAndSettle();
     expect(fake.lastSeek, const Duration(seconds: 150));
-    expect(find.byTooltip('Pause Scene'), findsOneWidget);
+    expect(pause, findsOneWidget);
+    await tester.tap(pause);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Play Scene'), findsOneWidget);
+    semantics.dispose();
     scroll.jumpTo(600);
     await tester.pumpAndSettle();
     expect(SharedVideoControllers.activeCount, 0);
@@ -1144,6 +1155,119 @@ void main() {
       expect(player(tester).value.isPlaying, isTrue);
       expect(player(tester).value.volume, 1);
       expect(find.byIcon(Icons.volume_up), findsOneWidget);
+    });
+
+    testWidgets('fullscreen Scene canvas toggles playback outside the controls',
+        (tester) async {
+      VideoPlayerPlatform.instance =
+          _FakeVideoPlayerPlatform(const Size(720, 1280));
+      final scene = PostPreview.fromJson({
+        'post_id': 'scene',
+        'content_type': 'scene',
+        'references': [
+          {'reference': _videoUrl, 'reference_media_type': 'video/mp4'},
+        ],
+        'details': {'has_audio': true},
+      });
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: PostCard(post: scene, sceneFullscreen: true)),
+      ));
+
+      const canvas = Offset(80, 200);
+      await tester.tapAt(canvas);
+      await settle(tester);
+      expect(find.byType(VideoPlayer), findsOneWidget);
+      expect(player(tester).value.isPlaying, isTrue);
+      expect(find.byIcon(Icons.pause_rounded), findsNothing);
+      expect(find.byIcon(Icons.volume_off_outlined), findsNothing);
+
+      final semantics = tester.ensureSemantics();
+      await tester.pump();
+      final pause = tester.getSemantics(find.bySemanticsLabel('Pause Scene'));
+      final mute = pause.getSemanticsData().customSemanticsActionIds!.single;
+      expect(CustomSemanticsAction.getAction(mute)?.label, 'Unmute Scene');
+      pause.owner!.performAction(pause.id, SemanticsAction.customAction, mute);
+      await settle(tester);
+      expect(player(tester).value.volume, 1);
+      semantics.dispose();
+
+      await tester.tapAt(canvas);
+      await settle(tester);
+      expect(player(tester).value.isPlaying, isFalse);
+      expect(find.byTooltip('Mute Scene'), findsOneWidget);
+    });
+
+    testWidgets('feed Scene autoplay keeps the viewer’s pause and volume',
+        (tester) async {
+      VideoPlayerPlatform.instance =
+          _FakeVideoPlayerPlatform(const Size(720, 1280));
+      tester.view.physicalSize = screen;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final navigator = GlobalKey<NavigatorState>();
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      final scene = PostPreview.fromJson({
+        'post_id': 'feed-scene',
+        'content_type': 'scene',
+        'references': [
+          {'reference': _videoUrl, 'reference_media_type': 'video/mp4'},
+        ],
+        'details': {'has_audio': true},
+      });
+      await tester.pumpWidget(MaterialApp(
+        navigatorKey: navigator,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            controller: scroll,
+            child: Column(children: [
+              PostItem(post: scene, autoplayScene: true),
+              const SizedBox(height: 1300),
+            ]),
+          ),
+        ),
+      ));
+      await settle(tester);
+
+      final controller = player(tester);
+      expect(controller.value.isPlaying, isTrue);
+      expect(controller.value.volume, 1);
+      expect(find.byIcon(Icons.pause_rounded), findsNothing);
+      expect(find.byIcon(Icons.volume_up_outlined), findsNothing);
+      await tester.tap(find.byType(SceneItem));
+      await settle(tester);
+      expect(controller.value.isPlaying, isFalse);
+      await tester.tap(find.byTooltip('Mute Scene'));
+      await tester.tap(find.byTooltip('Play Scene'));
+      await settle(tester);
+      expect(controller.value.isPlaying, isTrue);
+      expect(controller.value.volume, 0);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await settle(tester);
+      expect(controller.value.isPlaying, isFalse);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await settle(tester);
+      expect(controller.value.isPlaying, isTrue);
+
+      unawaited(navigator.currentState!.push<void>(
+        MaterialPageRoute(builder: (_) => const Scaffold()),
+      ));
+      await tester.pumpAndSettle();
+      expect(controller.value.isPlaying, isFalse);
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(player(tester).value.isPlaying, isTrue);
+      expect(player(tester).value.volume, 0);
+
+      await tester.tap(find.byType(SceneItem));
+      await settle(tester);
+      scroll.jumpTo(600);
+      await settle(tester);
+      scroll.jumpTo(0);
+      await settle(tester);
+      expect(find.byTooltip('Play Scene'), findsOneWidget);
+      expect(find.byTooltip('Unmute Scene'), findsOneWidget);
     });
 
     testWidgets('less than half in view, it waits', (tester) async {

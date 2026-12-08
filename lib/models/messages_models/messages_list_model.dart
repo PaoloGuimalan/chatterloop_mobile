@@ -30,6 +30,7 @@ class MessageItem {
   final List<ReactionItem> reactions;
   final bool isDeleted;
   final String messageType;
+  final String? postType;
   final int unread;
   final ConversationDisplayDetails details;
 
@@ -62,6 +63,7 @@ class MessageItem {
     required this.reactions,
     required this.isDeleted,
     required this.messageType,
+    this.postType,
     required this.unread,
     required this.details,
     this.voiceParticipants = const [],
@@ -92,6 +94,7 @@ class MessageItem {
           : const [],
       isDeleted: json["isDeleted"] == true,
       messageType: (json["messageType"] ?? "text").toString(),
+      postType: json["postType"]?.toString(),
       unread: _intValue(json["unread"]),
       details: ConversationDisplayDetails.fromJson(json["details"] is Map
           ? Map<String, dynamic>.from(json["details"])

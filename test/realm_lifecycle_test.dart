@@ -10,6 +10,7 @@ import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/requests/community_api.dart';
 import 'package:chatterloop_app/views/realm/realm_lifecycle_view.dart';
 import 'package:chatterloop_app/models/user_models/realm_lifecycle_model.dart';
+import 'package:chatterloop_app/core/ui/cl_alerts.dart';
 
 class LifecycleFixture extends RealmLifecycleApi {
   @override
@@ -22,14 +23,28 @@ class LifecycleFixture extends RealmLifecycleApi {
 
 class RealtimeMutationFixture extends LifecycleFixture {
   final String? returnServerId;
+  bool deleting = false;
   RealtimeMutationFixture(this.returnServerId);
   @override
-  Future<RealmLifecycle> get(String id) async => RealmLifecycle.fromJson({
-        'realm_id': id,
-        'name': 'Example',
-        'return_server_id': returnServerId,
-        'capabilities': {'can_deactivate_realm': true, 'can_delete_realm': true}
-      });
+  Future<RealmLifecycle> get(String id) async {
+    if (deleting) {
+      final request = RequestOptions(path: '/realms/$id/lifecycle');
+      throw DioException.badResponse(
+          statusCode: 404,
+          requestOptions: request,
+          response: Response(
+              requestOptions: request,
+              statusCode: 404,
+              data: {'detail': 'No Realm matches the given query.'}));
+    }
+    return RealmLifecycle.fromJson({
+      'realm_id': id,
+      'name': 'Example',
+      'return_server_id': returnServerId,
+      'capabilities': {'can_deactivate_realm': true, 'can_delete_realm': true}
+    });
+  }
+
   Future<void> changed() async {
     communityChanges.value++;
     // The SSE refresh can finish before the mutation's HTTP response arrives.
@@ -39,7 +54,10 @@ class RealtimeMutationFixture extends LifecycleFixture {
   @override
   Future<void> deactivate(String id) => changed();
   @override
-  Future<void> delete(String id, String name) => changed();
+  Future<void> delete(String id, String name) {
+    deleting = true;
+    return changed();
+  }
 }
 
 void main() {
@@ -48,6 +66,8 @@ void main() {
       testWidgets(
           'realtime refresh does not suppress successful ${deleting ? 'deletion' : 'deactivation'} navigation (stacked: $stacked)',
           (tester) async {
+        CLAlerts.clear();
+        addTearDown(CLAlerts.clear);
         FlutterSecureStorage.setMockInitialValues({});
         final target = deleting ? '/server/parent' : '/newsfeed';
         final api = RealtimeMutationFixture(deleting ? 'parent' : null);
@@ -89,6 +109,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Outside realm'), findsOneWidget);
         expect(find.byType(RealmLifecycleView), findsNothing);
+        expect(CLAlerts.active.value.map((alert) => alert.type),
+            [CLAlertType.success]);
       });
     }
   }

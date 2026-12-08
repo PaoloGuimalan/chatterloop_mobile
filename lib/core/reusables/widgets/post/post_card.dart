@@ -45,9 +45,11 @@ class PostCard extends StatefulWidget {
   final PostPreview post;
   final bool sceneFullscreen;
   final bool sceneCommentsOpen;
+  final bool autoplayScene;
   final SceneViewerState? sceneStart;
   final bool? sceneAnonymous;
   final ValueChanged<bool>? onSceneIdentityChanged;
+  final ValueChanged<bool>? onScenePlaybackChanged;
 
   /// Called with the updated post after any local change (a reaction), so the
   /// owner can keep its own copy - a feed's list item, or the screen's state.
@@ -98,9 +100,11 @@ class PostCard extends StatefulWidget {
     this.onChanged,
     this.sceneFullscreen = false,
     this.sceneCommentsOpen = false,
+    this.autoplayScene = false,
     this.sceneStart,
     this.sceneAnonymous,
     this.onSceneIdentityChanged,
+    this.onScenePlaybackChanged,
     this.onOpen,
     this.onComment,
     this.onDeleted,
@@ -551,6 +555,8 @@ class _PostCardState extends State<PostCard> {
         showEngagement: widget.showEngagement,
         fullscreen: widget.sceneFullscreen,
         commentsOpen: widget.sceneCommentsOpen,
+        autoplay: widget.autoplayScene && !post.readOnly,
+        onPlaybackChanged: widget.onScenePlaybackChanged,
         start: widget.sceneStart,
         onOpen: (start) => _openScene(start),
         onComment: widget.sceneFullscreen

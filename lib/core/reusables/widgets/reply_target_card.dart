@@ -12,7 +12,11 @@ import 'dart:async';
 
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
+import 'package:chatterloop_app/core/requests/feed_api.dart';
+import 'package:chatterloop_app/core/reusables/widgets/community_content_guard.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_card.dart';
 import 'package:chatterloop_app/models/messages_models/reply_target_model.dart';
+import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -27,7 +31,7 @@ String replyTargetSummary(ReplyTarget target) {
       (target.type == ReplyTarget.typeThought ? target.text : target.caption)
           ?.trim();
   final kind = switch (target.type) {
-    ReplyTarget.typePost => "Sent a post",
+    ReplyTarget.typePost => target.isScene ? "Sent a Scene" : "Sent a post",
     ReplyTarget.typeMoment => "Moment",
     ReplyTarget.typeThought => "Thought",
     _ => "Message",
@@ -36,6 +40,7 @@ String replyTargetSummary(ReplyTarget target) {
 }
 
 String replyTargetLabel(ReplyTarget target, {required String currentEntityId}) {
+  if (target.isScene) return "Sent a Scene";
   if (target.type == ReplyTarget.typePost) return "sent a post";
   final author = target.author;
   final owner = author == null
@@ -58,11 +63,15 @@ class ReplyTargetCard extends StatefulWidget {
   /// normal bubble's surface instead of the faded quote look.
   final bool asMessage;
 
+  /// The conversation can play a sent Scene. Quotes keep their compact card.
+  final bool playScene;
+
   const ReplyTargetCard({
     super.key,
     required this.target,
     this.alignEnd = false,
     this.asMessage = false,
+    this.playScene = false,
   });
 
   @override
@@ -71,11 +80,13 @@ class ReplyTargetCard extends StatefulWidget {
 
 class _ReplyTargetCardState extends State<ReplyTargetCard> {
   Timer? _expiryTimer;
+  Future<PostPreview?>? _scene;
 
   @override
   void initState() {
     super.initState();
     _scheduleExpiry();
+    _loadScene();
   }
 
   @override
@@ -84,6 +95,20 @@ class _ReplyTargetCardState extends State<ReplyTargetCard> {
     if (oldWidget.target.expiresAt != widget.target.expiresAt) {
       _scheduleExpiry();
     }
+    if (oldWidget.playScene != widget.playScene ||
+        oldWidget.target.id != widget.target.id ||
+        oldWidget.target.isScene != widget.target.isScene ||
+        oldWidget.target.status != widget.target.status) {
+      _loadScene();
+    }
+  }
+
+  void _loadScene() {
+    final target = widget.target;
+    _scene =
+        widget.playScene && target.isScene && target.isLiveAt(DateTime.now())
+            ? FeedApi().getPostPreviewRequest(Uri.encodeComponent(target.id))
+            : null;
   }
 
   /// Rebuilds once, the moment a live moment/thought expires, so the card
@@ -113,24 +138,69 @@ class _ReplyTargetCardState extends State<ReplyTargetCard> {
       case ReplyTarget.typeThought:
         return "Thought";
       default:
+        if (target.isScene) return "Shared Scene";
         return target.sharedPostId != null ? "Shared post" : "Post";
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final p = cl(context);
     final target = widget.target;
     final live = target.isLiveAt(DateTime.now());
+    final scene = _scene;
+    final card = live && scene != null
+        ? FutureBuilder<PostPreview?>(
+            future: scene,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return _compactCard(context, live: true);
+              }
+              final post = snapshot.data;
+              if (post == null || !post.isScene || post.isHiddenCommunityPost) {
+                return _compactCard(context, live: false);
+              }
+              return CommunityContentGuard(
+                postId: post.postId,
+                community: post.community,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 260),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(CLRadii.sm),
+                    child: PostCard(
+                      post: post,
+                      showEngagement: false,
+                      showOptions: false,
+                    ),
+                  ),
+                ),
+              );
+            },
+          )
+        : _compactCard(context, live: live);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      child: Row(
+        mainAxisAlignment:
+            widget.alignEnd ? MainAxisAlignment.end : MainAxisAlignment.start,
+        children: [Flexible(child: card)],
+      ),
+    );
+  }
+
+  Widget _compactCard(BuildContext context, {required bool live}) {
+    final p = cl(context);
+    final target = widget.target;
 
     // Only a live feed post has somewhere to go today: moments get their
     // viewer in phase 2, and a thought is entirely on the card already.
     final opensPost = live && target.type == ReplyTarget.typePost;
     final text =
         target.type == ReplyTarget.typeThought ? target.text : target.caption;
-    final goneLine = target.isUnavailable
-        ? "This ${target.type} is no longer available"
-        : "$_kindLabel expired";
+    final goneLine = target.isScene
+        ? "This Scene is no longer available"
+        : target.isUnavailable
+            ? "This ${target.type} is no longer available"
+            : "$_kindLabel expired";
     final authorName = target.author?.displayName ?? "";
     // The thumbnail box is for media. A moment always has some (its box also
     // shows the expired glyph); a post only when it carries an attachment - a
@@ -140,7 +210,7 @@ class _ReplyTargetCardState extends State<ReplyTargetCard> {
             live &&
             target.thumbnail != null);
 
-    final card = ConstrainedBox(
+    return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 260),
       child: Material(
         // As a message: a step off the conversation's surface, with an edge
@@ -156,7 +226,9 @@ class _ReplyTargetCardState extends State<ReplyTargetCard> {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: opensPost
-              ? () => context.push('/post/${target.sharedPostId ?? target.id}')
+              ? () => target.isScene
+                  ? context.push('/scenes/${Uri.encodeComponent(target.id)}')
+                  : context.push('/post/${target.sharedPostId ?? target.id}')
               : null,
           child: Padding(
             padding: const EdgeInsets.all(8),
@@ -210,15 +282,6 @@ class _ReplyTargetCardState extends State<ReplyTargetCard> {
             ),
           ),
         ),
-      ),
-    );
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 5),
-      child: Row(
-        mainAxisAlignment:
-            widget.alignEnd ? MainAxisAlignment.end : MainAxisAlignment.start,
-        children: [Flexible(child: card)],
       ),
     );
   }

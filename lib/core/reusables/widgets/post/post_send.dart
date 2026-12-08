@@ -204,12 +204,13 @@ class _SendPostSheetState extends State<_SendPostSheet> {
       return;
     }
 
+    final kind = widget.post.isScene ? "Scene" : "Post";
     CLAlerts.show(
         result.failed > 0
             ? "Sent to ${result.sent}, but ${result.failed} couldn't be reached"
             : result.sent == 1
-                ? "Post sent"
-                : "Post sent to ${result.sent} chats",
+                ? "$kind sent"
+                : "$kind sent to ${result.sent} chats",
         type: result.failed > 0 ? CLAlertType.warning : CLAlertType.success);
     Navigator.of(context).pop(true);
   }

@@ -1572,10 +1572,12 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
       }
       if (!mounted) return;
       if (widget.isScene) {
-        if (approval == 1) _toast('Your Scene was published');
+        if (approval == 1) {
+          _toast('Your Scene was published', type: CLAlertType.success);
+        }
       } else {
         EphemeralEvents.moments.value++;
-        _toast('Your moment is up for 24 hours');
+        _toast('Your moment is up for 24 hours', type: CLAlertType.success);
       }
       context.pop(true);
     } on MediaEngineException catch (e) {
@@ -1842,7 +1844,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
     if (!mounted) return;
     if (error != null) return _fail(error);
     EphemeralEvents.moments.value++;
-    _toast("Your moment is up for 24 hours");
+    _toast("Your moment is up for 24 hours", type: CLAlertType.success);
     context.pop(true);
   }
 
@@ -2113,6 +2115,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
                         50 +
                         52 +
                         50 +
+                        (_sceneTags.isEmpty ? 0 : 70) +
                         (_overShareLimit ? 48 : 0) +
                         (_draftProblem == null ? 0 : 48);
                     final forTimeline = side.maxHeight - others;
@@ -2208,6 +2211,20 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
                 onPressed: _ready ? _share : null,
               )),
         ]),
+        if (widget.isScene && _sceneTags.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 4, 6),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 64),
+              child: SingleChildScrollView(
+                primary: false,
+                child: PostTagChips(
+                  selected: _sceneTags,
+                  onRemove: _busy ? null : _removeSceneTag,
+                ),
+              ),
+            ),
+          ),
         if (_overShareLimit)
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 0, 4, 8),
@@ -2312,6 +2329,13 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
         enabled: !_busy,
       );
 
+  void _removeSceneTag(SearchResultUser tag) {
+    setState(() => _sceneTags = _sceneTags
+        .where((selected) => selected.entityId != tag.entityId)
+        .toList());
+    _scheduleDraft();
+  }
+
   Future<void> _scenePostSettings() async {
     final community = widget.sceneCommunity;
     var selected = _sceneTags;
@@ -2327,12 +2351,12 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
             child: ConstrainedBox(
               constraints: BoxConstraints(
                   maxHeight: MediaQuery.sizeOf(context).height * .65),
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (community != null)
-                      CommunityIdentityToggle(
+              child: CustomScrollView(
+                primary: false,
+                slivers: [
+                  if (community != null)
+                    SliverToBoxAdapter(
+                      child: CommunityIdentityToggle(
                         title: 'Post anonymously',
                         subtitle: anonymous
                             ? 'Anonymous member'
@@ -2340,17 +2364,28 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
                         value: anonymous,
                         onChanged: (value) => update(() => anonymous = value),
                       ),
-                    TagEntityPicker(
-                      communityEntityId: community?.entityId,
-                      selected: selected,
-                      onChanged: (value) => update(() => selected = value),
                     ),
-                    const SizedBox(height: 12),
-                    CLBtn(
-                        label: 'Done',
-                        onPressed: () => Navigator.pop(sheetContext)),
-                  ],
-                ),
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: TagEntityPicker(
+                            communityEntityId: community?.entityId,
+                            selected: selected,
+                            onChanged: (value) =>
+                                update(() => selected = value),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        CLBtn(
+                            label: 'Done',
+                            onPressed: () => Navigator.pop(sheetContext)),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

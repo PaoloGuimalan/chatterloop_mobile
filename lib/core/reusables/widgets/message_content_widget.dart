@@ -306,9 +306,10 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
   /// A post message that arrived without its card (an older server): a text
   /// bubble saying what it was, never the raw post id as a "file".
   bool get _isBarePostMessage =>
-      _messageContent.messageType == "post" && _messageContent.postcard == null;
-  String get _bubbleContent =>
-      _isBarePostMessage ? "Sent a post" : _messageContent.content;
+      _messageContent.messageType == "post" && _messageContent.sentPost == null;
+  String get _bubbleContent => _isBarePostMessage
+      ? (_messageContent.postType == "scene" ? "Sent a Scene" : "Sent a post")
+      : _messageContent.content;
   String get _bubbleType =>
       _isBarePostMessage ? "text" : _messageContent.messageType;
 
@@ -317,7 +318,7 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
   /// text reply - the post / moment / thought it replied to.
   ReplyTarget? get _ownCard {
     if (_messageContent.isDeleted == true) return null;
-    if (_messageContent.messageType == "post") return _messageContent.postcard;
+    if (_messageContent.messageType == "post") return _messageContent.sentPost;
     final legacy = _nonMessageTarget;
     if (legacy != null &&
         _messageContent.messageType == "text" &&
@@ -355,7 +356,11 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
           ],
         ),
         ReplyTargetCard(
-            target: target, alignEnd: isOwnReply, asMessage: asMessage),
+          target: target,
+          alignEnd: isOwnReply,
+          asMessage: asMessage,
+          playScene: true,
+        ),
         if (asMessage && reactions != null && reactions.isNotEmpty)
           Row(
             mainAxisAlignment:

@@ -240,6 +240,14 @@ class _PostPreviewScreenState extends State<PostPreviewScreen> {
     });
   }
 
+  void _toggleSceneComments() {
+    if (_sceneCommentsOpen) {
+      _closeSceneComments();
+    } else {
+      setState(() => _sceneCommentsOpen = true);
+    }
+  }
+
   void _postDeleted() {
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
@@ -248,69 +256,88 @@ class _PostPreviewScreenState extends State<PostPreviewScreen> {
     }
   }
 
-  Widget _sceneViewer(PostPreview post, CLPalette p) => Column(
-        children: [
-          Expanded(
-            flex: _sceneCommentsOpen ? 3 : 1,
-            child: PostCard(
-              post: post,
-              sceneFullscreen: true,
-              sceneCommentsOpen: _sceneCommentsOpen,
-              sceneStart: _useSceneStart ? widget.sceneStart : null,
-              sceneAnonymous: _anonymousComment,
-              onSceneIdentityChanged: _setAnonymousComment,
-              onComment: () => setState(() => _sceneCommentsOpen = true),
-              onChanged: (updated) => setState(() => _post = updated),
-              onDeleted: _postDeleted,
-            ),
-          ),
-          if (_sceneCommentsOpen)
-            Expanded(
-              flex: 7,
-              child: ColoredBox(
-                color: p.surface,
-                child: Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(left: 16, right: 6),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text('Comments',
-                                style: TextStyle(
-                                    fontSize: CLType.title,
-                                    fontWeight: FontWeight.w700,
-                                    color: p.text)),
-                          ),
-                          IconButton(
-                            tooltip: 'Close comments',
-                            onPressed: _closeSceneComments,
-                            icon: const Icon(Icons.close_rounded),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Divider(height: 1, color: p.border),
-                    Expanded(
-                      child: RefreshIndicator(
-                        onRefresh: () =>
-                            _commentsKey.currentState?.reload() ??
-                            Future<void>.value(),
-                        child: ListView(
-                          controller: _scrollController,
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.symmetric(vertical: 6),
-                          children: [_comments(post)],
+  Widget _sceneViewer(PostPreview post, CLPalette p) => LayoutBuilder(
+        builder: (context, bounds) => TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: 0, end: _sceneCommentsOpen ? 1 : 0),
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeInOut,
+          child: _sceneCommentsPanel(post, p),
+          builder: (context, progress, comments) => Column(
+            children: [
+              Expanded(
+                child: PostCard(
+                  post: post,
+                  sceneFullscreen: true,
+                  sceneCommentsOpen: _sceneCommentsOpen,
+                  sceneStart: _useSceneStart ? widget.sceneStart : null,
+                  sceneAnonymous: _anonymousComment,
+                  onSceneIdentityChanged: _setAnonymousComment,
+                  onComment: _toggleSceneComments,
+                  onChanged: (updated) => setState(() => _post = updated),
+                  onDeleted: _postDeleted,
+                ),
+              ),
+              if (progress > 0)
+                ClipRect(
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    heightFactor: progress,
+                    child: SizedBox(
+                      height: bounds.maxHeight * .7,
+                      child: ExcludeSemantics(
+                        excluding: !_sceneCommentsOpen,
+                        child: IgnorePointer(
+                          ignoring: !_sceneCommentsOpen,
+                          child: comments,
                         ),
                       ),
                     ),
-                    ..._commentComposer(post),
-                  ],
+                  ),
                 ),
+            ],
+          ),
+        ),
+      );
+
+  Widget _sceneCommentsPanel(PostPreview post, CLPalette p) => ColoredBox(
+      color: p.surface,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 16, right: 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text('Comments',
+                      style: TextStyle(
+                          fontSize: CLType.title,
+                          fontWeight: FontWeight.w700,
+                          color: p.text)),
+                ),
+                IconButton(
+                  tooltip: 'Close comments',
+                  onPressed: _closeSceneComments,
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+          ),
+          Divider(height: 1, color: p.border),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: () =>
+                  _commentsKey.currentState?.reload() ?? Future<void>.value(),
+              child: ListView(
+                controller: _scrollController,
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                children: [_comments(post)],
               ),
             ),
+          ),
+          ..._commentComposer(post),
         ],
-      );
+      ));
 
   @override
   Widget build(BuildContext context) {

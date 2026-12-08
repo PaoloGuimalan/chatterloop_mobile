@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:dio/dio.dart';
 import 'package:go_router/go_router.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
@@ -63,8 +64,12 @@ class _RealmLifecycleViewState extends RealmPrivateState<RealmLifecycleView> {
     } catch (error) {
       if (await isCurrent(ticket)) {
         setState(() => _loading = false);
-        CLAlerts.requestError(error,
-            fallback: 'Could not load realm settings.');
+        // A lifecycle event can refresh this screen before the deletion
+        // response arrives. The unavailable view already covers a missing realm.
+        if (error is! DioException || error.response?.statusCode != 404) {
+          CLAlerts.requestError(error,
+              fallback: 'Could not load realm settings.');
+        }
       }
     }
   }

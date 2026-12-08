@@ -130,6 +130,7 @@ class _MomentViewerScreenState extends State<MomentViewerScreen>
   }
 
   PostPreview? _shared;
+  bool _sharedScenePlaying = false;
 
   /// The shared post could not be loaded (deleted, or not yours to see).
   bool _sharedGone = false;
@@ -256,6 +257,7 @@ class _MomentViewerScreenState extends State<MomentViewerScreen>
       ..reset();
     _releaseVideo();
     _shared = null;
+    _sharedScenePlaying = false;
     _sharedGone = false;
     _trayTimer?.cancel();
     _trayOpen = false;
@@ -320,7 +322,8 @@ class _MomentViewerScreenState extends State<MomentViewerScreen>
 
   /// Held, typing a reply, or choosing a reaction: the moment waits.
   void _syncPause() {
-    final paused = _held || _replyFocus.hasFocus || _trayOpen;
+    final paused =
+        _held || _replyFocus.hasFocus || _trayOpen || _sharedScenePlaying;
     if (paused) {
       _progress.stop();
       _video?.pause();
@@ -933,6 +936,11 @@ class _MomentViewerScreenState extends State<MomentViewerScreen>
         post: post,
         mediaHeight: 220,
         onOpen: () => context.push('/post/${post.postId}'),
+        onScenePlaybackChanged: (playing) {
+          if (!mounted || _current != moment) return;
+          _sharedScenePlaying = playing;
+          _syncPause();
+        },
       );
     } else if (_sharedGone) {
       child = Container(

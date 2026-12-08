@@ -330,6 +330,7 @@ class _NewsfeedViewState extends State<NewsfeedView>
                     final post = _posts[index];
                     return PostItem(
                       post: post,
+                      autoplayScene: true,
                       // Including your own. Their NewsfeedIndex rows are
                       // drained by a view arriving like anyone else's, and
                       // nothing else drains them - skip them and your own post
