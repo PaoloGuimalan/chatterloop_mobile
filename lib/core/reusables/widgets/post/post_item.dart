@@ -26,6 +26,7 @@ import 'dart:math' as math;
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
+import 'package:chatterloop_app/core/reusables/widgets/feed_autoplay.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_card.dart';
 import 'package:chatterloop_app/core/utils/view_cache.dart';
 import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
@@ -51,7 +52,7 @@ class PostItem extends StatelessWidget {
   /// [PostViewTracker] for why the answer differs by surface.
   final bool trackOwnPosts;
 
-  /// Play a Scene when its feed card is in view.
+  /// Enable whole-card autoplay for Scenes and post videos in this feed.
   final bool autoplayScene;
 
   /// False drops the reaction summary and the react/comment/share row,
@@ -83,50 +84,65 @@ class PostItem extends StatelessWidget {
       context.push('/post/${post.postId}');
     }
 
+    final card = Container(
+      decoration: embedded
+          ? null
+          : BoxDecoration(
+              color: p.surface,
+              border: post.isScene ? null : Border.all(color: p.border),
+              borderRadius: BorderRadius.circular(CLRadii.md),
+            ),
+      clipBehavior: embedded ? Clip.none : Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Why this post is here at all, above the author row - the order
+          // the sentence reads in ("X commented on this post" THEN the post).
+          //
+          // Lives on the ROW rather than inside PostCard because it is a
+          // property of the feed, not of the post: the post's own screen
+          // shows the same PostCard and has no reason to caption it, and
+          // PostPreview.feedReason is null everywhere but the newsfeed
+          // anyway.
+          if (post.feedReason != null)
+            FeedReasonBanner(reason: post.feedReason!),
+          PostCard(
+            post: post,
+            autoplayScene: autoplayScene,
+            onChanged: onChanged,
+            // onOpen marks this as a FEED row rather than the post's own screen -
+            // that's what clamps the caption. It is no longer a body tap target:
+            // onComment is the only way into the post from here, so tapping a
+            // video in a row plays it instead of navigating off it.
+            onOpen: open,
+            // Without the engagement row there is no comment affordance to
+            // route, and it is the only way a row opens the post.
+            onComment: showEngagement ? open : null,
+            onDeleted: onDeleted,
+            showEngagement: showEngagement,
+          ),
+        ],
+      ),
+    );
+    final media = post.references
+        .where((reference) => reference.isImage || reference.isVideo);
     return PostViewTracker(
       post: post,
       trackOwnPosts: trackOwnPosts,
-      child: Container(
-        margin: embedded ? EdgeInsets.zero : const EdgeInsets.only(bottom: 10),
-        decoration: embedded
-            ? null
-            : BoxDecoration(
-                color: p.surface,
-                border: Border.all(color: p.border),
-                borderRadius: BorderRadius.circular(CLRadii.md),
-              ),
-        clipBehavior: embedded ? Clip.none : Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Why this post is here at all, above the author row - the order
-            // the sentence reads in ("X commented on this post" THEN the post).
-            //
-            // Lives on the ROW rather than inside PostCard because it is a
-            // property of the feed, not of the post: the post's own screen
-            // shows the same PostCard and has no reason to caption it, and
-            // PostPreview.feedReason is null everywhere but the newsfeed
-            // anyway.
-            if (post.feedReason != null)
-              FeedReasonBanner(reason: post.feedReason!),
-            PostCard(
-              post: post,
-              autoplayScene: autoplayScene,
-              onChanged: onChanged,
-              // onOpen marks this as a FEED row rather than the post's own screen -
-              // that's what clamps the caption. It is no longer a body tap target:
-              // onComment is the only way into the post from here, so tapping a
-              // video in a row plays it instead of navigating off it.
-              onOpen: open,
-              // Without the engagement row there is no comment affordance to
-              // route, and it is the only way a row opens the post.
-              onComment: showEngagement ? open : null,
-              onDeleted: onDeleted,
-              showEngagement: showEngagement,
-            ),
-          ],
-        ),
+      child: Padding(
+        padding: embedded ? EdgeInsets.zero : const EdgeInsets.only(bottom: 10),
+        child: autoplayScene
+            ? FeedAutoplay(
+                eligible: !post.readOnly &&
+                    !post.isArchived &&
+                    !post.isHiddenCommunityPost &&
+                    (post.isScene
+                        ? post.sceneVideo != null
+                        : media.length == 1 && media.first.isVideo),
+                child: card,
+              )
+            : card,
       ),
     );
   }

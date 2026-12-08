@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
+import 'package:chatterloop_app/core/reusables/widgets/feed_autoplay.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_glyph.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post_video_widget.dart';
 import 'package:chatterloop_app/core/ui/cl_alerts.dart';
@@ -81,6 +82,8 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
   bool _routeWasCurrent = true;
   bool _appActive = true;
   bool _optionsMenuOpen = false;
+  bool? _feedAllowed;
+  bool _feedAutoplaying = false;
   bool get _canPlay => _routeWasCurrent && _appActive;
   bool get _autoplays => widget.fullscreen || widget.autoplay;
   late final _visibilityKey = ObjectKey(this);
@@ -101,6 +104,17 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
     super.didChangeDependencies();
     final routeCurrent = ModalRoute.isCurrentOf(context) ?? true;
     _updateRoutePlayback(routeCurrent, TickerMode.valuesOf(context).enabled);
+    final feedAllowed = FeedAutoplay.allowedOf(context);
+    if (_feedAllowed != feedAllowed) {
+      _feedAllowed = feedAllowed;
+      if (feedAllowed == false && _feedAutoplaying) {
+        _feedAutoplaying = false;
+        _wasPlaying = false;
+        unawaited(_controller?.pause());
+      } else if (feedAllowed == true) {
+        _scheduleAutoplay();
+      }
+    }
   }
 
   void _onOptionsMenuVisibilityChanged(bool open) {
@@ -153,6 +167,7 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
     final controller = _controller;
     _controller = null;
     _reportedPlaying = false;
+    _feedAutoplaying = false;
     controller?.removeListener(_videoChanged);
     final source = _heldSource;
     _heldSource = null;
@@ -250,16 +265,15 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
       mounted &&
       _autoplays &&
       _canPlay &&
-      (widget.fullscreen || _visibility == VideoVisibility.watching) &&
+      (widget.fullscreen ||
+          (_feedAllowed ?? (_visibility == VideoVisibility.watching))) &&
       !_pausedByUser &&
       _scrubbing == null;
 
   Future<void> _autoplay() async {
     if (!_shouldAutoplay) return;
     final controller = await _loadVideo(showError: false);
-    if (controller == null ||
-        !_shouldAutoplay ||
-        _controller != controller) {
+    if (controller == null || !_shouldAutoplay || _controller != controller) {
       return;
     }
     final volume = _muted ? 0.0 : 1.0;
@@ -267,6 +281,7 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
     if (_shouldAutoplay &&
         _controller == controller &&
         !controller.value.isPlaying) {
+      _feedAutoplaying = !widget.fullscreen && _feedAllowed == true;
       await controller.play();
     }
   }
@@ -283,6 +298,7 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
       _pausedByUser = true;
       await controller.pause();
     } else {
+      _feedAutoplaying = false;
       _pausedByUser = false;
       if (controller.value.position >= controller.value.duration) {
         await controller.seekTo(Duration.zero);

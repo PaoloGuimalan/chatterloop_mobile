@@ -1336,6 +1336,112 @@ void main() {
       expect(find.byTooltip('Unmute Scene'), findsOneWidget);
     });
 
+    testWidgets('feed autoplay waits for the whole card and stops when clipped',
+        (tester) async {
+      VideoPlayerPlatform.instance =
+          _FakeVideoPlayerPlatform(const Size(720, 1280));
+      final scene = PostPreview.fromJson({
+        'post_id': 'whole-scene',
+        'content_type': 'scene',
+        'references': [
+          {'reference': _videoUrl, 'reference_media_type': 'video/mp4'},
+        ],
+      });
+      final scroll = ScrollController(initialScrollOffset: 180);
+      addTearDown(scroll.dispose);
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            controller: scroll,
+            children: [
+              const SizedBox(height: 160),
+              Center(
+                child: SizedBox(
+                  width: 260,
+                  child: PostItem(post: scene, autoplayScene: true),
+                ),
+              ),
+              const SizedBox(height: 800),
+            ],
+          ),
+        ),
+      ));
+      await settle(tester);
+      expect(find.byType(VideoPlayer), findsNothing);
+
+      scroll.jumpTo(150);
+      await settle(tester);
+      expect(player(tester).value.isPlaying, isTrue);
+      scroll.jumpTo(180);
+      await settle(tester);
+      expect(player(tester).value.isPlaying, isFalse);
+
+      await tester.tap(find.byTooltip('Play Scene'));
+      await settle(tester);
+      expect(player(tester).value.isPlaying, isTrue);
+      scroll.jumpTo(210);
+      await settle(tester);
+      expect(player(tester).value.isPlaying, isTrue);
+    });
+
+    testWidgets('ordinary posts and Scenes share the same feed autoplay slot',
+        (tester) async {
+      VideoPlayerPlatform.instance =
+          _FakeVideoPlayerPlatform(const Size(1280, 720));
+      tester.view.physicalSize = const Size(390, 440);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      PostPreview withVideo(String type, String source) => PostPreview.fromJson({
+            'post_id': type,
+            'content_type': type,
+            'references': [
+              {'reference': source, 'reference_media_type': 'video/mp4'},
+            ],
+          });
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            controller: scroll,
+            children: [
+              Center(
+                child: SizedBox(
+                  width: 240,
+                  child: PostItem(
+                      post: withVideo('scene', _videoUrl), autoplayScene: true),
+                ),
+              ),
+              Center(
+                child: SizedBox(
+                  width: 240,
+                  child: PostItem(
+                      post: withVideo('media', _otherUrl), autoplayScene: true),
+                ),
+              ),
+              const SizedBox(height: 900),
+            ],
+          ),
+        ),
+      ));
+      await settle(tester);
+      VideoPlayerController? controllerFor(String source) => tester
+          .widgetList<VideoPlayer>(find.byType(VideoPlayer))
+          .map((widget) => widget.controller)
+          .where((controller) => controller.dataSource == source)
+          .firstOrNull;
+      expect(controllerFor(_videoUrl)?.value.isPlaying, isTrue);
+      expect(controllerFor(_otherUrl)?.value.isPlaying, isNot(true));
+      tester.view.physicalSize = const Size(390, 800);
+      await settle(tester);
+      expect(controllerFor(_videoUrl)?.value.isPlaying, isTrue);
+      expect(controllerFor(_otherUrl)?.value.isPlaying, isFalse);
+      scroll.jumpTo(50);
+      await settle(tester);
+      expect(controllerFor(_videoUrl)?.value.isPlaying, isFalse);
+      expect(controllerFor(_otherUrl)?.value.isPlaying, isTrue);
+    });
+
     testWidgets('less than half in view, it waits', (tester) async {
       // 60px of it showing at the bottom of the screen: a third.
       await pumpFeed(tester, top: screen.height - 60);

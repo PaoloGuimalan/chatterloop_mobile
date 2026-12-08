@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:chatterloop_app/core/design/tokens.dart';
+import 'package:chatterloop_app/core/reusables/widgets/feed_autoplay.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/material.dart';
@@ -305,7 +306,10 @@ class SharedVideoControllers {
     if (!controller.value.isInitialized) return;
 
     final seen = entry.viewers.values;
-    final watching = seen.contains(VideoVisibility.watching);
+    final watchingOutsideFeed = seen.contains(VideoVisibility.watching);
+    final watching =
+        watchingOutsideFeed || seen.contains(VideoVisibility.feedWatching);
+    if (watchingOutsideFeed) entry.feedAutoplaying = false;
     if (watching) {
       if (entry.watched) return;
       entry.watched = true;
@@ -314,13 +318,25 @@ class SharedVideoControllers {
       //   entry.autoMuted = true;
       //   await controller.setVolume(0);
       // }
+      entry.feedAutoplaying = !watchingOutsideFeed;
       await controller.play();
       return;
     }
     entry.watched = false;
-    if (seen.every((v) => v == VideoVisibility.hidden) &&
-        controller.value.isPlaying) {
+    final shouldPause =
+        entry.feedAutoplaying || seen.every((v) => v == VideoVisibility.hidden);
+    entry.feedAutoplaying = false;
+    if (shouldPause && controller.value.isPlaying) {
       await controller.pause();
+    }
+  }
+
+  static void _takeManualControl(VideoPlayerController controller) {
+    for (final entry in _entries.values) {
+      if (identical(entry.controller, controller)) {
+        entry.feedAutoplaying = false;
+        return;
+      }
     }
   }
 }
@@ -336,6 +352,9 @@ enum VideoVisibility {
 
   /// More than half - enough to be watching it.
   watching,
+
+  /// The whole feed row is visible and it holds the autoplay slot.
+  feedWatching,
 }
 
 /// One shared controller and the single [ready] future every viewer of it
@@ -359,6 +378,7 @@ class SharedVideoEntry {
   /// to view, not on every report while it stays there - a video you paused
   /// while watching stays paused.
   bool watched = false;
+  bool feedAutoplaying = false;
 
   /// It has played by itself once, muted. The volume is the viewer's after.
   bool autoMuted = false;
@@ -798,6 +818,7 @@ class _VideoControlsOverlayState extends State<VideoControlsOverlay> {
   }
 
   void _togglePlayback() {
+    SharedVideoControllers._takeManualControl(widget.controller);
     final value = widget.controller.value;
     if (value.isPlaying) {
       widget.controller.pause();
@@ -1508,6 +1529,13 @@ class _InlinePostVideoState extends State<InlinePostVideo> {
   Widget build(BuildContext context) {
     final p = cl(context);
     final onTap = widget.onTap;
+    final feedAllowed = FeedAutoplay.allowedOf(context);
+    final visibility =
+        feedAllowed == null || _visibility == VideoVisibility.hidden
+            ? _visibility
+            : feedAllowed
+                ? VideoVisibility.feedWatching
+                : VideoVisibility.partly;
 
     return LayoutBuilder(builder: (context, constraints) {
       final width = constraints.hasBoundedWidth
@@ -1541,7 +1569,7 @@ class _InlinePostVideoState extends State<InlinePostVideo> {
                 VideoPlayerScreen(
                   videoUrl: widget.source,
                   fillWidth: true,
-                  visibility: _visibility,
+                  visibility: visibility,
                   onAspectRatio: _onPlayerRatio,
                 ),
             ],
