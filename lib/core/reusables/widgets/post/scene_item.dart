@@ -33,6 +33,7 @@ class SceneItem extends StatefulWidget {
     required this.anonymous,
     required this.onIdentityChanged,
     this.options,
+    this.onBack,
     this.reactionGlyph,
     this.fullscreen = false,
     this.commentsOpen = false,
@@ -45,6 +46,7 @@ class SceneItem extends StatefulWidget {
   final PostPreview post;
   final Widget header;
   final Widget Function(ValueChanged<bool>? onMenuVisibilityChanged)? options;
+  final VoidCallback? onBack;
   final ValueChanged<SceneViewerState>? onOpen;
   final ValueChanged<SceneViewerState>? onComment;
   final VoidCallback? onReact;
@@ -647,12 +649,17 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
                 ),
               ),
             ),
-          if (overlays)
+          if (widget.fullscreen && widget.onBack != null)
             Positioned(
-              left: 0,
-              right: widget.options == null ? 0 : 52,
-              top: widget.fullscreen ? MediaQuery.paddingOf(context).top : 0,
-              child: widget.header,
+              left: 8,
+              top: MediaQuery.paddingOf(context).top + 8,
+              child: IconButton(
+                tooltip: 'Back',
+                onPressed: widget.onBack,
+                color: Colors.white,
+                icon: const Icon(Icons.arrow_back_rounded, size: 27,
+                    shadows: [Shadow(color: Colors.black87, blurRadius: 4)]),
+              ),
             ),
           if (overlays && widget.options != null)
             Positioned(
@@ -670,7 +677,17 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
               left: 16,
               right: engagement ? 66 : 16,
               bottom: _scrubbing == null ? 20 : 36,
-              child: _caption(),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  widget.header,
+                  if (post.caption.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    _caption(),
+                  ],
+                ],
+              ),
             ),
           if (engagement)
             Positioned(

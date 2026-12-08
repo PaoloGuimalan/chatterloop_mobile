@@ -44,6 +44,7 @@ import 'package:go_router/go_router.dart';
 class PostCard extends StatefulWidget {
   final PostPreview post;
   final bool sceneFullscreen;
+  final VoidCallback? onSceneBack;
   final bool sceneCommentsOpen;
   final bool autoplayScene;
   final SceneViewerState? sceneStart;
@@ -99,6 +100,7 @@ class PostCard extends StatefulWidget {
     required this.post,
     this.onChanged,
     this.sceneFullscreen = false,
+    this.onSceneBack,
     this.sceneCommentsOpen = false,
     this.autoplayScene = false,
     this.sceneStart,
@@ -555,6 +557,7 @@ class _PostCardState extends State<PostCard> {
             : null,
         showEngagement: widget.showEngagement,
         fullscreen: widget.sceneFullscreen,
+        onBack: widget.onSceneBack,
         commentsOpen: widget.sceneCommentsOpen,
         autoplay: widget.autoplayScene && !post.readOnly,
         onPlaybackChanged: widget.onScenePlaybackChanged,
@@ -703,7 +706,8 @@ class _PostCardState extends State<PostCard> {
     final text2 = overlay ? Colors.white : p.text2;
     final text3 = overlay ? Colors.white70 : p.text3;
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, 14, overlay ? 0 : 16, 0),
+      padding:
+          overlay ? EdgeInsets.zero : const EdgeInsets.fromLTRB(16, 14, 16, 0),
       child: Row(
         crossAxisAlignment:
             overlay ? CrossAxisAlignment.start : CrossAxisAlignment.center,

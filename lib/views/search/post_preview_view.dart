@@ -27,6 +27,7 @@ import 'package:chatterloop_app/models/post_models/newsfeed_models.dart';
 import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:chatterloop_app/core/requests/community_api.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/utils/post_updates.dart';
@@ -248,6 +249,16 @@ class _PostPreviewScreenState extends State<PostPreviewScreen> {
     }
   }
 
+  void _backFromScene() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.pop();
+    } else {
+      GoRouter.maybeOf(context)?.go('/');
+    }
+  }
+
   void _postDeleted() {
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
@@ -268,6 +279,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen> {
                 child: PostCard(
                   post: post,
                   sceneFullscreen: true,
+                  onSceneBack: _backFromScene,
                   sceneCommentsOpen: _sceneCommentsOpen,
                   sceneStart: _useSceneStart ? widget.sceneStart : null,
                   sceneAnonymous: _anonymousComment,

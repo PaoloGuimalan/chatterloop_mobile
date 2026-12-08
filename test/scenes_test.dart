@@ -125,6 +125,16 @@ void main() {
     expect(find.text('16'), findsOneWidget);
     expect(find.byTooltip('Interaction identity'), findsNothing);
     expect(find.byTooltip('Unmute Scene'), findsOneWidget);
+    expect(find.byTooltip('Back'), findsNothing);
+    void expectAuthorAboveCaption() {
+      final author = find.text('Anya Reyes', findRichText: true);
+      final caption = find.text('A morning on the trail', findRichText: true);
+      expect(tester.getBottomLeft(author).dy,
+          lessThan(tester.getTopLeft(caption).dy));
+      expect(tester.getTopLeft(find.byTooltip('Post options')).dy,
+          lessThan(tester.getTopLeft(author).dy));
+    }
+    expectAuthorAboveCaption();
     await tester.tapAt(const Offset(160, 155));
     await tester.pumpAndSettle();
     final screen =
@@ -133,6 +143,8 @@ void main() {
     expect(screen.postId, 'trail');
     expect(find.byTooltip('Mute Scene'), findsOneWidget);
     expect(find.byType(AppBar), findsNothing);
+    expect(find.byTooltip('Back'), findsOneWidget);
+    expectAuthorAboveCaption();
     expect(tester.getSize(find.byType(SceneItem)).height, closeTo(760, 1));
 
     await tester.tap(find.text('12'));
@@ -153,12 +165,15 @@ void main() {
     expect(find.byType(PostComments), findsNothing);
     expect(tester.getSize(find.byType(SceneItem)).height, closeTo(760, 1));
 
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PostPreviewScreen), findsNothing);
     router.go('/post/trail');
     await tester.pumpAndSettle();
     expect(find.byType(SceneItem), findsOneWidget);
     expect(find.byType(AppBar), findsNothing);
 
-    router.go('/');
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('12'));
     final openedScene = find.descendant(
