@@ -124,9 +124,7 @@ void main() {
     expect(find.text('36'), findsOneWidget);
     expect(find.text('16'), findsOneWidget);
     expect(find.byTooltip('Interaction identity'), findsNothing);
-    await tester.tap(find.byTooltip('Unmute Scene'));
-    await tester.pump();
-    expect(find.byTooltip('Mute Scene'), findsOneWidget);
+    expect(find.byTooltip('Unmute Scene'), findsOneWidget);
     await tester.tapAt(const Offset(160, 155));
     await tester.pumpAndSettle();
     final screen =
@@ -175,6 +173,30 @@ void main() {
     expect(tester.getSize(openedScene).height, inExclusiveRange(228, 760));
     await tester.pumpAndSettle();
     expect(tester.getSize(openedScene).height, closeTo(228, 1));
+  });
+
+  testWidgets('the Scene interaction chevron overlaps the avatar without presence',
+      (tester) async {
+    final scene = PostPreview.fromJson({
+      ..._scene,
+      'approval': 1,
+      'community': {'realm_id': 'club', 'name': 'Club', 'is_member': true},
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Center(child: SizedBox(width: 300, child: PostCard(post: scene))),
+      ),
+    ));
+    final identity = find.byTooltip('Interaction identity');
+    final avatar =
+        find.descendant(of: identity, matching: find.byType(CLAvatar));
+    final chevron = find.descendant(
+        of: identity, matching: find.byIcon(Icons.expand_more_rounded));
+    expect(tester.widget<CLAvatar>(avatar).entityId, isNull);
+    expect(tester.getRect(avatar).overlaps(tester.getRect(chevron)), isTrue);
+    await tester.tap(identity);
+    await tester.pumpAndSettle();
+    expect(find.text('Anonymous member'), findsOneWidget);
   });
 
   testWidgets('a shared Scene uses a regular post with a nested Scene',

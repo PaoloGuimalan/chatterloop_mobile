@@ -12,9 +12,9 @@ import 'package:flutter/semantics.dart';
 import 'package:video_player/video_player.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
-typedef SceneViewerState = ({bool muted, bool anonymous, Duration position});
+typedef SceneViewerState = ({bool anonymous, Duration position});
 
-const double _railGlyphSize = 28;
+const double _railGlyphSize = 26;
 
 /// A Scene's video and overlays. PostCard supplies the stock author and post
 /// actions, and the fullscreen host supplies the stock comments section.
@@ -43,7 +43,7 @@ class SceneItem extends StatefulWidget {
 
   final PostPreview post;
   final Widget header;
-  final Widget? options;
+  final Widget Function(ValueChanged<bool>? onMenuVisibilityChanged)? options;
   final ValueChanged<SceneViewerState>? onOpen;
   final ValueChanged<SceneViewerState>? onComment;
   final VoidCallback? onReact;
@@ -80,7 +80,9 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
   bool _wasPlaying = false;
   bool _routeWasCurrent = true;
   bool _appActive = true;
+  bool _optionsMenuOpen = false;
   bool get _canPlay => _routeWasCurrent && _appActive;
+  bool get _autoplays => widget.fullscreen || widget.autoplay;
   late final _visibilityKey = ObjectKey(this);
 
   @override
@@ -89,15 +91,27 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _appActive = lifecycle == null || lifecycle == AppLifecycleState.resumed;
-    _muted = widget.start?.muted ?? !widget.autoplay;
+    _muted = !_autoplays;
     _position = widget.start?.position ?? Duration.zero;
+    if (widget.fullscreen) _scheduleAutoplay();
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final current = (ModalRoute.isCurrentOf(context) ?? true) &&
-        TickerMode.valuesOf(context).enabled;
+    final routeCurrent = ModalRoute.isCurrentOf(context) ?? true;
+    _updateRoutePlayback(routeCurrent, TickerMode.valuesOf(context).enabled);
+  }
+
+  void _onOptionsMenuVisibilityChanged(bool open) {
+    if (!mounted) return;
+    _optionsMenuOpen = open;
+    _updateRoutePlayback(ModalRoute.of(context)?.isCurrent ?? true,
+        TickerMode.valuesOf(context).enabled);
+  }
+
+  void _updateRoutePlayback(bool routeCurrent, bool tickerEnabled) {
+    final current = (routeCurrent || _optionsMenuOpen) && tickerEnabled;
     if (_routeWasCurrent && !current) unawaited(_controller?.pause());
     if (!_routeWasCurrent && current) _scheduleAutoplay();
     _routeWasCurrent = current;
@@ -165,7 +179,6 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
   }
 
   SceneViewerState get _start => (
-        muted: _muted,
         anonymous: widget.anonymous,
         position: _scrubbing ?? _position,
       );
@@ -228,16 +241,16 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
   }
 
   void _scheduleAutoplay() {
-    if (!widget.autoplay) return;
+    if (!_autoplays) return;
     WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_autoplay()));
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   bool get _shouldAutoplay =>
       mounted &&
-      widget.autoplay &&
+      _autoplays &&
       _canPlay &&
-      _visibility == VideoVisibility.watching &&
+      (widget.fullscreen || _visibility == VideoVisibility.watching) &&
       !_pausedByUser &&
       _scrubbing == null;
 
@@ -246,12 +259,14 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
     final controller = await _loadVideo(showError: false);
     if (controller == null ||
         !_shouldAutoplay ||
-        _controller != controller ||
-        controller.value.isPlaying) {
+        _controller != controller) {
       return;
     }
-    await controller.setVolume(_muted ? 0 : 1);
-    if (_shouldAutoplay && _controller == controller) {
+    final volume = _muted ? 0.0 : 1.0;
+    if (controller.value.volume != volume) await controller.setVolume(volume);
+    if (_shouldAutoplay &&
+        _controller == controller &&
+        !controller.value.isPlaying) {
       await controller.play();
     }
   }
@@ -424,11 +439,10 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
     final viewer = appStore.state.userAuth.user;
     final avatar = CLAvatar(
       id: widget.anonymous ? null : viewer.activeAvatarSeed,
-      entityId: widget.anonymous ? null : viewer.entityId,
       name: widget.anonymous ? 'Anonymous member' : viewer.activeDisplayName,
       src: widget.anonymous ? null : viewer.activeAvatarSrc,
       kind: widget.anonymous ? 'anonymous' : viewer.activeEntity?.type,
-      size: 32,
+      size: 36,
     );
     if (widget.post.community?.canInteract != true) return avatar;
     return PopupMenuButton<bool>(
@@ -442,13 +456,23 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
       ],
       child: SizedBox(
         width: 52,
-        height: 40,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+        height: 48,
+        child: Stack(
+          alignment: Alignment.center,
           children: [
             avatar,
-            const Icon(Icons.expand_more_rounded,
-                color: Colors.white, size: 14),
+            Positioned(
+              right: 7,
+              bottom: 5,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: cl(context).surface,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(Icons.expand_more_rounded,
+                    color: cl(context).text, size: 15),
+              ),
+            ),
           ],
         ),
       ),
@@ -621,7 +645,8 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
                   8,
               width: 44,
               height: 44,
-              child: widget.options!,
+              child: widget.options!(
+                  widget.fullscreen ? _onOptionsMenuVisibilityChanged : null),
             ),
           if (overlays)
             AnimatedPositioned(
@@ -650,7 +675,7 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
                           ? const PostGlyph.react(
                               color: Colors.white, size: _railGlyphSize)
                           : Text(widget.reactionGlyph!,
-                              style: const TextStyle(fontSize: 26, height: 1)),
+                              style: const TextStyle(fontSize: 24, height: 1)),
                     ),
                   _SceneAction(
                     key: const ValueKey('scene-comments'),

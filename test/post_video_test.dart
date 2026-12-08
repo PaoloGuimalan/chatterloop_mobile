@@ -25,6 +25,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:video_player/video_player.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 import 'package:visibility_detector/visibility_detector.dart';
@@ -1157,7 +1158,7 @@ void main() {
       expect(find.byIcon(Icons.volume_up), findsOneWidget);
     });
 
-    testWidgets('fullscreen Scene canvas toggles playback outside the controls',
+    testWidgets('fullscreen Scene autoplays with sound and keeps playing under its options',
         (tester) async {
       VideoPlayerPlatform.instance =
           _FakeVideoPlayerPlatform(const Size(720, 1280));
@@ -1174,9 +1175,16 @@ void main() {
       ));
 
       const canvas = Offset(80, 200);
-      await tester.tapAt(canvas);
       await settle(tester);
       expect(find.byType(VideoPlayer), findsOneWidget);
+      expect(player(tester).value.isPlaying, isTrue);
+      expect(player(tester).value.volume, 1);
+      await tester.tap(find.byTooltip('Post options'));
+      await tester.pumpAndSettle();
+      expect(find.text('Report'), findsOneWidget);
+      expect(player(tester).value.isPlaying, isTrue);
+      Navigator.of(tester.element(find.text('Report'))).pop();
+      await tester.pumpAndSettle();
       expect(player(tester).value.isPlaying, isTrue);
       expect(find.byIcon(Icons.pause_rounded), findsNothing);
       expect(find.byIcon(Icons.volume_off_outlined), findsNothing);
@@ -1185,16 +1193,74 @@ void main() {
       await tester.pump();
       final pause = tester.getSemantics(find.bySemanticsLabel('Pause Scene'));
       final mute = pause.getSemanticsData().customSemanticsActionIds!.single;
-      expect(CustomSemanticsAction.getAction(mute)?.label, 'Unmute Scene');
+      expect(CustomSemanticsAction.getAction(mute)?.label, 'Mute Scene');
       pause.owner!.performAction(pause.id, SemanticsAction.customAction, mute);
       await settle(tester);
-      expect(player(tester).value.volume, 1);
+      expect(player(tester).value.volume, 0);
       semantics.dispose();
 
       await tester.tapAt(canvas);
       await settle(tester);
       expect(player(tester).value.isPlaying, isFalse);
-      expect(find.byTooltip('Mute Scene'), findsOneWidget);
+      expect(find.byTooltip('Unmute Scene'), findsOneWidget);
+    });
+
+    testWidgets('tapping a paused and muted feed Scene opens it with sound',
+        (tester) async {
+      VideoPlayerPlatform.instance =
+          _FakeVideoPlayerPlatform(const Size(720, 1280));
+      final scene = PostPreview.fromJson({
+        'post_id': 'scene',
+        'content_type': 'scene',
+        'references': [
+          {'reference': _videoUrl, 'reference_media_type': 'video/mp4'},
+        ],
+        'details': {'has_audio': true},
+      });
+      final router = GoRouter(routes: [
+        GoRoute(
+          path: '/',
+          builder: (_, __) => Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 300,
+                child: PostCard(post: scene, autoplayScene: true),
+              ),
+            ),
+          ),
+        ),
+        GoRoute(
+          path: '/scenes/:id',
+          builder: (_, state) => Scaffold(
+            body: PostCard(
+              post: scene,
+              sceneFullscreen: true,
+              sceneStart: state.extra as SceneViewerState,
+            ),
+          ),
+        ),
+      ]);
+      addTearDown(router.dispose);
+      await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+      await settle(tester);
+      await tester.tap(find.byType(SceneItem));
+      await settle(tester);
+      await tester.tap(find.byTooltip('Mute Scene'));
+      final feedPlayer = tester.widget<VideoPlayer>(find.byType(VideoPlayer));
+      expect(feedPlayer.controller.value.volume, 0);
+      expect(feedPlayer.controller.value.isPlaying, isFalse);
+
+      final feedRect = tester.getRect(find.byType(SceneItem));
+      await tester.tapAt(feedRect.centerLeft + const Offset(30, 0));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SceneItem>(find.byType(SceneItem)).fullscreen, isTrue);
+      final viewerPlayer = tester.widget<VideoPlayer>(find.byType(VideoPlayer));
+      expect(viewerPlayer.controller.value.volume, 1);
+      expect(viewerPlayer.controller.value.isPlaying, isTrue);
+
+      router.pop();
+      await tester.pumpAndSettle();
+      expect(feedPlayer.controller.value.isPlaying, isFalse);
     });
 
     testWidgets('feed Scene autoplay keeps the viewer’s pause and volume',

@@ -544,9 +544,10 @@ class _PostCardState extends State<PostCard> {
         header: Builder(
             builder: (context) => _header(context, post, overlay: true)),
         options: widget.showOptions && !post.readOnly
-            ? PostOptionsButton(
+            ? (onMenuVisibilityChanged) => PostOptionsButton(
                 post: post,
                 overlay: true,
+                onMenuVisibilityChanged: onMenuVisibilityChanged,
                 onChanged: _updatePost,
                 onSave: (_) => _saveScene(),
                 onDeleted: widget.onDeleted,

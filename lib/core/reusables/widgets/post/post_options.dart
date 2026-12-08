@@ -88,6 +88,7 @@ class PostOptionsButton extends StatefulWidget {
   final CommunityApi? communityApi;
   final bool overlay;
   final ValueChanged<bool>? onSave;
+  final ValueChanged<bool>? onMenuVisibilityChanged;
 
   /// Reports the post back after save/archive so the owner updates in place.
   final ValueChanged<PostPreview>? onChanged;
@@ -102,6 +103,7 @@ class PostOptionsButton extends StatefulWidget {
     this.communityApi,
     this.overlay = false,
     this.onSave,
+    this.onMenuVisibilityChanged,
     this.onChanged,
     this.onDeleted,
   });
@@ -288,11 +290,18 @@ class _PostOptionsButtonState extends State<PostOptionsButton> {
         box.localToGlobal(Offset.zero, ancestor: overlay),
         box.localToGlobal(box.size.bottomRight(Offset.zero),
             ancestor: overlay));
-    final option = await showMenu<_PostOption>(
-        context: context,
-        color: p.surface,
-        position: RelativeRect.fromRect(rect, Offset.zero & overlay.size),
-        items: _menuItems(p, post, mine, community));
+    final onMenuVisibilityChanged = widget.onMenuVisibilityChanged;
+    _PostOption? option;
+    onMenuVisibilityChanged?.call(true);
+    try {
+      option = await showMenu<_PostOption>(
+          context: context,
+          color: p.surface,
+          position: RelativeRect.fromRect(rect, Offset.zero & overlay.size),
+          items: _menuItems(p, post, mine, community));
+    } finally {
+      onMenuVisibilityChanged?.call(false);
+    }
     if (!mounted ||
         option == null ||
         actor != _actingEntityId() ||
@@ -512,7 +521,12 @@ class _PostOptionsButtonState extends State<PostOptionsButton> {
           icon: icon,
           constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
           splashRadius: 20,
-          onSelected: (option) => _runOption(option, widget.post, null),
+          onOpened: () => widget.onMenuVisibilityChanged?.call(true),
+          onCanceled: () => widget.onMenuVisibilityChanged?.call(false),
+          onSelected: (option) {
+            widget.onMenuVisibilityChanged?.call(false);
+            _runOption(option, widget.post, null);
+          },
           itemBuilder: (_) =>
               _menuItems(p, widget.post, isOwnPost(widget.post), null));
     }
