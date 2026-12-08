@@ -47,6 +47,7 @@ class PostCard extends StatefulWidget {
   final VoidCallback? onSceneBack;
   final bool sceneCommentsOpen;
   final bool autoplayScene;
+  final bool sceneStartsUnmuted;
   final SceneViewerState? sceneStart;
   final bool? sceneAnonymous;
   final ValueChanged<bool>? onSceneIdentityChanged;
@@ -103,6 +104,7 @@ class PostCard extends StatefulWidget {
     this.onSceneBack,
     this.sceneCommentsOpen = false,
     this.autoplayScene = false,
+    this.sceneStartsUnmuted = false,
     this.sceneStart,
     this.sceneAnonymous,
     this.onSceneIdentityChanged,
@@ -560,6 +562,7 @@ class _PostCardState extends State<PostCard> {
         onBack: widget.onSceneBack,
         commentsOpen: widget.sceneCommentsOpen,
         autoplay: widget.autoplayScene && !post.readOnly,
+        startsUnmuted: widget.sceneStartsUnmuted,
         onPlaybackChanged: widget.onScenePlaybackChanged,
         start: widget.sceneStart,
         onOpen: (start) => _openScene(start),

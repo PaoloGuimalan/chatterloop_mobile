@@ -337,6 +337,7 @@ void main() {
           'post_id': 'scene-2',
           'content_type': 'scene',
           'caption': 'On the trail',
+          'details': {'has_audio': true},
           'entity': {
             'id': 'author',
             'type': 'user',
@@ -366,6 +367,8 @@ void main() {
       expect(find.text('Sent a Scene'), findsOneWidget);
       expect(find.byType(SceneItem), findsOneWidget);
       expect(find.byTooltip('Play Scene'), findsOneWidget);
+      expect(find.byTooltip('Mute Scene'), findsOneWidget);
+      expect(find.byTooltip('Unmute Scene'), findsNothing);
       expect(find.byTooltip('Back'), findsNothing);
       expect(find.byTooltip('Post options'), findsNothing);
       final author = find.text('Maya Reyes', findRichText: true);

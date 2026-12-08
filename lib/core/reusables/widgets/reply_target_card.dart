@@ -170,6 +170,7 @@ class _ReplyTargetCardState extends State<ReplyTargetCard> {
                       post: post,
                       showEngagement: false,
                       showOptions: false,
+                      sceneStartsUnmuted: true,
                     ),
                   ),
                 ),

@@ -39,6 +39,7 @@ class SceneItem extends StatefulWidget {
     this.commentsOpen = false,
     this.showEngagement = true,
     this.autoplay = false,
+    this.startsUnmuted = false,
     this.onPlaybackChanged,
     this.start,
   });
@@ -60,6 +61,7 @@ class SceneItem extends StatefulWidget {
   final bool commentsOpen;
   final bool showEngagement;
   final bool autoplay;
+  final bool startsUnmuted;
   final ValueChanged<bool>? onPlaybackChanged;
   final SceneViewerState? start;
 
@@ -96,7 +98,7 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _appActive = lifecycle == null || lifecycle == AppLifecycleState.resumed;
-    _muted = !_autoplays;
+    _muted = !_autoplays && !widget.startsUnmuted;
     _position = widget.start?.position ?? Duration.zero;
     if (widget.fullscreen) _scheduleAutoplay();
   }
