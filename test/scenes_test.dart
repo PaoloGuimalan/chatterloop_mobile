@@ -1,0 +1,278 @@
+import 'package:chatterloop_app/core/design/widgets.dart';
+import 'package:chatterloop_app/core/media/composition.dart';
+import 'package:chatterloop_app/core/requests/api_client.dart';
+import 'package:chatterloop_app/core/requests/jwt_codec.dart';
+import 'package:chatterloop_app/core/requests/newsfeed_api.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_card.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_comments.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_composer.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_composer_screen.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_share.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/scene_item.dart';
+import 'package:chatterloop_app/core/utils/upload_limits.dart';
+import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
+import 'package:chatterloop_app/views/moments/create_moment_screen.dart';
+import 'package:chatterloop_app/views/search/post_preview_view.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+
+const _scene = <String, dynamic>{
+  'post_id': 'trail',
+  'content_type': 'scene',
+  'caption': 'A morning on the trail',
+  'entity': {
+    'id': 'author',
+    'type': 'user',
+    'details': {'first_name': 'Anya', 'last_name': 'Reyes', 'username': 'anya'},
+  },
+  'references': [
+    {
+      'reference': 'https://example.test/a.mp4',
+      'reference_media_type': 'video/mp4'
+    },
+  ],
+  'details': {'has_audio': true, 'duration_ms': 462000},
+  'saves_count': 36,
+  'score': {'shares_count': 16, 'comments_count': 12},
+};
+
+void _serve(Dio dio, Interceptor interceptor) {
+  dio.interceptors.insert(0, interceptor);
+  addTearDown(() => dio.interceptors.remove(interceptor));
+}
+
+void main() {
+  testWidgets('the feed composer exposes the three media destinations',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ProfileComposerCard.forActingEntity(
+          placeholder: 'Share your thoughts…',
+          showMoment: true,
+          onPosted: () {},
+        ),
+      ),
+    ));
+    expect(find.text('Photos/Videos'), findsOneWidget);
+    expect(find.text('Moments'), findsOneWidget);
+    expect(find.text('Scenes'), findsOneWidget);
+  });
+
+  testWidgets('a feed Scene opens its fullscreen viewer and stock comments',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    FlutterSecureStorage.setMockInitialValues({});
+    _serve(ApiClient.userService.dio, InterceptorsWrapper(
+      onRequest: (options, handler) {
+        final body = options.path.contains('/preview/trail/')
+            ? _scene
+            : {'results': [], 'count': 0};
+        handler.resolve(Response(requestOptions: options, data: body));
+      },
+    ));
+    final router = GoRouter(routes: [
+      GoRoute(
+        path: '/',
+        builder: (_, state) =>
+            Scaffold(body: PostCard(post: PostPreview.fromJson(_scene))),
+      ),
+      GoRoute(
+        path: '/scenes/:id',
+        builder: (_, state) => PostPreviewScreen(
+          postId: state.pathParameters['id']!,
+          sceneViewer: true,
+          sceneStart: state.extra as SceneViewerState?,
+          openComments: state.uri.queryParameters['comments'] == '1',
+        ),
+      ),
+      GoRoute(
+        path: '/post/:id',
+        builder: (_, state) =>
+            PostPreviewScreen(postId: state.pathParameters['id']!),
+      ),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+    expect(find.text('36'), findsOneWidget);
+    expect(find.text('16'), findsOneWidget);
+    expect(find.byTooltip('Interaction identity'), findsNothing);
+    await tester.tap(find.byTooltip('Unmute Scene'));
+    await tester.pump();
+    expect(find.byTooltip('Mute Scene'), findsOneWidget);
+    await tester.tapAt(const Offset(160, 155));
+    await tester.pumpAndSettle();
+    final screen =
+        tester.widget<PostPreviewScreen>(find.byType(PostPreviewScreen));
+    expect(screen.sceneViewer, isTrue);
+    expect(screen.postId, 'trail');
+    expect(find.byTooltip('Mute Scene'), findsOneWidget);
+    expect(find.byType(AppBar), findsNothing);
+    expect(tester.getSize(find.byType(SceneItem)).height, closeTo(760, 1));
+
+    await tester.tap(find.text('12'));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(SceneItem)).height, closeTo(228, 1));
+    expect(find.byType(PostComments), findsOneWidget);
+    expect(find.byType(CommentComposer), findsOneWidget);
+    await tester.tap(find.byTooltip('Close comments'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PostComments), findsNothing);
+    expect(tester.getSize(find.byType(SceneItem)).height, closeTo(760, 1));
+
+    router.go('/post/trail');
+    await tester.pumpAndSettle();
+    expect(find.byType(SceneItem), findsOneWidget);
+    expect(find.byType(AppBar), findsNothing);
+  });
+
+  testWidgets('a shared Scene uses a regular post with a nested Scene',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    _serve(
+        ApiClient.userService.dio,
+        InterceptorsWrapper(
+          onRequest: (options, handler) => handler.resolve(
+            Response(requestOptions: options, data: _scene),
+          ),
+        ));
+    final share = PostPreview.fromJson({
+      'post_id': 'repost',
+      'content_type': 'shared_post',
+      'file_type': 'shared_post',
+      'caption': 'Look at this trail',
+      'is_shared': true,
+      'references': [
+        {'reference': 'trail', 'reference_media_type': 'shared_post'},
+      ],
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: SingleChildScrollView(child: PostCard(post: share))),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Look at this trail', findRichText: true), findsOneWidget);
+    final cards = tester.widgetList<PostCard>(find.byType(PostCard)).toList();
+    expect(cards.map((card) => card.post.isScene), [false, true]);
+    expect(find.byType(SceneItem), findsOneWidget);
+  });
+
+  testWidgets('the existing share composer previews the original Scene',
+      (tester) async {
+    final router = GoRouter(routes: [
+      GoRoute(
+        path: '/',
+        builder: (context, _) => Scaffold(
+          body: TextButton(
+            onPressed: () =>
+                showSharePostSheet(context, post: PostPreview.fromJson(_scene)),
+            child: const Text('Open share composer'),
+          ),
+        ),
+      ),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+    await tester.tap(find.text('Open share composer'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(PostComposerScreen), findsOneWidget);
+    expect(find.byType(SceneItem), findsOneWidget);
+  });
+
+  testWidgets('configured Scene limits gate publishing while keeping export',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    addTearDown(UploadLimits.reset);
+    UploadLimits.applyJson({
+      'limits': {
+        'scene': {
+          'maxMB': 240,
+          'maxSeconds': 300,
+          'types': ['video/mp4']
+        },
+        'moment': {'maxSeconds': 75},
+      },
+    });
+    final video = Composition(clips: [
+      MediaLayer(
+          source: MediaSource(
+        path: '/fixtures/scene.mp4',
+        kind: MediaKind.video,
+        duration: const Duration(minutes: 6),
+        width: 1080,
+        height: 1920,
+      )),
+    ]);
+    await tester.pumpWidget(MaterialApp(
+        home: CreateMomentScreen(isScene: true, initialEdit: video)));
+    await tester.pump();
+    expect(find.text('New Scene'), findsOneWidget);
+    expect(find.textContaining('Over 5 minutes'), findsOneWidget);
+    expect(tester.widget<CLBtn>(find.widgetWithText(CLBtn, 'Share')).onPressed,
+        isNull);
+    expect(
+        tester
+            .widget<IconButton>(find.ancestor(
+                of: find.byTooltip('Save to device'),
+                matching: find.byType(IconButton)))
+            .onPressed,
+        isNotNull);
+    expect(UploadLimits.of(UploadFeature.scene).maxMB, 240);
+    expect(UploadLimits.of(UploadFeature.moment).maxDuration,
+        const Duration(seconds: 75));
+  });
+
+  test('publishing a community Scene uses the signed create contract',
+      () async {
+    RequestOptions? request;
+    _serve(ApiClient.instance.dio, InterceptorsWrapper(
+      onRequest: (options, handler) {
+        request = options;
+        handler.resolve(Response(requestOptions: options, data: {
+          'status': true,
+          'result': {'post_id': 'trail', 'approval': 1},
+        }));
+      },
+    ));
+    final approval =
+        await NewsfeedApi(authToken: 'test-actor').createSceneRequest(
+      mediaUrl: 'https://example.test/a.mp4',
+      posterUrl: 'https://example.test/a.jpg',
+      caption: 'A morning on the trail',
+      privacy: 'public',
+      taggedEntityIds: ['tagged-entity'],
+      communityEntityId: 'hikers',
+      isAnonymous: true,
+    );
+    expect(approval, 1);
+    expect(request?.path, '/posts/scenes/create');
+    expect(request?.extra['authToken'], 'test-actor');
+    expect(
+        JwtCodec.decode(request!.data['token'] as String),
+        containsPair('content', {
+          'reference': {
+            'reference': 'https://example.test/a.mp4',
+            'referenceMediaType': 'video/mp4',
+          },
+          'data': 'A morning on the trail',
+        }));
+    final payload = JwtCodec.decode(request!.data['token'] as String);
+    expect(payload, containsPair('community_entity_id', 'hikers'));
+    expect(payload, containsPair('is_anonymous', true));
+    expect(
+        payload,
+        containsPair('tagging', {
+          'isTagged': true,
+          'users': ['tagged-entity'],
+        }));
+    expect(
+        payload, containsPair('poster', {'url': 'https://example.test/a.jpg'}));
+  });
+}

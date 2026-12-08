@@ -16,6 +16,7 @@ import 'dart:async';
 
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_attachments.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_card.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post_video_widget.dart';
 import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
 import 'package:flutter/material.dart';
@@ -129,8 +130,12 @@ class _FakeVideoPlayerPlatform extends VideoPlayerPlatform {
   @override
   Future<void> setVolume(int playerId, double volume) async {}
 
+  Duration? lastSeek;
+
   @override
-  Future<void> seekTo(int playerId, Duration position) async {}
+  Future<void> seekTo(int playerId, Duration position) async {
+    lastSeek = position;
+  }
 
   @override
   Future<void> setPlaybackSpeed(int playerId, double speed) async {}
@@ -210,6 +215,52 @@ void main() {
 
     return tester.getSize(find.byType(VideoPlayerScreen));
   }
+
+  testWidgets('Scene playback starts inline, seeks, and releases offscreen',
+      (tester) async {
+    final fake = _FakeVideoPlayerPlatform(
+      const Size(1080, 1920),
+      duration: const Duration(minutes: 5),
+    );
+    VideoPlayerPlatform.instance = fake;
+    tester.view.physicalSize = screen;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          controller: scroll,
+          child: Column(children: [
+            PostCard(
+                post: PostPreview.fromJson({
+              'post_id': 'inline-scene',
+              'content_type': 'scene',
+              'details': {'duration_ms': 300000},
+              'references': [
+                {'reference': _videoUrl, 'reference_media_type': 'video/mp4'},
+              ],
+            })),
+            const SizedBox(height: 1300),
+          ]),
+        ),
+      ),
+    ));
+    expect(fake.created, 0);
+    await tester.tap(find.byTooltip('Play Scene'));
+    await tester.pumpAndSettle();
+    expect(fake.created, 1);
+    expect(find.byTooltip('Pause Scene'), findsOneWidget);
+    final bar = tester.getRect(find.bySemanticsLabel('Seek Scene'));
+    await tester.tapAt(bar.center);
+    await tester.pumpAndSettle();
+    expect(fake.lastSeek, const Duration(seconds: 150));
+    expect(find.byTooltip('Pause Scene'), findsOneWidget);
+    scroll.jumpTo(600);
+    await tester.pumpAndSettle();
+    expect(SharedVideoControllers.activeCount, 0);
+  });
 
   // What actually broke playback: a player per row.
   //

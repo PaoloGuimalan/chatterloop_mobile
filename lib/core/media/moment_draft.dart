@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'package:chatterloop_app/models/user_models/search_result_model.dart';
+
 import 'composition.dart';
 
 /// An editor snapshot. Media is made durable by [MomentDraftStore.save].
@@ -13,6 +15,8 @@ class MomentDraft {
   final String audience;
   final bool allowReplies;
   final Duration position;
+  final bool isAnonymous;
+  final List<SearchResultUser> tagged;
 
   const MomentDraft({
     required this.edit,
@@ -20,6 +24,8 @@ class MomentDraft {
     required this.audience,
     required this.allowReplies,
     required this.position,
+    this.isAnonymous = false,
+    this.tagged = const [],
   });
 }
 
@@ -132,6 +138,11 @@ class MomentDraftStore {
             caption: json['caption'] as String,
             audience: json['audience'] as String,
             allowReplies: json['allow_replies'] as bool,
+            isAnonymous: json['is_anonymous'] == true,
+            tagged: (json['tagged'] as List? ?? const [])
+                .whereType<Map<String, dynamic>>()
+                .map(SearchResultUser.fromEntityJson)
+                .toList(),
             position: Duration(
                 milliseconds: milliseconds.clamp(
                     0, composition.naturalDuration.inMilliseconds)),
@@ -183,6 +194,21 @@ class MomentDraftStore {
             'caption': draft.caption,
             'audience': draft.audience,
             'allow_replies': draft.allowReplies,
+            if (draft.isAnonymous) 'is_anonymous': true,
+            if (draft.tagged.isNotEmpty)
+              'tagged': [
+                for (final entity in draft.tagged)
+                  {
+                    'id': entity.id,
+                    'entity_id': entity.entityId,
+                    'display_name': entity.displayName,
+                    'handle': entity.username,
+                    'profile': entity.profile,
+                    'type': entity.type,
+                    'realm_type': entity.realmType,
+                    'is_verified': entity.isVerified,
+                  },
+              ],
             'position_ms': draft.position.inMilliseconds,
             'sources': sources,
           }),

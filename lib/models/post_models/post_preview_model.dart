@@ -256,6 +256,16 @@ class PostPreview {
   /// writes the avatar/cover AND files a post, which is how a changed picture
   /// shows up in the feed at all.
   final String contentType;
+  final int sharesCount;
+  final int savesCount;
+  final Duration? sceneDuration;
+  final bool sceneHasAudio;
+  final String? scenePosterUrl;
+
+  bool get isScene => contentType == 'scene';
+  PostReference? get sceneVideo => references
+      .where((ref) => ref.isVideo && ref.reference.isNotEmpty)
+      .firstOrNull;
 
   bool get isProfilePicturePost => contentType == 'profile';
   bool get isCoverPhotoPost => contentType == 'cover_photo';
@@ -302,6 +312,11 @@ class PostPreview {
     this.isArchived = false,
     this.privacyStatus = 'public',
     this.contentType = 'text',
+    this.sharesCount = 0,
+    this.savesCount = 0,
+    this.sceneDuration,
+    this.sceneHasAudio = true,
+    this.scenePosterUrl,
     this.tagged = const [],
     this.feedReason,
   });
@@ -334,6 +349,8 @@ class PostPreview {
     bool? entityReactionIsAnonymous,
     int? commentsCount,
     bool? isSaved,
+    int? savesCount,
+    int? sharesCount,
     bool? isArchived,
     String? privacyStatus,
     String? contentType,
@@ -368,6 +385,11 @@ class PostPreview {
         isArchived: isArchived ?? this.isArchived,
         privacyStatus: privacyStatus ?? this.privacyStatus,
         contentType: contentType ?? this.contentType,
+        savesCount: savesCount ?? this.savesCount,
+        sharesCount: sharesCount ?? this.sharesCount,
+        sceneDuration: sceneDuration,
+        sceneHasAudio: sceneHasAudio,
+        scenePosterUrl: scenePosterUrl,
         tagged: tagged ?? this.tagged,
         // Carried through: reacting to a post does not change why it reached
         // you, and dropping it here would make the caption vanish the moment
@@ -431,6 +453,11 @@ class PostPreview {
             patch['is_archived'] is bool ? patch['is_archived'] : isArchived,
         privacyStatus: patch['privacy_status']?.toString() ?? privacyStatus,
         contentType: patch['content_type']?.toString() ?? contentType,
+        savesCount: savesCount,
+        sharesCount: sharesCount,
+        sceneDuration: sceneDuration,
+        sceneHasAudio: sceneHasAudio,
+        scenePosterUrl: scenePosterUrl,
         tagged: tagged,
         feedReason: feedReason,
       );
@@ -442,6 +469,9 @@ class PostPreview {
         ? Map<String, dynamic>.from(json["score"])
         : const <String, dynamic>{};
     final linkPreview = json["link_preview"];
+    final details = json['details'];
+    final duration = details is Map ? details['duration_ms'] : null;
+    final poster = details is Map ? details['poster'] : null;
     return PostPreview(
       approval: parsePostApproval(json['approval']),
       readOnly: json['read_only'] == true,
@@ -490,6 +520,18 @@ class PostPreview {
       // server-side, so an absent value means public rather than unknown.
       privacyStatus: (json["privacy_status"] ?? 'public').toString(),
       contentType: (json["content_type"] ?? 'text').toString(),
+      sharesCount: score['shares_count'] is num
+          ? (score['shares_count'] as num).toInt()
+          : 0,
+      savesCount:
+          json['saves_count'] is num ? (json['saves_count'] as num).toInt() : 0,
+      sceneDuration: duration is num && duration.isFinite && duration > 0
+          ? Duration(milliseconds: duration.toInt())
+          : null,
+      sceneHasAudio: details is! Map || details['has_audio'] != false,
+      scenePosterUrl: poster is Map && poster['url'] is String
+          ? poster['url'] as String
+          : null,
       tagged: json["tagging"] is List
           ? (json["tagging"] as List)
               .whereType<Map>()

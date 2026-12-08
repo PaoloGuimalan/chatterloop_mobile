@@ -700,6 +700,51 @@ class NewsfeedApi {
     ).then((result) => result ?? false);
   }
 
+  /// Publishes a Scene from the acting identity's staged video and poster.
+  Future<int?> createSceneRequest({
+    required String mediaUrl,
+    required String posterUrl,
+    required String caption,
+    required String privacy,
+    List<String> taggedEntityIds = const [],
+    String? communityEntityId,
+    bool isAnonymous = false,
+  }) {
+    final payload = {
+      'content': {
+        'reference': {'reference': mediaUrl, 'referenceMediaType': 'video/mp4'},
+        'data': caption,
+      },
+      'poster': {'url': posterUrl},
+      'privacy': {'status': privacy, 'users': []},
+      'tagging': {
+        'isTagged': taggedEntityIds.isNotEmpty,
+        'users': taggedEntityIds,
+      },
+      if (communityEntityId != null) 'community_entity_id': communityEntityId,
+      if (communityEntityId != null) 'is_anonymous': isAnonymous,
+    };
+    return reportedRequest<int>(
+      () => _nodeDio.post(
+        '/posts/scenes/create',
+        options: _identityOptions,
+        data: {'token': JwtCodec.sign(payload)},
+      ),
+      failure: "We couldn't publish that Scene.",
+      parse: (response) {
+        final result = response.data['result'];
+        final approval =
+            result is Map ? parsePostApproval(result['approval']) : 1;
+        final message = communityPublicationMessage({
+          'status': response.data['status'],
+          'approval': approval,
+        });
+        if (message != null) CLAlerts.info(message);
+        return approval;
+      },
+    );
+  }
+
   /// Share a post onto the viewer's own feed, with an optional caption.
   ///
   /// A share is an ordinary post whose single reference points at the original

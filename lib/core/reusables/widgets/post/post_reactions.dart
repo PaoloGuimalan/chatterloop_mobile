@@ -125,6 +125,16 @@ class ReactionPalette {
     });
   }
 
+  static Future<Emoji?> quickReaction(String? currentEmojiId) async {
+    final emojis = await load();
+    if (currentEmojiId != null) {
+      final current =
+          emojis.where((emoji) => emoji.emojiId == currentEmojiId).firstOrNull;
+      if (current != null) return current;
+    }
+    return emojis.where((emoji) => emoji.content.startsWith('👍')).firstOrNull;
+  }
+
   /// Preloads the palette without a request. For tests, and for any future
   /// warm-start path that already has the emoji list to hand.
   @visibleForTesting

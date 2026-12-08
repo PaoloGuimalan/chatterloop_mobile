@@ -29,6 +29,7 @@ import 'package:chatterloop_app/views/realm/realm_text_dialog.dart';
 // the same rules; these gates only avoid offering a button that would 403.
 
 import 'package:chatterloop_app/core/design/tokens.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_glyph.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/requests/newsfeed_api.dart';
@@ -85,6 +86,8 @@ enum _PostOption {
 class PostOptionsButton extends StatefulWidget {
   final PostPreview post;
   final CommunityApi? communityApi;
+  final bool overlay;
+  final ValueChanged<bool>? onSave;
 
   /// Reports the post back after save/archive so the owner updates in place.
   final ValueChanged<PostPreview>? onChanged;
@@ -97,6 +100,8 @@ class PostOptionsButton extends StatefulWidget {
     super.key,
     required this.post,
     this.communityApi,
+    this.overlay = false,
+    this.onSave,
     this.onChanged,
     this.onDeleted,
   });
@@ -118,6 +123,11 @@ class _PostOptionsButtonState extends State<PostOptionsButton> {
   }
 
   Future<void> _setSaved(bool saved) async {
+    final save = widget.onSave;
+    if (save != null) {
+      save(saved);
+      return;
+    }
     setState(() => _busy = true);
     // Optimistic, like every other toggle here: the menu has already closed,
     // so waiting on the round-trip would just look like nothing happened.
@@ -490,13 +500,16 @@ class _PostOptionsButtonState extends State<PostOptionsButton> {
   Widget build(BuildContext context) {
     if (widget.post.readOnly) return const SizedBox.shrink();
     final p = cl(context);
+    final icon = widget.overlay
+        ? const PostGlyph.options(color: Colors.white, size: 24)
+        : Icon(Icons.more_horiz, size: 20, color: p.text2);
     if (widget.post.community == null) {
       return PopupMenuButton<_PostOption>(
           enabled: !_busy,
           tooltip: 'Post options',
           padding: EdgeInsets.zero,
           color: p.surface,
-          icon: Icon(Icons.more_horiz, size: 20, color: p.text2),
+          icon: icon,
           constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
           splashRadius: 20,
           onSelected: (option) => _runOption(option, widget.post, null),
@@ -508,7 +521,7 @@ class _PostOptionsButtonState extends State<PostOptionsButton> {
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
         splashRadius: 20,
-        icon: Icon(Icons.more_horiz, size: 20, color: p.text2),
+        icon: icon,
         onPressed: _busy ? null : _openMenu);
   }
 

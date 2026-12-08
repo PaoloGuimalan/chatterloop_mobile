@@ -49,7 +49,9 @@ import 'package:chatterloop_app/views/realm/realm_manage_view.dart';
 import 'package:chatterloop_app/views/communities/community_notifications_view.dart';
 import 'package:chatterloop_app/views/profile/user_profile_view.dart';
 import 'package:chatterloop_app/views/search/post_preview_view.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/scene_item.dart';
 import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
+import 'package:chatterloop_app/models/user_models/community_model.dart';
 import 'package:chatterloop_app/views/moments/create_moment_screen.dart';
 import 'package:chatterloop_app/views/moments/moment_route.dart';
 import 'package:chatterloop_app/views/moments/moment_viewer_screen.dart';
@@ -561,6 +563,27 @@ GoRouter buildAppRouter(
                       SearchDetailKindMeta.fromSlug(s.pathParameters['kind']!)!,
                   query: s.uri.queryParameters['q'] ?? '',
                 )),
+          ),
+          GoRoute(
+            path: '/scenes/new',
+            pageBuilder: (c, s) => _clPage(
+                s,
+                CreateMomentScreen(
+                    isScene: true,
+                    sceneCommunity:
+                        s.extra is Community ? s.extra as Community : null)),
+          ),
+          GoRoute(
+            path: '/scenes/:postId',
+            pageBuilder: (c, s) => _clPage(
+                s,
+                PostPreviewScreen(
+                    postId: s.pathParameters['postId']!,
+                    sceneViewer: true,
+                    sceneStart: s.extra is SceneViewerState
+                        ? s.extra as SceneViewerState
+                        : null,
+                    openComments: s.uri.queryParameters['comments'] == '1')),
           ),
           // '/moments/new' before '/moments/:entityId' - go_router takes the
           // first match. `extra` is the post being added, from Share.

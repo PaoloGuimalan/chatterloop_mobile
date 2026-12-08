@@ -67,6 +67,8 @@ enum UploadFeature {
   postMedia('post_media'),
   moment('moment'),
   momentPoster('moment_poster'),
+  scene('scene'),
+  scenePoster('scene_poster'),
   diary('diary'),
   notes('notes'),
   avatar('avatar'),
@@ -78,9 +80,13 @@ enum UploadFeature {
 }
 
 class UploadLimit {
-  const UploadLimit(this.maxMB, this.types);
+  const UploadLimit(this.maxMB, this.types, {this.maxSeconds});
   final double maxMB;
   final List<String> types;
+  final int? maxSeconds;
+
+  Duration? get maxDuration =>
+      maxSeconds == null ? null : Duration(seconds: maxSeconds!);
 
   int get maxBytes => (maxMB * 1024 * 1024).floor();
 
@@ -120,8 +126,10 @@ class UploadLimits {
     'message': UploadLimit(100, ['*']),
     'voice_note': UploadLimit(25, ['audio/*']),
     'post_media': UploadLimit(100, ['image/*', 'video/*']),
-    'moment': UploadLimit(100, ['image/*', 'video/mp4']),
+    'moment': UploadLimit(100, ['image/*', 'video/mp4'], maxSeconds: 120),
     'moment_poster': UploadLimit(10, ['image/jpeg', 'image/png']),
+    'scene': UploadLimit(250, ['video/mp4'], maxSeconds: 600),
+    'scene_poster': UploadLimit(10, ['image/jpeg', 'image/png']),
     'diary': UploadLimit(100, ['*']),
     'notes': UploadLimit(100, ['*']),
     'avatar': UploadLimit(10, ['image/*']),
@@ -176,14 +184,22 @@ class UploadLimits {
     if (rawLimits is Map) {
       final next = Map.of(defaults);
       rawLimits.forEach((feature, value) {
+        final fallback = defaults[feature];
         final maxMB = value is Map ? value['maxMB'] : null;
-        if (maxMB is num && maxMB > 0) {
+        final maxSeconds = value is Map ? value['maxSeconds'] : null;
+        if (value is Map &&
+            (fallback != null || maxMB is num && maxMB > 0 && maxMB.isFinite)) {
           final types = value['types'] is List
               ? (value['types'] as List).whereType<String>().toList()
               : <String>[];
           next['$feature'] = UploadLimit(
-            maxMB.toDouble(),
-            types.isEmpty ? const ['*'] : types,
+            maxMB is num && maxMB > 0 && maxMB.isFinite
+                ? maxMB.toDouble()
+                : fallback!.maxMB,
+            types.isEmpty ? (fallback?.types ?? const ['*']) : types,
+            maxSeconds: maxSeconds is int && maxSeconds > 0
+                ? maxSeconds
+                : fallback?.maxSeconds,
           );
         }
       });

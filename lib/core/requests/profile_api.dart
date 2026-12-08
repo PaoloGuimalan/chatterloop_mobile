@@ -766,6 +766,8 @@ class ProfileApi {
     'cover_photo': UploadFeature.cover,
     'moment': UploadFeature.moment,
     'moment_poster': UploadFeature.momentPoster,
+    'scene': UploadFeature.scene,
+    'scene_poster': UploadFeature.scenePoster,
   };
 
   Future<bool> setProfileOrCoverMediaRequest({

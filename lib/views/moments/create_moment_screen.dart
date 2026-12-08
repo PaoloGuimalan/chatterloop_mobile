@@ -18,13 +18,21 @@ import 'package:chatterloop_app/core/media/widgets/edit_canvas.dart';
 import 'package:chatterloop_app/core/media/widgets/timeline_view.dart';
 import 'package:chatterloop_app/core/media/widgets/trim_bar.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
+import 'package:chatterloop_app/core/requests/api_client.dart';
+import 'package:chatterloop_app/core/requests/community_api.dart';
 import 'package:chatterloop_app/core/requests/moments_api.dart';
+import 'package:chatterloop_app/core/requests/newsfeed_api.dart';
 import 'package:chatterloop_app/core/requests/profile_api.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_composer.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_tagging.dart';
+import 'package:chatterloop_app/core/reusables/widgets/community_identity_toggle.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post_video_widget.dart';
 import 'package:chatterloop_app/core/utils/gallery_saver.dart';
+import 'package:chatterloop_app/core/utils/upload_limits.dart';
 import 'package:chatterloop_app/models/post_models/ephemeral_models.dart';
 import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
+import 'package:chatterloop_app/models/user_models/community_model.dart';
+import 'package:chatterloop_app/models/user_models/search_result_model.dart';
 import 'package:chatterloop_app/views/moments/audio_trim_page.dart';
 import 'package:chatterloop_app/views/moments/clip_trim_page.dart';
 import 'package:chatterloop_app/views/moments/moment_shared_post_card.dart';
@@ -66,14 +74,22 @@ import 'package:image_picker/image_picker.dart';
 /// posted as it is - no editor, no render.
 class CreateMomentScreen extends StatefulWidget {
   final PostPreview? sharedPost;
+  final bool isScene;
+  final Community? sceneCommunity;
 
   /// Tests only: open straight into editing this.
   @visibleForTesting
   final Composition? initialEdit;
   final MomentDraftStore? draftStore;
 
-  const CreateMomentScreen(
-      {super.key, this.sharedPost, this.initialEdit, this.draftStore});
+  const CreateMomentScreen({
+    super.key,
+    this.sharedPost,
+    this.initialEdit,
+    this.draftStore,
+    this.isScene = false,
+    this.sceneCommunity,
+  }) : assert(!isScene || sharedPost == null);
 
   @override
   State<CreateMomentScreen> createState() => _CreateMomentScreenState();
@@ -93,8 +109,19 @@ typedef _Picked = ({String path, bool video});
 
 class _CreateMomentScreenState extends State<CreateMomentScreen>
     with TickerProviderStateMixin, WidgetsBindingObserver {
+  UploadLimit get _publishLimit => UploadLimits.of(
+      widget.isScene ? UploadFeature.scene : UploadFeature.moment);
+  Duration get _maxPublishDuration => _publishLimit.maxDuration!;
+  String get _kind => widget.isScene ? 'Scene' : 'moment';
+  String get _publishDurationLabel {
+    final seconds = _maxPublishDuration.inSeconds;
+    return seconds % 60 == 0 ? '${seconds ~/ 60} minutes' : '$seconds seconds';
+  }
+
   CanvasOrientation _orientation = CanvasOrientation.portrait;
   EncodingProfile get _profile => EncodingProfile.moment.copyWith(
+        maxBytes: _publishLimit.maxBytes,
+        maxDuration: _maxPublishDuration,
         width:
             (_edit?.orientation ?? _orientation) == CanvasOrientation.landscape
                 ? 1920
@@ -130,6 +157,9 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
   late String _audience =
       appStore.state.userAuth.user.isPrivate == true ? "connections" : "public";
   bool _allowReplies = true;
+  late final String _draftActor;
+  bool _sceneAnonymous = false;
+  List<SearchResultUser> _sceneTags = const [];
 
   // ---- The edit.
   /// This editor's temp folder (prepared photos, thumbnails); deleted on
@@ -197,12 +227,16 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
     _player = SequencePlayer(vsync: this)..addListener(_onPlayer);
     _caption.addListener(_onCaption);
     final user = appStore.state.userAuth.user;
+    _draftActor = user.entityId;
     _draftStore = widget.sharedPost != null
         ? null
         : widget.draftStore ??
             (user.id.isEmpty
                 ? null
-                : MomentDraftStore(ownerId: '${user.id}|${user.entityId}'));
+                : MomentDraftStore(
+                    ownerId: widget.isScene
+                        ? '${user.id}|${user.entityId}|scene|${widget.sceneCommunity?.entityId ?? ''}'
+                        : '${user.id}|${user.entityId}'));
     final edit = widget.initialEdit;
     if (edit != null) {
       _edit = edit;
@@ -278,6 +312,8 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
         caption: _caption.text,
         audience: _audience,
         allowReplies: _allowReplies,
+        isAnonymous: _sceneAnonymous,
+        tagged: _sceneTags,
         position: _player.position.value);
     return _lastDraftSave = store.save(snapshot).then((_) {
       if (mounted && _draftProblem != null) {
@@ -307,6 +343,8 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
               : restored;
           _audience = draft.audience;
           _allowReplies = draft.allowReplies;
+          _sceneAnonymous = draft.isAnonymous;
+          _sceneTags = draft.tagged;
           _caption.text = draft.caption;
         });
         _player.setEdit(_edit);
@@ -1393,12 +1431,12 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
       !_busy &&
       !_overShareLimit &&
       (widget.sharedPost != null || _edit != null) &&
-      ephemeralCharCount(_caption.text.trim()) <= momentCaptionMaxLength;
+      (widget.isScene ||
+          ephemeralCharCount(_caption.text.trim()) <= momentCaptionMaxLength);
 
   bool get _overShareLimit =>
       widget.sharedPost == null &&
-      (_edit?.naturalDuration ?? Duration.zero) >
-          EncodingProfile.moment.maxDuration;
+      (_edit?.naturalDuration ?? Duration.zero) > _maxPublishDuration;
 
   /// A single photo is a photo moment; anything more plays as a video - a
   /// blank before it, or a song running on past it, too (the viewer shows
@@ -1414,6 +1452,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
   Future<void> _share() async {
     if (!_ready) return;
     final operation = ++_operation;
+    final actor = appStore.state.userAuth.user.entityId;
     FocusScope.of(context).unfocus();
     if (widget.sharedPost != null) return _shareSharedPost();
 
@@ -1421,6 +1460,27 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
     _player.pause();
     setState(() => _phase = _Phase.rendering);
     try {
+      final token =
+          widget.isScene ? await ApiClient.instance.readToken() : null;
+      if (!_operationActive(operation)) return;
+      if (widget.isScene && token == null) {
+        return _fail('Sign in again to post your Scene.');
+      }
+      if (widget.isScene &&
+          (_draftActor != actor ||
+              actor != appStore.state.userAuth.user.entityId)) {
+        return _fail('Your acting profile changed. Reopen the editor to post.');
+      }
+      final community = widget.sceneCommunity;
+      if (community != null) {
+        final fresh =
+            await CommunityApi(authToken: token).detail(community.realmId);
+        if (!_operationActive(operation)) return;
+        if (!fresh.isMember ||
+            fresh.capabilities.values['can_submit_posts'] == false) {
+          return _fail('You can no longer post in ${community.name}.');
+        }
+      }
       final rendered =
           await _renderFor(edit, watermark: false, operation: operation);
       if (!_operationActive(operation)) return;
@@ -1441,33 +1501,66 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
         _uploadProgress = _uploadedVideo == null ? 0 : videoShare;
       });
       final api = ProfileApi();
+      final uploadContext = community == null
+          ? null
+          : <String, dynamic>{
+              'community_entity_id': community.entityId,
+              'is_anonymous': _sceneAnonymous,
+            };
       final video = _uploadedVideo ??= await api.uploadMediaRequest(
           rendered.videoPath, 'video',
-          action: 'moment',
+          action: widget.isScene ? 'scene' : 'moment',
+          authToken: token,
+          context: uploadContext,
           onProgress: (value) => _onUploadProgress(value * videoShare));
-      if (video == null) return _fail("Couldn't upload your moment");
+      if (video == null) return _fail("Couldn't upload your $_kind");
+      if (!_operationActive(operation)) return;
+      if (widget.isScene && actor != appStore.state.userAuth.user.entityId) {
+        await _dropRender();
+        return _fail('Your acting profile changed. Reopen the editor to post.');
+      }
       final poster = _uploadedPoster ??= (await api.uploadMediaRequest(
               rendered.posterPath, 'image',
-              action: 'moment_poster',
+              action: widget.isScene ? 'scene_poster' : 'moment_poster',
+              authToken: token,
+              context: uploadContext,
               onProgress: (value) =>
                   _onUploadProgress(videoShare + value * (1 - videoShare))))
           ?.url;
-      if (poster == null) return _fail("Couldn't upload your moment");
+      if (poster == null) return _fail("Couldn't upload your $_kind");
 
-      if (!mounted) return;
+      if (!_operationActive(operation)) return;
+      if (widget.isScene && actor != appStore.state.userAuth.user.entityId) {
+        await _dropRender();
+        return _fail('Your acting profile changed. Reopen the editor to post.');
+      }
       setState(() => _phase = _Phase.posting);
-      final error = await MomentsApi().createMomentRequest(
-        mediaUrl: video.url,
-        mediaType: video.mediaType,
-        fileName: video.fileName,
-        poster: (url: poster, width: rendered.width, height: rendered.height),
-        source: _madeFrom(edit),
-        hasAudio: rendered.hasSound,
-        caption: _caption.text.trim(),
-        privacy: _audience,
-        allowReplies: _allowReplies,
-      );
-      if (error != null) return _fail(error);
+      int? approval;
+      if (widget.isScene) {
+        approval = await NewsfeedApi(authToken: token).createSceneRequest(
+          mediaUrl: video.url,
+          posterUrl: poster,
+          caption: _caption.text.trim(),
+          privacy: _audience,
+          communityEntityId: community?.entityId,
+          isAnonymous: _sceneAnonymous,
+          taggedEntityIds: _sceneTags.map((entity) => entity.entityId).toList(),
+        );
+        if (approval == null) return _backToEditing(failed: true);
+      } else {
+        final error = await MomentsApi().createMomentRequest(
+          mediaUrl: video.url,
+          mediaType: video.mediaType,
+          fileName: video.fileName,
+          poster: (url: poster, width: rendered.width, height: rendered.height),
+          source: _madeFrom(edit),
+          hasAudio: rendered.hasSound,
+          caption: _caption.text.trim(),
+          privacy: _audience,
+          allowReplies: _allowReplies,
+        );
+        if (error != null) return _fail(error);
+      }
 
       await _dropRender();
       try {
@@ -1478,8 +1571,12 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
         debugPrint('CreateMoment: published draft cleanup failed: $error');
       }
       if (!mounted) return;
-      EphemeralEvents.moments.value++;
-      _toast("Your moment is up for 24 hours");
+      if (widget.isScene) {
+        if (approval == 1) _toast('Your Scene was published');
+      } else {
+        EphemeralEvents.moments.value++;
+        _toast('Your moment is up for 24 hours');
+      }
       context.pop(true);
     } on MediaEngineException catch (e) {
       if (!_operationActive(operation)) return;
@@ -1489,7 +1586,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
     } catch (error) {
       if (!_operationActive(operation)) return;
       debugPrint('CreateMoment: share failed: $error');
-      _fail("Couldn't share your moment. Your edit is still here; try again.");
+      _fail("Couldn't share your $_kind. Your edit is still here; try again.");
     }
   }
 
@@ -1644,7 +1741,9 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
   /// else a new one. Null when cancelled.
   Future<RenderResult?> _renderFor(Composition edit,
       {required bool watermark, String? handle, required int operation}) async {
-    final key = '${jsonEncode(edit.toJson())}|watermark=$watermark|$handle';
+    final profile = watermark ? _exportProfile(edit) : _profile;
+    final key = '${jsonEncode(edit.toJson())}|$watermark|$handle|'
+        '${profile.maxDuration.inMilliseconds}|${profile.maxBytes}|$_sceneAnonymous';
     final previous = _rendered;
     if (previous != null && _renderedFor == key) return previous;
     setState(() {
@@ -1658,10 +1757,8 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
     // render needs them; they come back after (_backToEditing).
     await _player.releaseVideos();
     if (!_operationActive(operation)) return null;
-    final job = MediaEngine.instance.render(edit,
-        profile: watermark ? _exportProfile(edit) : _profile,
-        watermark: watermark,
-        handle: handle);
+    final job = MediaEngine.instance
+        .render(edit, profile: profile, watermark: watermark, handle: handle);
     _job = job;
     final stopObserving = _observeRender(job);
     try {
@@ -1759,6 +1856,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
               BorderRadius.vertical(top: Radius.circular(CLRadii.lg))),
       builder: (sheetContext) => _AudienceSheet(
           selected: _audience,
+          allowPrivate: widget.isScene,
           onPick: (key) {
             Navigator.pop(sheetContext, key);
           }),
@@ -2069,7 +2167,11 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
           const SizedBox(width: 4),
           Expanded(
             child: Text(
-              editing ? "New moment" : "Add to moment",
+              widget.isScene
+                  ? "New Scene"
+                  : editing
+                      ? "New moment"
+                      : "Add to moment",
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -2094,8 +2196,8 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
           ],
           Tooltip(
               message: _overShareLimit
-                  ? 'Trim to 2 minutes or less to share. You can export the full edit.'
-                  : 'Share this moment',
+                  ? 'Trim to $_publishDurationLabel or less to share. You can export the full edit.'
+                  : 'Share this $_kind',
               child: CLBtn(
                 label: _phase != _Phase.editing && !_savingToDevice
                     ? "Sharing…"
@@ -2107,12 +2209,12 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
               )),
         ]),
         if (_overShareLimit)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(8, 0, 4, 8),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 4, 8),
             child: Text(
-                'Export only · Over 2 minutes. Trim to 2 minutes or less to share.',
-                key: ValueKey('moment-share-limit'),
-                style: TextStyle(
+                'Export only · Over $_publishDurationLabel. Trim to $_publishDurationLabel or less to share.',
+                key: const ValueKey('moment-share-limit'),
+                style: const TextStyle(
                     color: Color(0xFFFFB74D), fontSize: CLType.caption)),
           ),
         if (_draftProblem != null)
@@ -2210,10 +2312,87 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
         enabled: !_busy,
       );
 
+  Future<void> _scenePostSettings() async {
+    final community = widget.sceneCommunity;
+    var selected = _sceneTags;
+    var anonymous = _sceneAnonymous;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, update) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+                16, 12, 16, MediaQuery.viewInsetsOf(context).bottom + 16),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height * .65),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (community != null)
+                      CommunityIdentityToggle(
+                        title: 'Post anonymously',
+                        subtitle: anonymous
+                            ? 'Anonymous member'
+                            : 'Your current profile',
+                        value: anonymous,
+                        onChanged: (value) => update(() => anonymous = value),
+                      ),
+                    TagEntityPicker(
+                      communityEntityId: community?.entityId,
+                      selected: selected,
+                      onChanged: (value) => update(() => selected = value),
+                    ),
+                    const SizedBox(height: 12),
+                    CLBtn(
+                        label: 'Done',
+                        onPressed: () => Navigator.pop(sheetContext)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    setState(() {
+      _sceneTags = selected;
+      _sceneAnonymous = anonymous;
+    });
+    _scheduleDraft();
+  }
+
   /// Who can see it, replies, and how long it lasts.
   Widget _pills() {
-    final audience = ephemeralAudiences.firstWhere((a) => a.key == _audience,
+    final audience = _AudienceSheet.choices(widget.isScene).firstWhere(
+        (a) => a.key == _audience,
         orElse: () => ephemeralAudiences.first);
+    final community = widget.sceneCommunity;
+    if (widget.isScene) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+        child: Row(children: [
+          Flexible(
+            child: _Pill(
+              icon: community == null ? audience.icon : Icons.groups_outlined,
+              label: community?.name ?? audience.label,
+              onTap: _busy || community != null ? null : _chooseAudience,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: _Pill(
+              icon: Icons.person_add_alt_1_outlined,
+              label: community == null ? 'Tags' : 'Identity and tags',
+              onTap: _busy ? null : _scenePostSettings,
+            ),
+          ),
+        ]),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
       child: Row(
@@ -2558,7 +2737,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
   }
 
   Widget _captionField() {
-    final count = ephemeralCharCount(_caption.text.trim());
+    final count = widget.isScene ? 0 : ephemeralCharCount(_caption.text.trim());
     final over = count > momentCaptionMaxLength;
     return TextField(
       controller: _caption,
@@ -3113,13 +3292,26 @@ class _BackgroundSheet extends StatelessWidget {
 /// Who can see this - one option card per audience, with what it means.
 class _AudienceSheet extends StatelessWidget {
   final String selected;
+  final bool allowPrivate;
   final ValueChanged<String> onPick;
 
-  const _AudienceSheet({required this.selected, required this.onPick});
+  const _AudienceSheet(
+      {required this.selected,
+      required this.allowPrivate,
+      required this.onPick});
+
+  static List<({String key, String label, IconData icon})> choices(
+          bool allowPrivate) =>
+      [
+        ...ephemeralAudiences,
+        if (allowPrivate)
+          (key: 'private', label: 'Only me', icon: Icons.lock_outline),
+      ];
 
   static const _descriptions = {
     "public": "Anyone on ChatterLoop",
     "connections": "Only people in your contacts",
+    "private": "Only you can see this post",
   };
 
   @override
@@ -3148,7 +3340,7 @@ class _AudienceSheet extends StatelessWidget {
                     fontWeight: FontWeight.w800,
                     color: p.text)),
             const SizedBox(height: 12),
-            for (final a in ephemeralAudiences)
+            for (final a in choices(allowPrivate))
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: InkWell(

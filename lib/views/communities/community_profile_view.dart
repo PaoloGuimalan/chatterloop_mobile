@@ -422,6 +422,7 @@ class _CommunityProfileViewState extends State<CommunityProfileView>
                       Padding(
                           padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
                           child: ProfileComposerCard.forActingEntity(
+                            showMoment: true,
                             community: community,
                             placeholder:
                                 'Share something with ${community.name}…',

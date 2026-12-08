@@ -8,6 +8,7 @@ import 'package:chatterloop_app/core/requests/feed_api.dart';
 import 'package:chatterloop_app/core/requests/newsfeed_api.dart';
 import 'package:chatterloop_app/core/reusables/widgets/link_preview_card.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_attachments.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_card.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_composer_screen.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_tagging.dart';
 import 'package:chatterloop_app/core/ui/cl_alerts.dart';
@@ -257,6 +258,13 @@ class _SharedPostPreviewRecursiveState
   Widget build(BuildContext context) {
     final p = cl(context);
     final post = widget.post;
+    if (post.isScene) {
+      return PostCard(
+        post: post.copyWith(readOnly: true),
+        showEngagement: false,
+        showOptions: false,
+      );
+    }
     final audience = switch (post.effectivePrivacyStatus) {
       'public' => 'Public',
       'connections' => 'Connections',

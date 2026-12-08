@@ -237,7 +237,9 @@ class _PostEditScreenState extends State<PostEditScreen> {
     final current = await _identity.matches(token);
     if (patch != null && current) {
       PostUpdates.instance.apply(patch, forSession: _identity.session);
-      if (widget.post.community != null && patch["approval"] == 0) CLAlerts.info("Your post was submitted for approval. View it under Submissions on your profile.");
+      if (widget.post.community != null && patch["approval"] == 0)
+        CLAlerts.info(
+            "Your post was submitted for approval. View it under Submissions on your profile.");
     }
     if (!mounted) return;
     if (patch == null || !current) {
@@ -276,7 +278,12 @@ class _PostEditScreenState extends State<PostEditScreen> {
       final media = _retained.where((r) => r.isImage || r.isVideo).toList();
       if (media.isEmpty) return const SizedBox.shrink();
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(widget.post.isCoverPhotoPost ? 'Cover photo' : 'Profile photo',
+        Text(
+            switch (widget.post.contentType) {
+              'cover_photo' => 'Cover photo',
+              'scene' => 'Scene video',
+              _ => 'Profile photo',
+            },
             textAlign: TextAlign.start,
             style: TextStyle(color: p.text2, fontSize: CLType.caption)),
         const SizedBox(height: 10),
@@ -285,7 +292,11 @@ class _PostEditScreenState extends State<PostEditScreen> {
           constraints: BoxConstraints(
               maxWidth: widget.post.isCoverPhotoPost ? double.infinity : 248),
           child: AspectRatio(
-              aspectRatio: widget.post.isCoverPhotoPost ? 16 / 7 : 1,
+              aspectRatio: widget.post.isCoverPhotoPost
+                  ? 16 / 7
+                  : widget.post.isScene
+                      ? 2 / 3
+                      : 1,
               child: ClipRRect(
                   borderRadius: BorderRadius.circular(7),
                   child: _preview(reference: media.first))),
@@ -564,7 +575,9 @@ class _PostAudienceSheetState extends State<PostAudienceSheet> {
     final current = await _identity.matches(token);
     if (patch != null && current) {
       PostUpdates.instance.apply(patch, forSession: _identity.session);
-      if (widget.post.community != null && patch["approval"] == 0) CLAlerts.info("Your post was submitted for approval. View it under Submissions on your profile.");
+      if (widget.post.community != null && patch["approval"] == 0)
+        CLAlerts.info(
+            "Your post was submitted for approval. View it under Submissions on your profile.");
     }
     if (!mounted) return;
     if (patch == null || !current) {

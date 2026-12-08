@@ -22,9 +22,11 @@ import 'package:chatterloop_app/core/requests/feed_api.dart';
 import 'package:chatterloop_app/core/requests/newsfeed_api.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_card.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_comments.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/scene_item.dart';
 import 'package:chatterloop_app/models/post_models/newsfeed_models.dart';
 import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:chatterloop_app/core/requests/community_api.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/utils/post_updates.dart';
@@ -33,7 +35,17 @@ import 'dart:async';
 class PostPreviewScreen extends StatefulWidget {
   final String postId;
 
-  const PostPreviewScreen({super.key, required this.postId});
+  final bool sceneViewer;
+  final bool openComments;
+  final SceneViewerState? sceneStart;
+
+  const PostPreviewScreen({
+    super.key,
+    required this.postId,
+    this.sceneViewer = false,
+    this.openComments = false,
+    this.sceneStart,
+  });
 
   @override
   State<PostPreviewScreen> createState() => _PostPreviewScreenState();
@@ -57,6 +69,8 @@ class _PostPreviewScreenState extends State<PostPreviewScreen> {
   PostPreview? _post;
   bool _isLoading = true;
   bool _anonymousComment = false;
+  late bool _sceneCommentsOpen;
+  bool _useSceneStart = true;
   int _generation = 0;
   StreamSubscription? _identitySubscription;
   late String _actor;
@@ -71,10 +85,12 @@ class _PostPreviewScreenState extends State<PostPreviewScreen> {
   void initState() {
     super.initState();
     _actor = appStore.state.userAuth.user.entityId;
+    _sceneCommentsOpen = widget.openComments;
     _identitySubscription = appStore.onChange.listen((_) {
       final actor = appStore.state.userAuth.user.entityId;
       if (actor != _actor) {
         _actor = actor;
+        _useSceneStart = false;
         _load();
       }
     });
@@ -117,6 +133,12 @@ class _PostPreviewScreenState extends State<PostPreviewScreen> {
     if (!mounted || generation != _generation) return;
     setState(() {
       _post = result;
+      if (result?.isScene == true && result?.community?.canInteract == true) {
+        _anonymousComment =
+            (_useSceneStart ? widget.sceneStart?.anonymous : null) ??
+                result?.entityReactionIsAnonymous ??
+                false;
+      }
       _isLoading = false;
     });
   }
@@ -153,10 +175,172 @@ class _PostPreviewScreenState extends State<PostPreviewScreen> {
     );
   }
 
+  void _setAnonymousComment(bool value) =>
+      setState(() => _anonymousComment = value);
+
+  Widget _comments(PostPreview post) => PostComments(
+        key: _commentsKey,
+        postId: post.postId,
+        community: post.community,
+        commentAnonymously: _anonymousComment,
+        replyTarget: _replyTarget,
+        realtime: true,
+        typers: _typers,
+        onPostReaction: _refreshReactionTotals,
+        onCountChanged: (delta) => setState(() {
+          final current = _post;
+          if (current != null) {
+            _post =
+                current.copyWith(commentsCount: current.commentsCount + delta);
+          }
+        }),
+      );
+
+  List<Widget> _commentComposer(PostPreview post) => [
+        CommentTypingIndicator(typers: _typers),
+        if (post.community?.canInteract == true)
+          CommunityIdentityToggle(
+            title: 'Comment anonymously',
+            subtitle:
+                _anonymousComment ? 'Anonymous member' : 'Your current profile',
+            value: _anonymousComment,
+            onChanged: _setAnonymousComment,
+          ),
+        if (post.community == null || post.community!.canInteract)
+          ValueListenableBuilder<PostComment?>(
+            valueListenable: _replyTarget,
+            builder: (context, replyingTo, _) => CommentComposer(
+              key: ValueKey(
+                  '${post.community?.entityId}:$_actor:$_anonymousComment'),
+              community: post.community,
+              isAnonymous: _anonymousComment,
+              onSubmitAttachment: post.community == null
+                  ? null
+                  : (text, attachment, token) async =>
+                      await _commentsKey.currentState?.submitComment(text,
+                          attachment: attachment, authToken: token) ??
+                      false,
+              replyingToName: replyingTo?.author.displayName,
+              mentionHandle: replyMentionHandleFor(replyingTo),
+              onCancelReply: () => _replyTarget.value = null,
+              onTyping: () => _commentsKey.currentState?.broadcastTyping(),
+              onSubmit: (text) async {
+                await _commentsKey.currentState?.submitComment(text);
+              },
+            ),
+          ),
+      ];
+
+  void _closeSceneComments() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _sceneCommentsOpen = false;
+      _replyTarget.value = null;
+      _typers.value = [];
+    });
+  }
+
+  void _postDeleted() {
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    } else {
+      setState(() => _post = null);
+    }
+  }
+
+  Widget _sceneViewer(PostPreview post, CLPalette p) => Column(
+        children: [
+          Expanded(
+            flex: _sceneCommentsOpen ? 3 : 1,
+            child: PostCard(
+              post: post,
+              sceneFullscreen: true,
+              sceneCommentsOpen: _sceneCommentsOpen,
+              sceneStart: _useSceneStart ? widget.sceneStart : null,
+              sceneAnonymous: _anonymousComment,
+              onSceneIdentityChanged: _setAnonymousComment,
+              onComment: () => setState(() => _sceneCommentsOpen = true),
+              onChanged: (updated) => setState(() => _post = updated),
+              onDeleted: _postDeleted,
+            ),
+          ),
+          if (_sceneCommentsOpen)
+            Expanded(
+              flex: 7,
+              child: ColoredBox(
+                color: p.surface,
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(left: 16, right: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text('Comments',
+                                style: TextStyle(
+                                    fontSize: CLType.title,
+                                    fontWeight: FontWeight.w700,
+                                    color: p.text)),
+                          ),
+                          IconButton(
+                            tooltip: 'Close comments',
+                            onPressed: _closeSceneComments,
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Divider(height: 1, color: p.border),
+                    Expanded(
+                      child: RefreshIndicator(
+                        onRefresh: () =>
+                            _commentsKey.currentState?.reload() ??
+                            Future<void>.value(),
+                        child: ListView(
+                          controller: _scrollController,
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          children: [_comments(post)],
+                        ),
+                      ),
+                    ),
+                    ..._commentComposer(post),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      );
+
   @override
   Widget build(BuildContext context) {
     final p = cl(context);
     final post = _post;
+    final scene = post?.isScene == true || widget.sceneViewer;
+    if (scene) {
+      final usable =
+          post?.isScene == true && post?.isHiddenCommunityPost != true;
+      return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light,
+        child: PopScope(
+          canPop: !_sceneCommentsOpen || _isLoading || !usable,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _sceneCommentsOpen && usable) _closeSceneComments();
+          },
+          child: CLScreen(
+            backgroundColor: const Color(0xFF101419),
+            body: _isLoading
+                ? Center(child: CircularProgressIndicator(color: p.brand))
+                : usable
+                    ? _sceneViewer(post!, p)
+                    : const Center(
+                        child: Text('Scene unavailable',
+                            style: TextStyle(color: Colors.white)),
+                      ),
+          ),
+        ),
+      );
+    }
 
     return CLScreen(
       backgroundColor: p.surface,
@@ -205,46 +389,13 @@ class _PostPreviewScreenState extends State<PostPreviewScreen> {
                               onComment: _scrollToComments,
                               onChanged: (updated) =>
                                   setState(() => _post = updated),
-                              // Nothing left to show once it's deleted, so the
-                              // screen leaves rather than rendering "Post
-                              // unavailable" at the user who just deleted it.
-                              onDeleted: () {
-                                if (Navigator.of(context).canPop()) {
-                                  Navigator.of(context).pop();
-                                } else {
-                                  setState(() => _post = null);
-                                }
-                              },
+                              onDeleted: _postDeleted,
                             ),
                             Divider(height: 1, color: p.border),
                             Padding(
                               padding: const EdgeInsets.symmetric(vertical: 6),
                             ),
-                            PostComments(
-                              key: _commentsKey,
-                              postId: post.postId,
-                              community: post.community,
-                              commentAnonymously: _anonymousComment,
-                              replyTarget: _replyTarget,
-                              // This screen IS the post-in-full surface: one
-                              // post the reader is sitting on, which is the
-                              // case a live comment section is for. A feed row
-                              // showing the same widget would leave this off,
-                              // so scrolling past posts does not leave a
-                              // connection behind for each one.
-                              realtime: true,
-                              typers: _typers,
-                              // The comment section holds the post's stream
-                              // (it is the one child mounted on every
-                              // full-post surface), so a reaction on the POST
-                              // is reported back up to here, where the post
-                              // state lives.
-                              onPostReaction: _refreshReactionTotals,
-                              onCountChanged: (delta) => setState(() {
-                                _post = post.copyWith(
-                                    commentsCount: post.commentsCount + delta);
-                              }),
-                            ),
+                            _comments(post),
                             Padding(
                               padding: const EdgeInsets.symmetric(vertical: 10),
                             ),
@@ -252,53 +403,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen> {
                         ),
                       ),
                     ),
-                    // Sits directly above the composer rather than at the end
-                    // of the comment list: the composer is DOCKED to the
-                    // viewport, so an indicator at the end of the list would be
-                    // off-screen exactly when someone is typing into it.
-                    //
-                    CommentTypingIndicator(typers: _typers),
-                    // Rebuilds only the composer when the reply target changes,
-                    // rather than the whole screen.
-                    if (post.community != null && post.community!.canInteract)
-                      CommunityIdentityToggle(
-                          title: 'Comment anonymously',
-                          subtitle: _anonymousComment
-                              ? 'Anonymous member'
-                              : 'Your current profile',
-                          value: _anonymousComment,
-                          onChanged: (value) =>
-                              setState(() => _anonymousComment = value)),
-                    if (post.community == null || post.community!.canInteract)
-                      ValueListenableBuilder<PostComment?>(
-                        valueListenable: _replyTarget,
-                        builder: (context, replyingTo, _) => CommentComposer(
-                          key: ValueKey(
-                              '${post.community?.entityId}:$_actor:$_anonymousComment'),
-                          community: post.community,
-                          isAnonymous: _anonymousComment,
-                          onSubmitAttachment: post.community == null
-                              ? null
-                              : (text, attachment, token) async =>
-                                  await _commentsKey.currentState
-                                      ?.submitComment(text,
-                                          attachment: attachment,
-                                          authToken: token) ??
-                                  false,
-                          replyingToName: replyingTo?.author.displayName,
-                          // Pre-fills "@handle" so the person being replied to is
-                          // actually notified - null for your own comment, see
-                          // replyMentionHandleFor.
-                          mentionHandle: replyMentionHandleFor(replyingTo),
-                          onCancelReply: () => _replyTarget.value = null,
-                          onTyping: () =>
-                              _commentsKey.currentState?.broadcastTyping(),
-                          onSubmit: (text) async {
-                            await _commentsKey.currentState
-                                ?.submitComment(text);
-                          },
-                        ),
-                      ),
+                    ..._commentComposer(post),
                   ],
                 ),
     );

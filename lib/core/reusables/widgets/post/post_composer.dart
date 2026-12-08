@@ -798,9 +798,7 @@ class ProfileComposerCard extends StatelessWidget {
   /// Fired after a post is created, so the feed below reloads.
   final VoidCallback onPosted;
 
-  /// Adds a "Moment" shortcut beside Photo, opening Create Moment. Only the
-  /// newsfeed turns it on: on someone else's profile it would read as
-  /// posting a moment TO them.
+  /// Adds the Moments shortcut to the acting identity's composer.
   final bool showMoment;
 
   const ProfileComposerCard({
@@ -877,6 +875,7 @@ class ProfileComposerCard extends StatelessWidget {
       // Your own profile pre-tags nobody; everyone else's pre-tags them. See
       // the file header for why writing on a profile is a tag, not a wall post.
       autoTag: own ? null : profile,
+      showMoment: own,
       onPosted: onPosted,
     );
   }
@@ -889,6 +888,11 @@ class ProfileComposerCard extends StatelessWidget {
       withMedia: withMedia,
     );
     if (created) onPosted();
+  }
+
+  Future<void> _openScene(BuildContext context) async {
+    final created = await context.push<bool>('/scenes/new', extra: community);
+    if (created == true && context.mounted) onPosted();
   }
 
   @override
@@ -962,20 +966,32 @@ class ProfileComposerCard extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Flexible(
+                      flex: 5,
                       child: _ComposerAction(
                         icon: Icons.image_outlined,
                         color: p.green,
-                        label: "Photo",
+                        label: "Photos/Videos",
                         onTap: () => _open(context, withMedia: true),
                       ),
                     ),
                     if (showMoment)
                       Flexible(
+                        flex: 4,
                         child: _ComposerAction(
                           icon: Icons.timelapse_rounded,
                           color: p.brand,
-                          label: "Moment",
+                          label: "Moments",
                           onTap: () => context.push('/moments/new'),
+                        ),
+                      ),
+                    if (autoTag == null)
+                      Flexible(
+                        flex: 3,
+                        child: _ComposerAction(
+                          icon: Icons.movie_outlined,
+                          color: p.brand,
+                          label: "Scenes",
+                          onTap: () => _openScene(context),
                         ),
                       ),
                   ],
@@ -994,7 +1010,7 @@ class ProfileComposerCard extends StatelessWidget {
   }
 }
 
-/// One of the composer card's quiet shortcuts (Photo, Moment).
+/// A shortcut in the composer card.
 class _ComposerAction extends StatelessWidget {
   final IconData icon;
   final Color color;
@@ -1019,15 +1035,15 @@ class _ComposerAction extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 18, color: color),
-            const SizedBox(width: 6),
+            Icon(icon, size: 14, color: color),
+            const SizedBox(width: 4),
             Flexible(
               child: Text(
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: CLType.label,
+                  fontSize: CLType.caption,
                   fontWeight: FontWeight.w600,
                   color: p.text2,
                 ),
