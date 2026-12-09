@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/media/composition.dart';
 import 'package:chatterloop_app/core/requests/api_client.dart';
@@ -19,6 +21,10 @@ import 'package:chatterloop_app/views/search/post_preview_view.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_secure_storage/test/test_flutter_secure_storage_platform.dart';
+// The platform interface lets this test hold the real publish flow in preparation.
+// ignore: depend_on_referenced_packages
+import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:visibility_detector/visibility_detector.dart';
@@ -46,6 +52,17 @@ const _scene = <String, dynamic>{
 void _serve(Dio dio, Interceptor interceptor) {
   dio.interceptors.insert(0, interceptor);
   addTearDown(() => dio.interceptors.remove(interceptor));
+}
+
+class _SceneProcessingStorage extends TestFlutterSecureStoragePlatform {
+  _SceneProcessingStorage() : super({});
+
+  Completer<String?>? pending;
+
+  @override
+  Future<String?> read(
+          {required String key, required Map<String, String> options}) =>
+      pending?.future ?? super.read(key: key, options: options);
 }
 
 void main() {
@@ -495,6 +512,72 @@ void main() {
     await tester.tap(removeTag);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('post-tag-user-1')), findsNothing);
+  });
+
+  testWidgets('Scene processing replaces Share with Cancel and disables Back',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final storage = _SceneProcessingStorage();
+    final previous = FlutterSecureStoragePlatform.instance;
+    FlutterSecureStoragePlatform.instance = storage;
+    addTearDown(() => FlutterSecureStoragePlatform.instance = previous);
+    _serve(
+        ApiClient.userService.dio,
+        InterceptorsWrapper(
+          onRequest: (options, handler) => handler.resolve(
+            Response(
+                requestOptions: options, data: {'results': [], 'count': 0}),
+          ),
+        ));
+    const edit = Composition(clips: [
+      MediaLayer(
+        source: MediaSource(
+          path: '/fixtures/scene.jpg',
+          kind: MediaKind.image,
+          width: 1080,
+          height: 1920,
+        ),
+      ),
+    ]);
+    await tester.pumpWidget(const MaterialApp(
+      home: CreateMomentScreen(isScene: true, initialEdit: edit),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+
+    storage.pending = Completer<String?>();
+    await tester.tap(find.text('Share'));
+    await tester.pumpAndSettle();
+
+    final header = find.byType(AppBar);
+    final cancel = find.widgetWithText(CLBtn, 'Cancel');
+    expect(find.descendant(of: header, matching: cancel), findsOneWidget);
+    expect(find.text('Cancel'), findsOneWidget);
+    expect(find.text('Share'), findsNothing);
+    expect(find.text('Preparing video… 0%'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    final back = find.descendant(
+      of: header,
+      matching: find.widgetWithIcon(IconButton, Icons.arrow_back),
+    );
+    expect(tester.widget<IconButton>(back).onPressed, isNull);
+    await tester.tapAt(tester.getCenter(back));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Scene details'), findsOneWidget);
+
+    await tester.tap(cancel);
+    storage.pending!.complete(null);
+    await tester.pumpAndSettle();
+    expect(find.text('Scene details'), findsOneWidget);
+    expect(find.text('Share'), findsOneWidget);
+    expect(find.text('Cancel'), findsNothing);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.text('Next'), findsOneWidget);
   });
 
   testWidgets('configured Scene limits gate publishing while keeping export',

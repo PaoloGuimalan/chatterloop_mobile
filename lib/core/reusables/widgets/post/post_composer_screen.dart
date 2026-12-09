@@ -135,21 +135,28 @@ class _PostComposerScreenState extends State<PostComposerScreen> {
   @override
   Widget build(BuildContext context) {
     final p = cl(context);
+    final cancel = widget.busy ? widget.onCancelSubmission : null;
     return CLScreen(
       backgroundColor: p.surface,
       appBar: AppBar(
         centerTitle: false,
         leadingWidth: 48,
         titleSpacing: 4,
-        leading: const BackButton(),
+        leading: widget.singlePage && widget.busy
+            ? IconButton(
+                icon: const BackButtonIcon(),
+                tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                onPressed: null,
+              )
+            : const BackButton(),
         title: Text(widget.title),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 16),
             child: CLBtn(
-              label: widget.submitLabel,
+              label: cancel == null ? widget.submitLabel : 'Cancel',
               size: CLBtnSize.sm,
-              onPressed: widget.busy ? null : widget.onSubmit,
+              onPressed: widget.busy ? cancel : widget.onSubmit,
             ),
           ),
         ],
@@ -208,20 +215,7 @@ class _PostComposerScreenState extends State<PostComposerScreen> {
           if (widget.status case final status?)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _submissionStatus(context, status),
-                  if (widget.onCancelSubmission != null)
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: TextButton(
-                        onPressed: widget.onCancelSubmission,
-                        child: const Text('Cancel'),
-                      ),
-                    ),
-                ],
-              ),
+              child: _submissionStatus(context, status),
             ),
           Expanded(
             child: SingleChildScrollView(
