@@ -127,6 +127,8 @@ class PostItem extends StatelessWidget {
     );
     final media = post.references
         .where((reference) => reference.isImage || reference.isVideo);
+    final canAutoplay =
+        !post.readOnly && !post.isArchived && !post.isHiddenCommunityPost;
     return PostViewTracker(
       post: post,
       trackOwnPosts: trackOwnPosts,
@@ -134,12 +136,11 @@ class PostItem extends StatelessWidget {
         padding: embedded ? EdgeInsets.zero : const EdgeInsets.only(bottom: 10),
         child: autoplayScene
             ? FeedAutoplay(
-                eligible: !post.readOnly &&
-                    !post.isArchived &&
-                    !post.isHiddenCommunityPost &&
+                eligible: canAutoplay &&
                     (post.isScene
                         ? post.sceneVideo != null
                         : media.length == 1 && media.first.isVideo),
+                acceptsSharedSource: canAutoplay && post.isShared,
                 child: card,
               )
             : card,

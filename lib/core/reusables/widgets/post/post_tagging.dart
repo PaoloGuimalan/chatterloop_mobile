@@ -256,12 +256,14 @@ class TagEntityPicker extends StatefulWidget {
     required this.onChanged,
     this.communityEntityId,
     this.enabled = true,
+    this.expandEmpty = true,
   });
 
   final String? communityEntityId;
   final List<SearchResultUser> selected;
   final ValueChanged<List<SearchResultUser>> onChanged;
   final bool enabled;
+  final bool expandEmpty;
 
   @override
   State<TagEntityPicker> createState() => _TagEntityPickerState();
@@ -326,6 +328,7 @@ class _TagEntityPickerState extends State<TagEntityPicker> {
   Widget build(BuildContext context) {
     final enabled = widget.enabled;
     final selectedIds = widget.selected.map((item) => item.entityId).toSet();
+    final empty = _TagSearchHint(hasQuery: _controller.text.trim().isNotEmpty);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -353,9 +356,7 @@ class _TagEntityPickerState extends State<TagEntityPicker> {
         if (_searching)
           const _TagSearchSkeleton()
         else if (_results.isEmpty)
-          Expanded(
-            child: _TagSearchHint(hasQuery: _controller.text.trim().isNotEmpty),
-          )
+          widget.expandEmpty ? Expanded(child: empty) : empty
         else
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,

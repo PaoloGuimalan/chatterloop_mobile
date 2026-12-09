@@ -15,15 +15,18 @@
 import 'dart:async';
 
 import 'package:chatterloop_app/core/design/tokens.dart';
+import 'package:chatterloop_app/core/requests/api_client.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_attachments.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_card.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_item.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/scene_item.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post_video_widget.dart';
 import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:video_player/video_player.dart';
@@ -1457,6 +1460,113 @@ void main() {
       await settle(tester);
       expect(controllerFor(_otherUrl)?.value.isPlaying, isNot(true));
       expect(controllerFor(thirdUrl)?.value.isPlaying, isTrue);
+    });
+
+    testWidgets('shared single videos use one unmuted whole-card autoplay slot',
+        (tester) async {
+      VideoPlayerPlatform.instance =
+          _FakeVideoPlayerPlatform(const Size(1280, 720));
+      const viewportHeight = 1800.0;
+      tester.view.physicalSize = const Size(390, viewportHeight);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      FlutterSecureStorage.setMockInitialValues({});
+      Map<String, dynamic> source(String id, String type, String url,
+              {bool withPhoto = false}) =>
+          {
+            'post_id': id,
+            'content_type': type,
+            'references': [
+              {'reference': url, 'reference_media_type': 'video/mp4'},
+              if (withPhoto)
+                {
+                  'reference': 'https://example.invalid/gallery.png',
+                  'reference_media_type': 'image/png',
+                },
+            ],
+          };
+      final sources = {
+        'multi': source('multi', 'media', 'https://example.invalid/gallery.mp4',
+            withPhoto: true),
+        'scene': source('scene', 'scene', _videoUrl),
+        'video': source('video', 'media', _otherUrl),
+      };
+      final dio = ApiClient.userService.dio;
+      final responder = InterceptorsWrapper(
+        onRequest: (options, handler) => handler.resolve(Response(
+          requestOptions: options,
+          data: sources[
+              options.uri.pathSegments.lastWhere((part) => part.isNotEmpty)],
+        )),
+      );
+      dio.interceptors.insert(0, responder);
+      addTearDown(() => dio.interceptors.remove(responder));
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            controller: scroll,
+            children: [
+              for (final id in sources.keys)
+                Center(
+                  child: SizedBox(
+                    width: 370,
+                    child: PostItem(
+                      post: PostPreview.fromJson({
+                        'post_id': 'shared-$id',
+                        'content_type': 'shared_post',
+                        'is_shared': true,
+                        'references': [
+                          {
+                            'reference': id,
+                            'reference_media_type': 'shared_post',
+                          },
+                        ],
+                      }),
+                      autoplayScene: true,
+                    ),
+                  ),
+                ),
+              const SizedBox(height: viewportHeight),
+            ],
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      await settle(tester);
+      final sceneCard = find.byWidgetPredicate(
+        (widget) => widget is PostItem && widget.post.postId == 'shared-scene',
+      );
+      final videoCard = find.byWidgetPredicate(
+        (widget) => widget is PostItem && widget.post.postId == 'shared-video',
+      );
+      expect(tester.getBottomLeft(videoCard).dy, lessThan(viewportHeight));
+      VideoPlayerController? controllerFor(String source) => tester
+          .widgetList<VideoPlayer>(find.byType(VideoPlayer))
+          .map((widget) => widget.controller)
+          .where((controller) => controller.dataSource == source)
+          .firstOrNull;
+      expect(controllerFor(_videoUrl)?.value.isPlaying, isTrue);
+      expect(controllerFor(_videoUrl)?.value.volume, 1);
+      expect(controllerFor(_otherUrl)?.value.isPlaying, isNot(true));
+      expect(
+          controllerFor('https://example.invalid/gallery.mp4')?.value.isPlaying,
+          isNot(true));
+
+      scroll.jumpTo(tester.getTopLeft(sceneCard).dy + 5);
+      await settle(tester);
+      expect(controllerFor(_videoUrl)?.value.isPlaying, isNot(true));
+      expect(controllerFor(_otherUrl)?.value.isPlaying, isTrue);
+      expect(controllerFor(_otherUrl)?.value.volume, 1);
+
+      await tester.tap(find.descendant(
+        of: sceneCard,
+        matching: find.byTooltip('Play Scene'),
+      ));
+      await settle(tester);
+      expect(controllerFor(_videoUrl)?.value.isPlaying, isTrue);
+      expect(controllerFor(_otherUrl)?.value.isPlaying, isTrue);
     });
 
     testWidgets('less than half in view, it waits', (tester) async {

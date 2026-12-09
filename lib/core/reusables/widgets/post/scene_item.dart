@@ -16,6 +16,7 @@ import 'package:visibility_detector/visibility_detector.dart';
 typedef SceneViewerState = ({bool anonymous, Duration position});
 
 const double _railGlyphSize = 26;
+final _captionWhitespace = RegExp(r'\s+');
 
 /// A Scene's video and overlays. PostCard supplies the stock author and post
 /// actions, and the fullscreen host supplies the stock comments section.
@@ -77,6 +78,7 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
   bool _loading = false;
   bool _reportedPlaying = false;
   bool _expanded = false;
+  ScrollController? _captionScroll;
   late bool _muted;
   bool _pausedByUser = false;
   VideoVisibility _visibility = VideoVisibility.hidden;
@@ -161,6 +163,7 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     VisibilityDetectorController.instance.forget(_visibilityKey);
+    _captionScroll?.dispose();
     _releaseVideo();
     super.dispose();
   }
@@ -508,6 +511,14 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
       height: 1.35,
       shadows: [Shadow(color: Colors.black87, blurRadius: 6)],
     );
+    final collapsed = Text(
+      caption.replaceAll(_captionWhitespace, ' ').trim(),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+    if (!widget.fullscreen) return collapsed;
+
     return LayoutBuilder(builder: (context, bounds) {
       final measure = TextPainter(
         text: TextSpan(text: caption, style: style),
@@ -517,23 +528,40 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
       )..layout(maxWidth: bounds.maxWidth);
       final canExpand = measure.didExceedMaxLines;
       measure.dispose();
+      final scroll = _expanded && canExpand
+          ? _captionScroll ??= ScrollController(keepScrollOffset: false)
+          : null;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            caption,
-            maxLines: _expanded ? 6 : 2,
-            overflow: TextOverflow.ellipsis,
-            style: style,
-          ),
+          if (scroll != null)
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * .3,
+              ),
+              child: RawScrollbar(
+                controller: scroll,
+                thumbVisibility: true,
+                thumbColor: Colors.white38,
+                thickness: 3,
+                radius: const Radius.circular(3),
+                child: SingleChildScrollView(
+                  controller: scroll,
+                  padding: const EdgeInsetsDirectional.only(end: 10),
+                  child: Text(caption, style: style),
+                ),
+              ),
+            )
+          else
+            collapsed,
           if (canExpand)
             InkWell(
               onTap: () => setState(() => _expanded = !_expanded),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Text(
-                  _expanded ? 'Less' : 'More',
+                  _expanded ? 'See less' : 'See more',
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: CLType.caption,
@@ -659,7 +687,8 @@ class _SceneItemState extends State<SceneItem> with WidgetsBindingObserver {
                 tooltip: 'Back',
                 onPressed: widget.onBack,
                 color: Colors.white,
-                icon: const Icon(Icons.arrow_back_rounded, size: 27,
+                icon: const Icon(Icons.arrow_back_rounded,
+                    size: 27,
                     shadows: [Shadow(color: Colors.black87, blurRadius: 4)]),
               ),
             ),

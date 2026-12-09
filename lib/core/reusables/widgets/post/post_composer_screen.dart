@@ -71,6 +71,8 @@ class PostComposerScreen extends StatefulWidget {
     this.status,
     this.progress,
     this.notice,
+    this.singlePage = false,
+    this.onCancelSubmission,
   });
 
   final String title;
@@ -91,6 +93,8 @@ class PostComposerScreen extends StatefulWidget {
   final String? status;
   final double? progress;
   final String? notice;
+  final bool singlePage;
+  final VoidCallback? onCancelSubmission;
 
   @override
   State<PostComposerScreen> createState() => _PostComposerScreenState();
@@ -160,40 +164,101 @@ class _PostComposerScreenState extends State<PostComposerScreen> {
           child: Column(
             children: [
               Expanded(
-                child: IndexedStack(
-                  index: _active.index,
-                  children: [
-                    for (final tab in _ComposerTab.values)
-                      if (_visited.contains(tab) && _available(tab))
-                        ExcludeFocus(
-                          excluding: tab != _active || widget.busy,
-                          child: _tabContent(context, tab),
-                        )
-                      else
-                        const SizedBox.shrink(),
-                  ],
-                ),
+                child: widget.singlePage
+                    ? _singlePage(context)
+                    : IndexedStack(
+                        index: _active.index,
+                        children: [
+                          for (final tab in _ComposerTab.values)
+                            if (_visited.contains(tab) && _available(tab))
+                              ExcludeFocus(
+                                excluding: tab != _active || widget.busy,
+                                child: _tabContent(context, tab),
+                              )
+                            else
+                              const SizedBox.shrink(),
+                        ],
+                      ),
               ),
-              if (widget.community != null) ...[
+              if (!widget.singlePage && widget.community != null) ...[
                 Divider(height: 1, color: p.border),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: CommunityIdentityToggle(
-                    title: 'Post anonymously',
-                    subtitle:
-                        widget.anonymous ? 'Anonymous member' : _authorName,
-                    value: widget.anonymous,
-                    onChanged: widget.busy ? null : widget.onAnonymousChanged,
-                  ),
+                  child: _anonymousToggle(),
                 ),
               ],
-              _toolbar(context),
+              if (!widget.singlePage) _toolbar(context),
             ],
           ),
         ),
       ),
     );
   }
+
+  Widget _anonymousToggle() => CommunityIdentityToggle(
+        title: 'Post anonymously',
+        subtitle: widget.anonymous ? 'Anonymous member' : _authorName,
+        value: widget.anonymous,
+        onChanged: widget.busy ? null : widget.onAnonymousChanged,
+      );
+
+  Widget _singlePage(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.status case final status?)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _submissionStatus(context, status),
+                  if (widget.onCancelSubmission != null)
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: TextButton(
+                        onPressed: widget.onCancelSubmission,
+                        child: const Text('Cancel'),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+              child: ExcludeFocus(
+                excluding: widget.busy,
+                child: IgnorePointer(
+                  ignoring: widget.busy,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _intro(context, showTimeline: false),
+                      widget.write,
+                      if (widget.destination case final destination?) ...[
+                        const SizedBox(height: 18),
+                        destination((_) => const SizedBox.shrink()),
+                      ],
+                      if (widget.community != null) ...[
+                        const SizedBox(height: 8),
+                        _anonymousToggle(),
+                      ],
+                      if (_available(_ComposerTab.audience)) ...[
+                        const SizedBox(height: 18),
+                        _panel(context, _ComposerTab.audience),
+                      ],
+                      if (widget.tags case final tags?) ...[
+                        const SizedBox(height: 18),
+                        tags,
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
 
   Widget _tabContent(BuildContext context, _ComposerTab tab) {
     final panel = IgnorePointer(
@@ -240,24 +305,33 @@ class _PostComposerScreenState extends State<PostComposerScreen> {
           Text(notice, style: TextStyle(color: p.text2, fontSize: CLType.body)),
           const SizedBox(height: 12),
         ],
-        if (widget.status case final status?) ...[
-          Semantics(
-            liveRegion: true,
-            child: Text(status,
-                style: TextStyle(
-                    color: p.text,
-                    fontSize: CLType.title,
-                    fontWeight: FontWeight.w600)),
-          ),
-          const SizedBox(height: 8),
-          LinearProgressIndicator(
-            value: widget.progress,
-            minHeight: 4,
-            backgroundColor: p.brandSoft,
-            borderRadius: BorderRadius.circular(CLRadii.pill),
-          ),
-          const SizedBox(height: 16),
-        ],
+        if (!widget.singlePage && widget.status != null)
+          _submissionStatus(context, widget.status!),
+      ],
+    );
+  }
+
+  Widget _submissionStatus(BuildContext context, String status) {
+    final p = cl(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          liveRegion: true,
+          child: Text(status,
+              style: TextStyle(
+                  color: p.text,
+                  fontSize: CLType.title,
+                  fontWeight: FontWeight.w600)),
+        ),
+        const SizedBox(height: 8),
+        LinearProgressIndicator(
+          value: widget.progress,
+          minHeight: 4,
+          backgroundColor: p.brandSoft,
+          borderRadius: BorderRadius.circular(CLRadii.pill),
+        ),
+        const SizedBox(height: 16),
       ],
     );
   }

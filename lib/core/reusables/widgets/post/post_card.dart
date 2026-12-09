@@ -22,6 +22,7 @@ import 'package:chatterloop_app/core/requests/api_client.dart';
 import 'package:chatterloop_app/core/requests/feed_api.dart';
 import 'package:chatterloop_app/core/reusables/widgets/link_preview_card.dart';
 import 'package:chatterloop_app/core/reusables/widgets/community_name.dart';
+import 'package:chatterloop_app/core/reusables/widgets/feed_autoplay.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_attachments.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_composer.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_options.dart';
@@ -501,16 +502,19 @@ class _PostCardState extends State<PostCard> {
           borderRadius: BorderRadius.circular(CLRadii.md),
           child: Container(
             width: double.infinity,
-            decoration: BoxDecoration(
-              color: p.surface,
-              borderRadius: BorderRadius.circular(CLRadii.md),
-              border: Border.all(color: p.border),
-            ),
+            decoration: shared.isScene
+                ? null
+                : BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(CLRadii.md),
+                    border: Border.all(color: p.border),
+                  ),
             child: PostCard(
               post: _post.readOnly ? shared.copyWith(readOnly: true) : shared,
               onOpen: () => context.push('/post/${shared.postId}'),
               showEngagement: false,
               showOptions: false,
+              autoplayScene: widget.autoplayScene,
               sharedDepth: widget.sharedDepth + 1,
               maxSharedDepth: widget.maxSharedDepth,
             ),
@@ -518,6 +522,18 @@ class _PostCardState extends State<PostCard> {
         );
       },
     );
+  }
+
+  Widget _sharedAutoplaySource(Widget child, {required bool hasSingleVideo}) {
+    if (widget.sharedDepth == 0 ||
+        !widget.autoplayScene ||
+        !hasSingleVideo ||
+        _post.readOnly ||
+        _post.isArchived ||
+        _post.isHiddenCommunityPost) {
+      return child;
+    }
+    return FeedAutoplaySource(child: child);
   }
 
   void _openAuthor() {
@@ -542,20 +558,20 @@ class _PostCardState extends State<PostCard> {
     }
     final post = _post;
     if (post.isScene) {
-      return SceneItem(
+      final scene = SceneItem(
         key: ValueKey(post.postId),
         post: post,
         header: Builder(
             builder: (context) => _header(context, post, overlay: true)),
         options: widget.showOptions && !post.readOnly
             ? (onMenuVisibilityChanged) => PostOptionsButton(
-                post: post,
-                overlay: true,
-                onMenuVisibilityChanged: onMenuVisibilityChanged,
-                onChanged: _updatePost,
-                onSave: (_) => _saveScene(),
-                onDeleted: widget.onDeleted,
-              )
+                  post: post,
+                  overlay: true,
+                  onMenuVisibilityChanged: onMenuVisibilityChanged,
+                  onChanged: _updatePost,
+                  onSave: (_) => _saveScene(),
+                  onDeleted: widget.onDeleted,
+                )
             : null,
         showEngagement: widget.showEngagement,
         fullscreen: widget.sceneFullscreen,
@@ -577,8 +593,11 @@ class _PostCardState extends State<PostCard> {
         onShare: _share,
         onSave: _saveBusy || post.isArchived ? null : _saveScene,
       );
+      return _sharedAutoplaySource(scene,
+          hasSingleVideo: post.sceneVideo != null);
     }
-    return Column(
+    final media = displayableReferences(post.references);
+    final card = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _header(context, post),
@@ -624,7 +643,7 @@ class _PostCardState extends State<PostCard> {
         // A shared post's own references are a pointer to the original, not
         // media - PostAttachments filters those out, so this is safe to call
         // unconditionally and renders nothing for a share.
-        if (displayableReferences(post.references).isNotEmpty)
+        if (media.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
             // Plays in place wherever it appears, feed row included - a video
@@ -699,6 +718,8 @@ class _PostCardState extends State<PostCard> {
         if (!widget.showEngagement) const SizedBox(height: 12),
       ],
     );
+    return _sharedAutoplaySource(card,
+        hasSingleVideo: media.length == 1 && media.single.isVideo);
   }
 
   Widget _header(BuildContext context, PostPreview post,

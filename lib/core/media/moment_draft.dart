@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'package:chatterloop_app/models/user_models/community_model.dart';
 import 'package:chatterloop_app/models/user_models/search_result_model.dart';
 
 import 'composition.dart';
@@ -17,6 +18,8 @@ class MomentDraft {
   final Duration position;
   final bool isAnonymous;
   final List<SearchResultUser> tagged;
+  final Community? sceneDestination;
+  final bool hasSceneDestination;
 
   const MomentDraft({
     required this.edit,
@@ -26,6 +29,8 @@ class MomentDraft {
     required this.position,
     this.isAnonymous = false,
     this.tagged = const [],
+    this.sceneDestination,
+    this.hasSceneDestination = false,
   });
 }
 
@@ -143,6 +148,8 @@ class MomentDraftStore {
                 .whereType<Map<String, dynamic>>()
                 .map(SearchResultUser.fromEntityJson)
                 .toList(),
+            sceneDestination: Community.parse(json['scene_destination']),
+            hasSceneDestination: json.containsKey('scene_destination'),
             position: Duration(
                 milliseconds: milliseconds.clamp(
                     0, composition.naturalDuration.inMilliseconds)),
@@ -195,6 +202,16 @@ class MomentDraftStore {
             'audience': draft.audience,
             'allow_replies': draft.allowReplies,
             if (draft.isAnonymous) 'is_anonymous': true,
+            if (draft.hasSceneDestination)
+              'scene_destination': switch (draft.sceneDestination) {
+                final community? => {
+                    'realm_id': community.realmId,
+                    'entity_id': community.entityId,
+                    'name': community.name,
+                    'is_private': community.isPrivate,
+                  },
+                null => null,
+              },
             if (draft.tagged.isNotEmpty)
               'tagged': [
                 for (final entity in draft.tagged)

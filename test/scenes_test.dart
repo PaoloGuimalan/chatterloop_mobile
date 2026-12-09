@@ -7,6 +7,7 @@ import 'package:chatterloop_app/core/reusables/widgets/post/post_card.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_comments.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_composer.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_composer_screen.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_item.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_share.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/scene_item.dart';
 import 'package:chatterloop_app/core/utils/upload_limits.dart';
@@ -20,6 +21,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:visibility_detector/visibility_detector.dart';
 
 const _scene = <String, dynamic>{
   'post_id': 'trail',
@@ -134,6 +136,7 @@ void main() {
       expect(tester.getTopLeft(find.byTooltip('Post options')).dy,
           lessThan(tester.getTopLeft(author).dy));
     }
+
     final feedAuthor = find.text('Anya Reyes', findRichText: true);
     final cardTop = tester.getTopLeft(find.byType(SceneItem)).dy;
     expect(tester.getTopLeft(feedAuthor).dy, lessThan(cardTop + 35));
@@ -192,7 +195,8 @@ void main() {
     expect(tester.getSize(openedScene).height, closeTo(228, 1));
   });
 
-  testWidgets('the Scene interaction chevron overlaps the avatar without presence',
+  testWidgets(
+      'the Scene interaction chevron overlaps the avatar without presence',
       (tester) async {
     final scene = PostPreview.fromJson({
       ..._scene,
@@ -216,9 +220,81 @@ void main() {
     expect(find.text('Anonymous member'), findsOneWidget);
   });
 
+  testWidgets('long Scene captions only expand and scroll in the viewer',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final stops = List.generate(36, (i) => 'Trail stop ${i + 1}');
+    final caption = stops.join('\n\n');
+    Future<void> showScene(String caption, {required bool fullscreen}) =>
+        tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+            body: PostCard(
+              post: PostPreview.fromJson({
+                ..._scene,
+                'caption': caption,
+                'references': [],
+              }),
+              sceneFullscreen: fullscreen,
+            ),
+          ),
+        ));
+    final captionText = find.text(stops.join(' '));
+    final captionScroll = find.descendant(
+      of: find.byType(SceneItem),
+      matching: find.byType(Scrollable),
+    );
+    final captionScrollbar = find.descendant(
+      of: find.byType(SceneItem),
+      matching: find.byType(RawScrollbar),
+    );
+    void expectCollapsedCaption() {
+      final text = tester.widget<Text>(captionText);
+      expect(text.maxLines, 2);
+      expect(text.overflow, TextOverflow.ellipsis);
+      expect(captionScroll, findsNothing);
+      expect(captionScrollbar, findsNothing);
+    }
+
+    await showScene(caption, fullscreen: false);
+    expectCollapsedCaption();
+    expect(find.text('See more'), findsNothing);
+    expect(find.text('More'), findsNothing);
+
+    await showScene(caption, fullscreen: true);
+    expectCollapsedCaption();
+    await tester.tap(find.text('See more'));
+    await tester.pumpAndSettle();
+    expect(find.text(caption), findsOneWidget);
+    expect(
+        tester.widget<RawScrollbar>(captionScrollbar).thumbVisibility, isTrue);
+    final position = tester.state<ScrollableState>(captionScroll).position;
+    expect(position.maxScrollExtent, greaterThan(0));
+    await tester.drag(captionScroll, const Offset(0, -90));
+    await tester.pumpAndSettle();
+    expect(position.pixels, greaterThan(0));
+
+    await tester.tap(find.text('See less'));
+    await tester.pumpAndSettle();
+    expectCollapsedCaption();
+    expect(find.text('See more'), findsOneWidget);
+
+    const shortLines = 'One\nTwo\nThree';
+    await showScene(shortLines, fullscreen: true);
+    expect(find.text('One Two Three'), findsOneWidget);
+    expect(find.text('See more'), findsOneWidget);
+    await tester.tap(find.text('See more'));
+    await tester.pumpAndSettle();
+    expect(find.text(shortLines), findsOneWidget);
+  });
+
   testWidgets('a shared Scene uses a regular post with a nested Scene',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
+    final detector = VisibilityDetectorController.instance;
+    final interval = detector.updateInterval;
+    detector.updateInterval = Duration.zero;
+    addTearDown(() => detector.updateInterval = interval);
     _serve(
         ApiClient.userService.dio,
         InterceptorsWrapper(
@@ -237,7 +313,7 @@ void main() {
       ],
     });
     await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: SingleChildScrollView(child: PostCard(post: share))),
+      home: Scaffold(body: SingleChildScrollView(child: PostItem(post: share))),
     ));
     await tester.pumpAndSettle();
 
@@ -245,6 +321,16 @@ void main() {
     final cards = tester.widgetList<PostCard>(find.byType(PostCard)).toList();
     expect(cards.map((card) => card.post.isScene), [false, true]);
     expect(find.byType(SceneItem), findsOneWidget);
+    final outlinedContainers = find.ancestor(
+      of: find.byType(SceneItem),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Container &&
+            widget.decoration is BoxDecoration &&
+            (widget.decoration! as BoxDecoration).border != null,
+      ),
+    );
+    expect(outlinedContainers, findsOneWidget);
   });
 
   testWidgets('the existing share composer previews the original Scene',
@@ -288,41 +374,125 @@ void main() {
     expect(find.byTooltip('Play Scene'), findsOneWidget);
   });
 
-  testWidgets('selected Scene tags appear outside the settings sheet',
+  testWidgets('Scene details are a separate step and preserve caption and tags',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
+    const community = Community(
+      realmId: 'realm-1',
+      entityId: 'community-1',
+      name: 'Weekend Trails',
+      isMember: true,
+      isPrivate: true,
+    );
     _serve(
         ApiClient.userService.dio,
         InterceptorsWrapper(
           onRequest: (options, handler) => handler.resolve(
             Response(requestOptions: options, data: {
-              'results': [
-                {
-                  'entity_id': 'user-1',
-                  'type': 'user',
-                  'display_name': 'Mia Walker',
-                  'handle': 'mia',
-                },
-              ],
+              'results': options.queryParameters['joined'] == 'true'
+                  ? [
+                      {
+                        'realm_id': community.realmId,
+                        'entity_id': community.entityId,
+                        'name': community.name,
+                        'is_member': community.isMember,
+                        'is_private': community.isPrivate,
+                      },
+                    ]
+                  : [
+                      {
+                        'entity_id': 'user-1',
+                        'type': 'user',
+                        'display_name': 'Mia Walker',
+                        'handle': 'mia',
+                      },
+                    ],
             }),
           ),
         ));
     await tester.binding.setSurfaceSize(const Size(390, 760));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(
-      const MaterialApp(home: CreateMomentScreen(isScene: true)),
-    );
+    final edit = Composition(clips: [
+      MediaLayer(
+        source: MediaSource(
+          path: '/fixtures/scene.jpg',
+          kind: MediaKind.image,
+          duration: const Duration(seconds: 5),
+          width: 1080,
+          height: 1920,
+        ),
+      ),
+    ]);
+    await tester.pumpWidget(MaterialApp(
+      home: CreateMomentScreen(
+        isScene: true,
+        initialEdit: edit,
+        sceneCommunity: community,
+      ),
+    ));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Tags'));
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('Tags'), findsNothing);
+    await tester.tap(find.text('Next'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'Mia');
-    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(PostComposerScreen), findsOneWidget);
+    expect(find.text('Share'), findsOneWidget);
+    final destination =
+        find.widgetWithText(PostComposerChoice, 'Weekend Trails');
+    expect(tester.widget<PostComposerChoice>(destination).selected, isTrue);
+    expect(find.text('Members only'), findsOneWidget);
+    final anonymous = find.text('Post anonymously');
+    expect(
+        find.ancestor(
+            of: anonymous, matching: find.byType(SingleChildScrollView)),
+        findsOneWidget);
+    final anonymousSwitch = find.widgetWithText(ListTile, 'Post anonymously');
+    await tester.ensureVisible(anonymousSwitch);
+    await tester.tap(anonymousSwitch);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Mia Walker'));
-    await tester.tap(find.text('Done'));
+    expect(
+        tester
+            .widget<Switch>(find.descendant(
+                of: anonymousSwitch, matching: find.byType(Switch)))
+            .value,
+        isTrue);
+    final timeline = find.widgetWithText(PostComposerChoice, 'Your timeline');
+    await tester.ensureVisible(timeline);
+    await tester.tap(timeline);
+    await tester.pumpAndSettle();
+    expect(anonymous, findsNothing);
+    final private = find.widgetWithText(PostComposerChoice, 'Only me');
+    await tester.ensureVisible(private);
+    await tester.tap(private);
+    await tester.pumpAndSettle();
+    expect(tester.widget<PostComposerChoice>(private).selected, isTrue);
+    final caption = find.widgetWithText(TextField, 'Add a caption (optional)');
+    await tester.ensureVisible(caption);
+    await tester.enterText(caption, 'Afternoon on the trail');
+    final tagSearch =
+        find.widgetWithText(TextField, 'Search people, pages, or bots');
+    await tester.ensureVisible(tagSearch);
+    await tester.enterText(tagSearch, 'Mia');
+    await tester.pumpAndSettle();
+    final result = find.byKey(const ValueKey('post-tag-result-user-1'));
+    await tester.ensureVisible(result);
+    await tester.tap(result);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('post-tag-user-1')), findsOneWidget);
-    await tester.tap(find.byTooltip('Remove Mia Walker'));
+
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.text('Next'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.byKey(const ValueKey('post-tag-user-1')), findsOneWidget);
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+    expect(find.text('Afternoon on the trail'), findsOneWidget);
+    expect(tester.widget<PostComposerChoice>(timeline).selected, isTrue);
+    expect(tester.widget<PostComposerChoice>(private).selected, isTrue);
+    final removeTag = find.byTooltip('Remove Mia Walker');
+    await tester.ensureVisible(removeTag);
+    await tester.tap(removeTag);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('post-tag-user-1')), findsNothing);
   });
@@ -357,7 +527,7 @@ void main() {
     await tester.pump();
     expect(find.text('New Scene'), findsOneWidget);
     expect(find.textContaining('Over 5 minutes'), findsOneWidget);
-    expect(tester.widget<CLBtn>(find.widgetWithText(CLBtn, 'Share')).onPressed,
+    expect(tester.widget<CLBtn>(find.widgetWithText(CLBtn, 'Next')).onPressed,
         isNull);
     expect(
         tester

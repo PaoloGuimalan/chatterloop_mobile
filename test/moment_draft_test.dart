@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:chatterloop_app/core/media/composition.dart';
 import 'package:chatterloop_app/core/media/moment_draft.dart';
+import 'package:chatterloop_app/models/user_models/community_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -31,6 +32,38 @@ void main() {
           .where((file) => file is File && file.path.endsWith('draft.json'))
           .toList())
       .single as File;
+
+  test('distinguishes a saved Scene destination from a draft without one',
+      () async {
+    const community = Community(
+      realmId: 'realm-1',
+      entityId: 'community-1',
+      name: 'Weekend Trails',
+      isPrivate: true,
+    );
+    final original = await source('picked.jpg', 'image');
+    final draft = draftFor(original.path);
+    final drafts = store();
+    await drafts.save(draft);
+    expect((await drafts.load())!.hasSceneDestination, isFalse);
+
+    for (final destination in [community, null]) {
+      await drafts.save(MomentDraft(
+        edit: draft.edit,
+        caption: draft.caption,
+        audience: draft.audience,
+        allowReplies: draft.allowReplies,
+        position: draft.position,
+        hasSceneDestination: true,
+        sceneDestination: destination,
+      ));
+      final restored = (await drafts.load())!;
+      expect(restored.hasSceneDestination, isTrue);
+      expect(restored.sceneDestination?.realmId, destination?.realmId);
+      expect(restored.sceneDestination?.entityId, destination?.entityId);
+      expect(restored.sceneDestination?.isPrivate, destination?.isPrivate);
+    }
+  });
 
   test('restores every media kind and metadata after picker files disappear',
       () async {

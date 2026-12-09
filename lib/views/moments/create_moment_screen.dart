@@ -23,9 +23,10 @@ import 'package:chatterloop_app/core/requests/community_api.dart';
 import 'package:chatterloop_app/core/requests/moments_api.dart';
 import 'package:chatterloop_app/core/requests/newsfeed_api.dart';
 import 'package:chatterloop_app/core/requests/profile_api.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/community_destination_picker.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_composer.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_composer_screen.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_tagging.dart';
-import 'package:chatterloop_app/core/reusables/widgets/community_identity_toggle.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post_video_widget.dart';
 import 'package:chatterloop_app/core/utils/gallery_saver.dart';
 import 'package:chatterloop_app/core/utils/upload_limits.dart';
@@ -158,8 +159,11 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
       appStore.state.userAuth.user.isPrivate == true ? "connections" : "public";
   bool _allowReplies = true;
   late final String _draftActor;
+  Community? _sceneCommunity;
   bool _sceneAnonymous = false;
   List<SearchResultUser> _sceneTags = const [];
+  bool _sceneDetailsOpen = false;
+  final _sceneDetailsRevision = ValueNotifier(0);
 
   // ---- The edit.
   /// This editor's temp folder (prepared photos, thumbnails); deleted on
@@ -228,6 +232,10 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
     _caption.addListener(_onCaption);
     final user = appStore.state.userAuth.user;
     _draftActor = user.entityId;
+    if (widget.isScene) {
+      _audience = defaultPostPrivacy();
+      _sceneCommunity = widget.sceneCommunity;
+    }
     _draftStore = widget.sharedPost != null
         ? null
         : widget.draftStore ??
@@ -255,6 +263,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
     _draftClosed = true;
     _caption.dispose();
     _canvasVersion.dispose();
+    _sceneDetailsRevision.dispose();
     _job?.cancel();
     _rendered?.dispose();
     _player
@@ -314,15 +323,17 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
         allowReplies: _allowReplies,
         isAnonymous: _sceneAnonymous,
         tagged: _sceneTags,
+        sceneDestination: _sceneCommunity,
+        hasSceneDestination: widget.isScene,
         position: _player.position.value);
     return _lastDraftSave = store.save(snapshot).then((_) {
       if (mounted && _draftProblem != null) {
-        setState(() => _draftProblem = null);
+        _setShareState(() => _draftProblem = null);
       }
     }).catchError((Object error) {
       debugPrint('CreateMoment: draft save failed: $error');
       if (mounted) {
-        setState(() => _draftProblem = 'Draft could not be saved. '
+        _setShareState(() => _draftProblem = 'Draft could not be saved. '
             'Keep this editor open and free some storage.');
       }
     });
@@ -343,7 +354,10 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
               : restored;
           _audience = draft.audience;
           _allowReplies = draft.allowReplies;
-          _sceneAnonymous = draft.isAnonymous;
+          if (draft.hasSceneDestination) {
+            _sceneCommunity = draft.sceneDestination;
+          }
+          _sceneAnonymous = _sceneCommunity != null && draft.isAnonymous;
           _sceneTags = draft.tagged;
           _caption.text = draft.caption;
         });
@@ -1449,16 +1463,148 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
       ? 'photo'
       : 'video';
 
-  Future<void> _share() async {
+  void _setShareState(VoidCallback change) {
+    setState(change);
+    if (_sceneDetailsOpen) _sceneDetailsRevision.value++;
+  }
+
+  Future<void> _openSceneDetails() async {
+    if (!_ready || _sceneDetailsOpen) return;
+    final wasPlaying = _player.playing;
+    _player.pause();
+    _sceneDetailsOpen = true;
+    final published =
+        await Navigator.of(context, rootNavigator: true).push<bool>(
+      MaterialPageRoute(
+        builder: (context) => ValueListenableBuilder<int>(
+          valueListenable: _sceneDetailsRevision,
+          builder: (context, _, __) => _sceneDetails(context),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    _sceneDetailsOpen = false;
+    if (published == true) {
+      context.pop(true);
+      return;
+    }
+    _player.resume();
+    if (wasPlaying) _player.play();
+  }
+
+  void _setSceneDestination(Community? community) {
+    if (_busy || _sceneCommunity?.entityId == community?.entityId) return;
+    _setShareState(() {
+      _sceneCommunity = community;
+      _sceneAnonymous = false;
+      // Uploaded media is scoped to the community and posting identity.
+      _uploadedVideo = null;
+      _uploadedPoster = null;
+    });
+    _scheduleDraft();
+  }
+
+  void _cancelSceneRender() {
+    if (_phase != _Phase.rendering) return;
+    final job = _job;
+    if (job != null) {
+      job.cancel();
+    } else {
+      // The render may still be waiting on authentication or a decoder.
+      _operation++;
+      _backToEditing(failed: false);
+    }
+  }
+
+  Widget _sceneDetails(BuildContext routeContext) {
+    final status = switch (_phase) {
+      _Phase.rendering => '$_renderStatus… ${(_renderProgress * 100).round()}%',
+      _Phase.uploading => 'Uploading… ${(_uploadProgress * 100).round()}%',
+      _Phase.posting => 'Sharing…',
+      _ => null,
+    };
+    return PopScope(
+      canPop: !_busy,
+      child: PostComposerScreen(
+        title: 'Scene details',
+        submitLabel: _busy ? 'Sharing…' : 'Share',
+        author: appStore.state.userAuth.user,
+        privacy: _audience,
+        community: _sceneCommunity,
+        anonymous: _sceneAnonymous,
+        singlePage: true,
+        busy: _busy,
+        status: status,
+        progress: switch (_phase) {
+          _Phase.rendering => _renderProgress,
+          _Phase.uploading => _uploadProgress,
+          _ => null,
+        },
+        notice: _draftProblem,
+        onSubmit: _ready
+            ? () => _share(
+                onPublished: () => finishPostComposer(routeContext, true))
+            : null,
+        onCancelSubmission:
+            _phase == _Phase.rendering ? _cancelSceneRender : null,
+        write: PostComposerCaption(
+          controller: _caption,
+          optional: true,
+          enabled: !_busy,
+        ),
+        onAudienceChanged: (value) {
+          _setShareState(() => _audience = value);
+          _scheduleDraft();
+        },
+        destination: (intro) => PostComposerDestination(
+          intro: intro,
+          selected: _sceneCommunity,
+          taggedEntityIds: _sceneTags.map((entity) => entity.entityId).toList(),
+          enabled: !_busy,
+          onChanged: _setSceneDestination,
+        ),
+        tags: TagEntityPicker(
+          communityEntityId: _sceneCommunity?.entityId,
+          selected: _sceneTags,
+          enabled: !_busy,
+          expandEmpty: false,
+          onChanged: (value) {
+            _setShareState(() => _sceneTags = value);
+            _scheduleDraft();
+          },
+        ),
+        onAnonymousChanged: (value) {
+          _setShareState(() {
+            _sceneAnonymous = value;
+            _uploadedVideo = null;
+            _uploadedPoster = null;
+          });
+          _scheduleDraft();
+        },
+      ),
+    );
+  }
+
+  Future<void> _share({VoidCallback? onPublished}) async {
     if (!_ready) return;
     final operation = ++_operation;
     final actor = appStore.state.userAuth.user.entityId;
-    FocusScope.of(context).unfocus();
+    if (widget.isScene) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    } else {
+      FocusScope.of(context).unfocus();
+    }
     if (widget.sharedPost != null) return _shareSharedPost();
 
     final edit = _edit!.withAutoFades();
     _player.pause();
-    setState(() => _phase = _Phase.rendering);
+    _setShareState(() {
+      _phase = _Phase.rendering;
+      if (widget.isScene) {
+        _renderStatus = 'Preparing video';
+        _renderProgress = 0;
+      }
+    });
     try {
       final token =
           widget.isScene ? await ApiClient.instance.readToken() : null;
@@ -1471,7 +1617,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
               actor != appStore.state.userAuth.user.entityId)) {
         return _fail('Your acting profile changed. Reopen the editor to post.');
       }
-      final community = widget.sceneCommunity;
+      final community = _sceneCommunity;
       if (community != null) {
         final fresh =
             await CommunityApi(authToken: token).detail(community.realmId);
@@ -1496,7 +1642,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
       final totalBytes = videoBytes + posterBytes;
       final videoShare = totalBytes == 0 ? 1.0 : videoBytes / totalBytes;
       if (!_operationActive(operation)) return;
-      setState(() {
+      _setShareState(() {
         _phase = _Phase.uploading;
         _uploadProgress = _uploadedVideo == null ? 0 : videoShare;
       });
@@ -1534,7 +1680,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
         await _dropRender();
         return _fail('Your acting profile changed. Reopen the editor to post.');
       }
-      setState(() => _phase = _Phase.posting);
+      _setShareState(() => _phase = _Phase.posting);
       int? approval;
       if (widget.isScene) {
         approval = await NewsfeedApi(authToken: token).createSceneRequest(
@@ -1579,7 +1725,11 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
         EphemeralEvents.moments.value++;
         _toast('Your moment is up for 24 hours', type: CLAlertType.success);
       }
-      context.pop(true);
+      if (onPublished != null) {
+        onPublished();
+      } else {
+        context.pop(true);
+      }
     } on MediaEngineException catch (e) {
       if (!_operationActive(operation)) return;
       debugPrint('CreateMoment: render failed: ${e.message}\n${e.logs}');
@@ -1598,7 +1748,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
   void _onUploadProgress(double value) {
     final next = value.clamp(0.0, 1.0);
     if (mounted && (next * 100).floor() != (_uploadProgress * 100).floor()) {
-      setState(() => _uploadProgress = next);
+      _setShareState(() => _uploadProgress = next);
     }
   }
 
@@ -1745,10 +1895,10 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
       {required bool watermark, String? handle, required int operation}) async {
     final profile = watermark ? _exportProfile(edit) : _profile;
     final key = '${jsonEncode(edit.toJson())}|$watermark|$handle|'
-        '${profile.maxDuration.inMilliseconds}|${profile.maxBytes}|$_sceneAnonymous';
+        '${profile.maxDuration.inMilliseconds}|${profile.maxBytes}';
     final previous = _rendered;
     if (previous != null && _renderedFor == key) return previous;
-    setState(() {
+    _setShareState(() {
       _phase = _Phase.rendering;
       _renderProgress = 0;
       _renderStatus = 'Preparing video';
@@ -1791,7 +1941,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
       if (mounted &&
           ((progress * 100).floor() != (_renderProgress * 100).floor() ||
               status != _renderStatus)) {
-        setState(() {
+        _setShareState(() {
           _renderProgress = progress;
           _renderStatus = status;
         });
@@ -1826,11 +1976,11 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
 
   void _backToEditing({required bool failed}) {
     if (!mounted) return;
-    setState(() {
+    _setShareState(() {
       _phase = _Phase.editing;
       _failed = failed;
     });
-    _player.resume();
+    if (!_sceneDetailsOpen) _player.resume();
   }
 
   Future<void> _shareSharedPost() async {
@@ -1858,7 +2008,6 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
               BorderRadius.vertical(top: Radius.circular(CLRadii.lg))),
       builder: (sheetContext) => _AudienceSheet(
           selected: _audience,
-          allowPrivate: widget.isScene,
           onPick: (key) {
             Navigator.pop(sheetContext, key);
           }),
@@ -1967,13 +2116,13 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
                                             math.min(
                                                 220.0, box.maxHeight * 0.25))),
                                     _selectionBar(edit),
-                                    _pills(),
+                                    if (!widget.isScene) _pills(),
                                   ])),
                         ),
                       ]),
                     ),
                   ],
-                  if (edit == null) _pills(),
+                  if (edit == null && !widget.isScene) _pills(),
                 ],
               );
             },
@@ -2109,10 +2258,10 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
                 ),
                 Expanded(
                   child: LayoutBuilder(builder: (context, side) {
-                    // Header, play row, the picked card's tools and the pills.
+                    // Header, play row, picked card tools, and Moment pills.
                     final others = 56.0 +
                         52 +
-                        50 +
+                        (widget.isScene ? 0 : 50) +
                         52 +
                         50 +
                         (_sceneTags.isEmpty ? 0 : 70) +
@@ -2132,7 +2281,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
                             ),
                           ),
                           _selectionBar(edit),
-                          _pills(),
+                          if (!widget.isScene) _pills(),
                         ],
                       );
                     }
@@ -2145,7 +2294,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
                           _transport(edit),
                           _timeline(edit, maxHeight: 150),
                           _selectionBar(edit),
-                          _pills(),
+                          if (!widget.isScene) _pills(),
                         ],
                       ),
                     );
@@ -2200,15 +2349,23 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
           Tooltip(
               message: _overShareLimit
                   ? 'Trim to $_publishDurationLabel or less to share. You can export the full edit.'
-                  : 'Share this $_kind',
+                  : widget.isScene
+                      ? 'Continue to Scene details'
+                      : 'Share this $_kind',
               child: CLBtn(
-                label: _phase != _Phase.editing && !_savingToDevice
-                    ? "Sharing…"
-                    : _failed
-                        ? "Retry"
-                        : "Share",
+                label: widget.isScene
+                    ? 'Next'
+                    : _phase != _Phase.editing && !_savingToDevice
+                        ? "Sharing…"
+                        : _failed
+                            ? "Retry"
+                            : "Share",
                 size: CLBtnSize.sm,
-                onPressed: _ready ? _share : null,
+                onPressed: !_ready
+                    ? null
+                    : widget.isScene
+                        ? _openSceneDetails
+                        : _share,
               )),
         ]),
         if (widget.isScene && _sceneTags.isNotEmpty)
@@ -2218,10 +2375,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
               constraints: const BoxConstraints(maxHeight: 64),
               child: SingleChildScrollView(
                 primary: false,
-                child: PostTagChips(
-                  selected: _sceneTags,
-                  onRemove: _busy ? null : _removeSceneTag,
-                ),
+                child: PostTagChips(selected: _sceneTags),
               ),
             ),
           ),
@@ -2296,11 +2450,12 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
                           )
                         : const SizedBox(),
                   ),
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(12, 0, 12,
-                        edit != null && !_editingLayersVisible ? 66 : 12),
-                    child: _captionField(),
-                  ),
+                  if (!widget.isScene)
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(12, 0, 12,
+                          edit != null && !_editingLayersVisible ? 66 : 12),
+                      child: _captionField(),
+                    ),
                 ],
               ),
             ),
@@ -2329,105 +2484,10 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
         enabled: !_busy,
       );
 
-  void _removeSceneTag(SearchResultUser tag) {
-    setState(() => _sceneTags = _sceneTags
-        .where((selected) => selected.entityId != tag.entityId)
-        .toList());
-    _scheduleDraft();
-  }
-
-  Future<void> _scenePostSettings() async {
-    final community = widget.sceneCommunity;
-    var selected = _sceneTags;
-    var anonymous = _sceneAnonymous;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (context, update) => SafeArea(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-                16, 12, 16, MediaQuery.viewInsetsOf(context).bottom + 16),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(context).height * .65),
-              child: CustomScrollView(
-                primary: false,
-                slivers: [
-                  if (community != null)
-                    SliverToBoxAdapter(
-                      child: CommunityIdentityToggle(
-                        title: 'Post anonymously',
-                        subtitle: anonymous
-                            ? 'Anonymous member'
-                            : 'Your current profile',
-                        value: anonymous,
-                        onChanged: (value) => update(() => anonymous = value),
-                      ),
-                    ),
-                  SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(
-                          child: TagEntityPicker(
-                            communityEntityId: community?.entityId,
-                            selected: selected,
-                            onChanged: (value) =>
-                                update(() => selected = value),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        CLBtn(
-                            label: 'Done',
-                            onPressed: () => Navigator.pop(sheetContext)),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    if (!mounted) return;
-    setState(() {
-      _sceneTags = selected;
-      _sceneAnonymous = anonymous;
-    });
-    _scheduleDraft();
-  }
-
   /// Who can see it, replies, and how long it lasts.
   Widget _pills() {
-    final audience = _AudienceSheet.choices(widget.isScene).firstWhere(
-        (a) => a.key == _audience,
+    final audience = ephemeralAudiences.firstWhere((a) => a.key == _audience,
         orElse: () => ephemeralAudiences.first);
-    final community = widget.sceneCommunity;
-    if (widget.isScene) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-        child: Row(children: [
-          Flexible(
-            child: _Pill(
-              icon: community == null ? audience.icon : Icons.groups_outlined,
-              label: community?.name ?? audience.label,
-              onTap: _busy || community != null ? null : _chooseAudience,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Flexible(
-            child: _Pill(
-              icon: Icons.person_add_alt_1_outlined,
-              label: community == null ? 'Tags' : 'Identity and tags',
-              onTap: _busy ? null : _scenePostSettings,
-            ),
-          ),
-        ]),
-      );
-    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
       child: Row(
@@ -2772,7 +2832,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
   }
 
   Widget _captionField() {
-    final count = widget.isScene ? 0 : ephemeralCharCount(_caption.text.trim());
+    final count = ephemeralCharCount(_caption.text.trim());
     final over = count > momentCaptionMaxLength;
     return TextField(
       controller: _caption,
@@ -3327,26 +3387,13 @@ class _BackgroundSheet extends StatelessWidget {
 /// Who can see this - one option card per audience, with what it means.
 class _AudienceSheet extends StatelessWidget {
   final String selected;
-  final bool allowPrivate;
   final ValueChanged<String> onPick;
 
-  const _AudienceSheet(
-      {required this.selected,
-      required this.allowPrivate,
-      required this.onPick});
-
-  static List<({String key, String label, IconData icon})> choices(
-          bool allowPrivate) =>
-      [
-        ...ephemeralAudiences,
-        if (allowPrivate)
-          (key: 'private', label: 'Only me', icon: Icons.lock_outline),
-      ];
+  const _AudienceSheet({required this.selected, required this.onPick});
 
   static const _descriptions = {
     "public": "Anyone on ChatterLoop",
     "connections": "Only people in your contacts",
-    "private": "Only you can see this post",
   };
 
   @override
@@ -3375,7 +3422,7 @@ class _AudienceSheet extends StatelessWidget {
                     fontWeight: FontWeight.w800,
                     color: p.text)),
             const SizedBox(height: 12),
-            for (final a in choices(allowPrivate))
+            for (final a in ephemeralAudiences)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: InkWell(
