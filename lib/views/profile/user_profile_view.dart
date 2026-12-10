@@ -696,6 +696,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                             gender: profile!.gender,
                             online: online,
                             type: profile!.type,
+                            bottomSpacing: CLSpacing.profileSectionGap,
                             // OWNER ONLY, and "owner" means the acting entity
                             // IS this profile - the same rule the composer and
                             // the post options use. Everyone else gets no camera
@@ -727,7 +728,6 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(height: 10),
                         // A locked profile still renders its header above - name,
                         // photos, join date and the follow/connect actions - so
                         // it stays identifiable enough to send a request to. Only
@@ -743,7 +743,6 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                         // profile's feed just to render an empty section is a
                         // request that can only ever come back empty.
                         if (profile!.canView) ...[
-                          const SizedBox(height: 16),
                           // Sits directly above the feed, like web's. Gated on
                           // the same canView as the feed itself: writing on a
                           // profile means tagging its owner in a post, and a

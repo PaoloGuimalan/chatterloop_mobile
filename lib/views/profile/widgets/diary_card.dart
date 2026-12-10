@@ -43,7 +43,12 @@ class _ProfileDiaryCardState extends State<ProfileDiaryCard> {
     final total = _total;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: CLSpacing.contentGutter),
+      padding: const EdgeInsets.fromLTRB(
+        CLSpacing.contentGutter,
+        0,
+        CLSpacing.contentGutter,
+        CLSpacing.profileSectionGap,
+      ),
       child: InkWell(
         borderRadius: BorderRadius.circular(CLRadii.md),
         onTap: () => context.push('/diary'),

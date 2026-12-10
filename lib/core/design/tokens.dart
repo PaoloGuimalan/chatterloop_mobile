@@ -189,6 +189,9 @@ class CLSpacing {
   /// new section on those screens uses this rather than its own number.
   static const contentGutter = 14.0;
 
+  /// Vertical space between adjacent sections on a profile.
+  static const profileSectionGap = 18.0;
+
   static const railWidth = 76.0;
   static const headerHeight = 60.0;
   static const bottomnavHeight = 60.0;

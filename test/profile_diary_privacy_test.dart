@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:chatterloop_app/core/design/tokens.dart';
+import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/redux/state.dart';
 import 'package:chatterloop_app/core/requests/api_client.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_composer.dart';
 import 'package:chatterloop_app/core/utils/sse_events.dart';
 import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
 import 'package:chatterloop_app/views/profile/user_profile_view.dart';
@@ -20,12 +22,16 @@ class _ProfileAdapter implements HttpClientAdapter {
   _ProfileAdapter(
       {this.connectionStats,
       this.canView = true,
+      this.diaryUnavailable = false,
+      this.hasProfileEntity = true,
       this.followNeedsApproval = false,
       this.contactState = _ContactState.none});
 
   final diaryPaths = <String>[];
   final Map<String, int?>? connectionStats;
   final bool canView;
+  final bool diaryUnavailable;
+  final bool hasProfileEntity;
   final bool followNeedsApproval;
   bool follows = false;
   bool followPending = false;
@@ -53,7 +59,7 @@ class _ProfileAdapter implements HttpClientAdapter {
       body = {
         'data': {
           'id': '$username-account',
-          'entityID': '$username-entity',
+          'entityID': hasProfileEntity ? '$username-entity' : '',
           'userID': username,
           'fullname': {'firstName': username},
           'dateCreated': {'date': '07/18/2026'},
@@ -97,6 +103,7 @@ class _ProfileAdapter implements HttpClientAdapter {
       body = {'status': true};
     } else if (path.startsWith('/api/diary/')) {
       diaryPaths.add(path);
+      if (diaryUnavailable) return ResponseBody.fromString('{}', 503);
       body = {'user': 'owner', 'total_entries': 2, 'top_tags': []};
     } else {
       body = {'results': []};
@@ -113,12 +120,16 @@ class _ProfileAdapter implements HttpClientAdapter {
 Future<_ProfileAdapter> _openProfile(WidgetTester tester, String username,
     {Map<String, int?>? connectionStats,
     bool canView = true,
+    bool diaryUnavailable = false,
+    bool hasProfileEntity = true,
     bool authenticated = true,
     bool followNeedsApproval = false,
     _ContactState contactState = _ContactState.none}) async {
   final adapter = _ProfileAdapter(
       connectionStats: connectionStats,
       canView: canView,
+      diaryUnavailable: diaryUnavailable,
+      hasProfileEntity: hasProfileEntity,
       followNeedsApproval: followNeedsApproval,
       contactState: contactState);
   final dio = ApiClient.userService.dio;
@@ -179,20 +190,32 @@ void main() {
       (tester) async {
     await _openProfile(tester, 'visitor', connectionStats: connectionStats);
 
-    final joined = find.text('18th of July 2026');
-    final connections = find.text('128 contacts');
-    final followers = find.text('342 followers');
-    final mutual = find.text('4 mutual contacts');
-    expect(joined, findsOneWidget);
+    final joined = find.text('Joined 18th of July 2026');
+    final connections = find.text('Connected with 128 contacts');
+    final followers = find.text('Followed by 342 profiles');
+    final mutual = find.text('You share 4 contacts');
     expect(connections, findsOneWidget);
     expect(followers, findsOneWidget);
     expect(mutual, findsOneWidget);
+    expect(joined, findsOneWidget);
+    for (final row in [connections, followers, mutual]) {
+      expect(tester.widget<Text>(row).maxLines, 1);
+    }
     expect(tester.getTopLeft(joined).dy,
         lessThan(tester.getTopLeft(connections).dy));
     expect(tester.getTopLeft(connections).dy,
         lessThan(tester.getTopLeft(followers).dy));
     expect(tester.getTopLeft(followers).dy,
         lessThan(tester.getTopLeft(mutual).dy));
+
+    final detailsCard =
+        find.ancestor(of: joined, matching: find.byType(CLCard));
+    final contactsCard =
+        find.ancestor(of: connections, matching: find.byType(CLCard));
+    expect(
+        tester.getTopLeft(contactsCard).dy -
+            tester.getBottomLeft(detailsCard).dy,
+        18);
   });
 
   testWidgets('owner counts come before Diary and omit the mutual row',
@@ -203,30 +226,84 @@ void main() {
       'mutualConnectionCount': null,
     });
 
-    expect(find.text('1 contact'), findsOneWidget);
-    final follower = find.text('1 follower');
+    expect(find.text('Connected with 1 contact'), findsOneWidget);
+    final follower = find.text('Followed by 1 profile');
     final diary = find.text('Diary');
     expect(follower, findsOneWidget);
     expect(diary, findsOneWidget);
-    expect(find.textContaining('mutual contact'), findsNothing);
+    expect(find.textContaining('You share'), findsNothing);
     expect(
         tester.getTopLeft(follower).dy, lessThan(tester.getTopLeft(diary).dy));
+  });
+
+  for (final (username, diaryUnavailable) in [
+    ('visitor', false),
+    ('owner', true)
+  ]) {
+    testWidgets('$username has one card gap when Diary is absent',
+        (tester) async {
+      await _openProfile(tester, username,
+          connectionStats: connectionStats, diaryUnavailable: diaryUnavailable);
+
+      final contacts = find.ancestor(
+          of: find.text('Connected with 128 contacts'),
+          matching: find.byType(CLCard));
+      final composer = find.byType(ProfileComposerCard);
+      expect(find.text('Diary'), findsNothing);
+      expect(tester.getTopLeft(composer).dy - tester.getBottomLeft(contacts).dy,
+          18);
+    });
+  }
+
+  testWidgets(
+      'visible Diary and composer each follow their previous card by one gap',
+      (tester) async {
+    await _openProfile(tester, 'owner', connectionStats: connectionStats);
+
+    final contacts = find.ancestor(
+        of: find.text('Connected with 128 contacts'),
+        matching: find.byType(CLCard));
+    final diary =
+        find.ancestor(of: find.text('Diary'), matching: find.byType(CLCard));
+    final composer = find.byType(ProfileComposerCard);
+    expect(tester.getTopLeft(diary).dy - tester.getBottomLeft(contacts).dy, 18);
+    expect(tester.getTopLeft(composer).dy - tester.getBottomLeft(diary).dy, 18);
+  });
+
+  testWidgets('posts follow Contacts by one gap when the composer is absent',
+      (tester) async {
+    await _openProfile(tester, 'visitor',
+        connectionStats: connectionStats, hasProfileEntity: false);
+
+    final contacts = find.ancestor(
+        of: find.text('Connected with 128 contacts'),
+        matching: find.byType(CLCard));
+    final posts = find.byType(CLSectionEmpty);
+    expect(find.byType(ProfileComposerCard), findsNothing);
+    expect(tester.getTopLeft(posts).dy - tester.getBottomLeft(contacts).dy, 18);
   });
 
   testWidgets('a locked profile hides its counts', (tester) async {
     await _openProfile(tester, 'visitor',
         connectionStats: connectionStats, canView: false);
 
-    expect(find.text('128 contacts'), findsNothing);
-    expect(find.text('342 followers'), findsNothing);
+    expect(find.text('Connected with 128 contacts'), findsNothing);
+    expect(find.text('Followed by 342 profiles'), findsNothing);
+    final details = find.ancestor(
+        of: find.text('Joined 18th of July 2026'),
+        matching: find.byType(CLCard));
+    final notice = find.ancestor(
+        of: find.text('This account is private'),
+        matching: find.byType(CLCard));
+    expect(tester.getTopLeft(notice).dy - tester.getBottomLeft(details).dy, 18);
   });
 
   testWidgets('a signed-out session hides profile counts', (tester) async {
     await _openProfile(tester, 'visitor',
         connectionStats: connectionStats, authenticated: false);
 
-    expect(find.text('128 contacts'), findsNothing);
-    expect(find.text('342 followers'), findsNothing);
+    expect(find.text('Connected with 128 contacts'), findsNothing);
+    expect(find.text('Followed by 342 profiles'), findsNothing);
   });
 
   testWidgets('following and unfollowing reload the approved follower total',
@@ -235,13 +312,13 @@ void main() {
 
     await tester.tap(find.text('Follow'));
     await tester.pumpAndSettle();
-    expect(find.text('343 followers'), findsOneWidget);
+    expect(find.text('Followed by 343 profiles'), findsOneWidget);
 
     await tester.tap(find.text('Following'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Unfollow'));
     await tester.pumpAndSettle();
-    expect(find.text('342 followers'), findsOneWidget);
+    expect(find.text('Followed by 342 profiles'), findsOneWidget);
   });
 
   testWidgets('pending follow requests leave the approved follower total alone',
@@ -252,7 +329,7 @@ void main() {
     await tester.tap(find.text('Follow'));
     await tester.pumpAndSettle();
     expect(find.text('Requested'), findsOneWidget);
-    expect(find.text('342 followers'), findsOneWidget);
+    expect(find.text('Followed by 342 profiles'), findsOneWidget);
   });
 
   testWidgets('a sent request and its cancellation both refresh counts',
@@ -264,13 +341,13 @@ void main() {
     await tester.tap(find.text('Add Contact'));
     await tester.pumpAndSettle();
     expect(adapter.profileLoads, initialLoads + 1);
-    expect(find.text('128 contacts'), findsOneWidget);
+    expect(find.text('Connected with 128 contacts'), findsOneWidget);
 
     await tester.tap(find.text('Cancel Request'));
     await tester.pumpAndSettle();
     expect(adapter.profileLoads, initialLoads + 2);
     expect(find.text('Add Contact'), findsOneWidget);
-    expect(find.text('128 contacts'), findsOneWidget);
+    expect(find.text('Connected with 128 contacts'), findsOneWidget);
   });
 
   testWidgets('accepting and removing a contact show the new accepted total',
@@ -280,13 +357,13 @@ void main() {
 
     await tester.tap(find.text('Accept'));
     await tester.pumpAndSettle();
-    expect(find.text('129 contacts'), findsOneWidget);
+    expect(find.text('Connected with 129 contacts'), findsOneWidget);
 
     await tester.tap(find.text('Connected'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Remove'));
     await tester.pumpAndSettle();
-    expect(find.text('128 contacts'), findsOneWidget);
+    expect(find.text('Connected with 128 contacts'), findsOneWidget);
   });
 
   testWidgets('declining a request refreshes the unchanged accepted total',
@@ -299,7 +376,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(adapter.profileLoads, initialLoads + 1);
     expect(find.text('Add Contact'), findsOneWidget);
-    expect(find.text('128 contacts'), findsOneWidget);
+    expect(find.text('Connected with 128 contacts'), findsOneWidget);
   });
 
   testWidgets('an incoming relationship event refreshes the owner’s counts',
@@ -314,7 +391,7 @@ void main() {
     profileRelationshipUpdates.value =
         const ProfileRelationshipUpdate('counterpart-entity');
     await tester.pumpAndSettle();
-    expect(find.text('129 contacts'), findsOneWidget);
+    expect(find.text('Connected with 129 contacts'), findsOneWidget);
   });
 
   testWidgets('an older profile response cannot replace fresher counts',
@@ -334,11 +411,11 @@ void main() {
     adapter.connectionCountDelta = 1;
     relay('visitor-entity');
     await tester.pumpAndSettle();
-    expect(find.text('129 contacts'), findsOneWidget);
+    expect(find.text('Connected with 129 contacts'), findsOneWidget);
 
     firstResponse.complete();
     await tester.pumpAndSettle();
-    expect(find.text('129 contacts'), findsOneWidget);
+    expect(find.text('Connected with 129 contacts'), findsOneWidget);
   });
 
   testWidgets('a failed relationship refresh hides previously visible counts',
@@ -351,7 +428,7 @@ void main() {
     profileRelationshipUpdates.value =
         const ProfileRelationshipUpdate('visitor-entity');
     await tester.pumpAndSettle();
-    expect(find.text('128 contacts'), findsNothing);
+    expect(find.text('Connected with 128 contacts'), findsNothing);
     expect(find.text('This profile is unavailable'), findsOneWidget);
   });
 }

@@ -98,6 +98,7 @@ class ProfileHeader extends StatelessWidget {
   final ProfileConnectionStats? connectionStats;
   final Widget? actions;
   final bool online;
+  final double bottomSpacing;
 
   final String? type;
 
@@ -120,6 +121,7 @@ class ProfileHeader extends StatelessWidget {
     this.connectionStats,
     this.actions,
     this.online = false,
+    this.bottomSpacing = 8,
     this.type,
   });
 
@@ -129,8 +131,7 @@ class ProfileHeader extends StatelessWidget {
         color: p.surface2,
       );
 
-  Widget _infoRow(CLPalette p, IconData icon, String label, String value,
-      {String suffix = ''}) {
+  Widget _infoRow(CLPalette p, IconData icon, String label, String value) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: Row(
@@ -138,16 +139,13 @@ class ProfileHeader extends StatelessWidget {
         children: [
           Icon(icon, size: 19, color: p.text2),
           const SizedBox(width: 8),
-          if (label.isNotEmpty)
-            Text("$label ",
-                style: TextStyle(color: p.text, fontSize: CLType.title)),
           Flexible(
             child: Text.rich(
                 TextSpan(children: [
+                  if (label.isNotEmpty) TextSpan(text: '$label '),
                   TextSpan(
                       text: value,
                       style: const TextStyle(fontWeight: FontWeight.w700)),
-                  if (suffix.isNotEmpty) TextSpan(text: ' $suffix'),
                 ]),
                 style: TextStyle(color: p.text, fontSize: CLType.title),
                 maxLines: 1,
@@ -376,23 +374,32 @@ class ProfileHeader extends StatelessWidget {
           ]),
         ],
         if (stats != null) ...[
-          SizedBox(height: hasInfoCard ? 8 : 16),
+          SizedBox(height: hasInfoCard ? CLSpacing.profileSectionGap : 16),
           Semantics(
             container: true,
             label: 'Contact and follower counts',
             child: _infoCard([
               _infoRow(
-                  p, Icons.contacts_outlined, '', '${stats.connectionCount}',
-                  suffix: stats.connectionCount == 1 ? 'contact' : 'contacts'),
-              _infoRow(p, Icons.person_add_alt, '', '${stats.followerCount}',
-                  suffix: stats.followerCount == 1 ? 'follower' : 'followers'),
+                p,
+                Icons.contacts_outlined,
+                'Connected with',
+                '${stats.connectionCount} '
+                    '${stats.connectionCount == 1 ? 'contact' : 'contacts'}',
+              ),
+              _infoRow(
+                p,
+                Icons.person_add_alt,
+                'Followed by',
+                '${stats.followerCount} '
+                    '${stats.followerCount == 1 ? 'profile' : 'profiles'}',
+              ),
               if (mutual != null)
-                _infoRow(p, Icons.groups_outlined, '', '$mutual',
-                    suffix: mutual == 1 ? 'mutual contact' : 'mutual contacts'),
+                _infoRow(p, Icons.groups_outlined, 'You share',
+                    '$mutual ${mutual == 1 ? 'contact' : 'contacts'}'),
             ]),
           ),
         ],
-        const SizedBox(height: 8),
+        SizedBox(height: bottomSpacing),
       ],
     );
   }
