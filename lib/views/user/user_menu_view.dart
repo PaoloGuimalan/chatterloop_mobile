@@ -81,18 +81,20 @@ class _UserMenuViewState extends State<UserMenuView> {
                         child: RefreshIndicator(
                           onRefresh: _loadAccounts,
                           child: UserMenuContent(
-                              realms: _realms,
-                              isLoadingRealms: _loading,
                               showApps: true,
+                              accountSwitcher: (
+                                realms: _realms,
+                                isLoading: _loading,
+                                onTapSelf: () => context.go('/switching',
+                                    extra: () =>
+                                        EntityApi().switchBackRequest()),
+                                onTapPage: (realm) => context.go('/switching',
+                                    extra: () => EntityApi()
+                                        .switchEntityRequest(realm.id)),
+                              ),
                               onTapProfile: _openProfile,
                               onTapSettings: () => context.push('/settings'),
                               onTapManageRealm: _manageRealm,
-                              onTapSwitchToSelf: () => context.go('/switching',
-                                  extra: () => EntityApi().switchBackRequest()),
-                              onTapSwitchToPage: (realm) => context.go(
-                                  '/switching',
-                                  extra: () => EntityApi()
-                                      .switchEntityRequest(realm.id)),
                               onTapLogout: () => logoutUser(context)),
                         ),
                       ))),

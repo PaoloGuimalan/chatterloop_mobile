@@ -14,13 +14,16 @@ import 'package:chatterloop_app/views/user/user_menu_view.dart';
 
 void main() {
   late List<Interceptor> interceptors;
+  late List<String> requestPaths;
 
   setUp(() {
     // Resolve just the remote list request; the real menu and Redux state run.
     final dio = ApiClient.userService.dio;
+    requestPaths = [];
     interceptors = List.of(dio.interceptors);
     dio.interceptors.clear();
     dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+      requestPaths.add(options.path);
       handler.resolve(Response(requestOptions: options, data: {
         'count': 0,
         'next': null,
@@ -168,107 +171,77 @@ void main() {
     expect(pages.map((page) => page.id).toList(), ['admin-page']);
   });
 
-  for (final fullPage in [false, true]) {
-    final surface = fullPage ? 'user page' : 'popover';
-    testWidgets('80 switchable accounts remain reachable in $surface',
-        (tester) async {
-      tester.view.physicalSize = const Size(360, 640);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final dio = ApiClient.userService.dio;
-      dio.interceptors.clear();
-      dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
-        handler.resolve(Response(requestOptions: options, data: {
-          'status': true,
-          'result': {
-            'pages': [
-              for (var i = 1; i <= 80; i++)
-                {
-                  'realm_id': 'page-$i',
-                  'entity_id': 'entity-$i',
-                  'name':
-                      "Managed Account ${i.toString().padLeft(3, '0')} — A longer community page name",
-                  'slug': 'page-$i',
-                  'profile': null
-                }
-            ]
-          }
-        }));
+  testWidgets('80 switchable accounts remain reachable in the user page',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final dio = ApiClient.userService.dio;
+    dio.interceptors.clear();
+    dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+      handler.resolve(Response(requestOptions: options, data: {
+        'status': true,
+        'result': {
+          'pages': [
+            for (var i = 1; i <= 80; i++)
+              {
+                'realm_id': 'page-$i',
+                'entity_id': 'entity-$i',
+                'name':
+                    "Managed Account ${i.toString().padLeft(3, '0')} — A longer community page name",
+                'slug': 'page-$i',
+                'profile': null
+              }
+          ]
+        }
       }));
-      final store = Store<AppState>((state, action) => state,
-          initialState: AppState(
-              userAuth: UserAuth(
-                  true,
-                  UserAccount('account', 'ada', 'Ada', '', 'L', null, true,
-                      true, null, null, null, null,
-                      personalEntityId: 'personal'))));
-      final anchor = GlobalKey();
-      final router = GoRouter(initialLocation: '/source', routes: [
-        GoRoute(
-            path: '/source',
-            builder: (_, __) => fullPage
-                ? const Scaffold(body: UserMenuView())
-                : Scaffold(
-                    body: Builder(
-                        builder: (context) => Align(
-                            alignment: Alignment.topRight,
-                            child: SizedBox(
-                                key: anchor,
-                                width: 44,
-                                height: 44,
-                                child: IconButton(
-                                    icon: const Icon(Icons.person),
-                                    onPressed: () {
-                                      showUserMenuPopover(context,
-                                          anchorKey: anchor,
-                                          onOpenProfile: () {},
-                                          onLogout: () {});
-                                    })))))),
-        GoRoute(
-            path: '/switching',
-            builder: (_, __) =>
-                const Scaffold(body: Text('Switch account destination'))),
-      ]);
-      addTearDown(router.dispose);
-      await tester.pumpWidget(StoreProvider<AppState>(
-          store: store,
-          child: MaterialApp.router(
-              theme: buildCLTheme(Brightness.light), routerConfig: router)));
-      await tester.pumpAndSettle();
-      if (!fullPage) {
-        await tester.tap(find.byIcon(Icons.person));
-        await tester.pumpAndSettle();
-      }
-      final scroll = find.byType(SingleChildScrollView).first;
-      await tester.drag(scroll, const Offset(0, -6000));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Logout'));
-      await tester.pumpAndSettle();
-      final logoutRect = tester.getRect(find.text('Logout'));
-      expect(logoutRect.top, greaterThanOrEqualTo(0));
-      expect(logoutRect.bottom, lessThanOrEqualTo(640));
-      if (fullPage) {
-        await tester.ensureVisible(find.text('Apps'));
-        expect(tester.getRect(find.text('Apps')).top, greaterThanOrEqualTo(0));
-      } else {
-        await tester.ensureVisible(find.text('Settings'));
-        expect(
-            tester.getRect(find.text('Settings')).top, greaterThanOrEqualTo(0));
-      }
-      final last =
-          find.text('Managed Account 080 — A longer community page name');
-      await tester.ensureVisible(last);
-      await tester.pumpAndSettle();
-      final rect = tester.getRect(last);
-      expect(rect.top, greaterThanOrEqualTo(0));
-      expect(rect.bottom, lessThanOrEqualTo(640));
-      expect(tester.takeException(), isNull);
-      await tester.tap(last);
-      await tester.pumpAndSettle();
-      expect(find.text('Switch account destination'), findsOneWidget);
-    });
-  }
+    }));
+    final store = Store<AppState>((state, action) => state,
+        initialState: AppState(
+            userAuth: UserAuth(
+                true,
+                UserAccount('account', 'ada', 'Ada', '', 'L', null, true, true,
+                    null, null, null, null,
+                    personalEntityId: 'personal'))));
+    final router = GoRouter(initialLocation: '/source', routes: [
+      GoRoute(
+          path: '/source',
+          builder: (_, __) => const Scaffold(body: UserMenuView())),
+      GoRoute(
+          path: '/switching',
+          builder: (_, __) =>
+              const Scaffold(body: Text('Switch account destination'))),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(StoreProvider<AppState>(
+        store: store,
+        child: MaterialApp.router(
+            theme: buildCLTheme(Brightness.light), routerConfig: router)));
+    await tester.pumpAndSettle();
+    expect(find.text('SWITCH ACCOUNT'), findsOneWidget);
+    final scroll = find.byType(SingleChildScrollView).first;
+    await tester.drag(scroll, const Offset(0, -6000));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Logout'));
+    await tester.pumpAndSettle();
+    final logoutRect = tester.getRect(find.text('Logout'));
+    expect(logoutRect.top, greaterThanOrEqualTo(0));
+    expect(logoutRect.bottom, lessThanOrEqualTo(640));
+    await tester.ensureVisible(find.text('Apps'));
+    expect(tester.getRect(find.text('Apps')).top, greaterThanOrEqualTo(0));
+    final last =
+        find.text('Managed Account 080 — A longer community page name');
+    await tester.ensureVisible(last);
+    await tester.pumpAndSettle();
+    final rect = tester.getRect(last);
+    expect(rect.top, greaterThanOrEqualTo(0));
+    expect(rect.bottom, lessThanOrEqualTo(640));
+    expect(tester.takeException(), isNull);
+    await tester.tap(last);
+    await tester.pumpAndSettle();
+    expect(find.text('Switch account destination'), findsOneWidget);
+  });
 
   for (final size in [
     const Size(360, 640),
@@ -290,6 +263,7 @@ void main() {
                       personalEntityId: 'personal'))));
       final anchor = GlobalKey();
       var profileOpened = false;
+      var loggedOut = false;
       await tester.pumpWidget(StoreProvider<AppState>(
         store: store,
         child: MaterialApp(
@@ -308,7 +282,7 @@ void main() {
                                 showUserMenuPopover(context,
                                     anchorKey: anchor,
                                     onOpenProfile: () => profileOpened = true,
-                                    onLogout: () {});
+                                    onLogout: () => loggedOut = true);
                               }),
                         ),
                       ))),
@@ -317,6 +291,20 @@ void main() {
       await tester.tap(find.byIcon(Icons.person));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      expect(find.text('SWITCH ACCOUNT'), findsNothing);
+      expect(find.text('No pages to manage'), findsNothing);
+      expect(requestPaths, isNot(contains('/api/user/entity/pages')));
+      expect(requestPaths, isNot(contains('/api/realm/my-list')));
+      final divider = find.byType(Divider);
+      final settings = find.text('Settings');
+      final logout = find.text('Logout');
+      expect(divider, findsOneWidget);
+      expect(settings, findsOneWidget);
+      expect(logout, findsOneWidget);
+      expect(tester.getBottomLeft(divider).dy,
+          lessThan(tester.getTopLeft(settings).dy));
+      expect(tester.getBottomLeft(settings).dy,
+          lessThan(tester.getTopLeft(logout).dy));
       final profile = find.text('Ada L').first;
       final rect = tester.getRect(profile);
       expect(rect.top, greaterThanOrEqualTo(44));
@@ -326,7 +314,12 @@ void main() {
       await tester.tap(profile);
       await tester.pumpAndSettle();
       expect(profileOpened, isTrue);
-      expect(find.text('SWITCH ACCOUNT'), findsNothing);
+      await tester.tap(find.byIcon(Icons.person));
+      await tester.pumpAndSettle();
+      await tester.tap(logout);
+      await tester.pumpAndSettle();
+      expect(loggedOut, isTrue);
+      expect(divider, findsNothing);
     });
   }
 }

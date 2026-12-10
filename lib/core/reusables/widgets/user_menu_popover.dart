@@ -6,7 +6,6 @@ import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/reusables/widgets/user_app_shortcuts.dart';
 import 'package:chatterloop_app/core/redux/state.dart';
-import 'package:chatterloop_app/core/requests/entity_api.dart';
 import 'package:chatterloop_app/views/realm/realm_manage_view.dart';
 import 'package:chatterloop_app/models/user_models/realm_model.dart';
 import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
@@ -32,15 +31,7 @@ void showUserMenuPopover(
   final overlay = Overlay.of(context);
   late OverlayEntry entry;
   entry = OverlayEntry(
-    // An OverlayEntry is built OUTSIDE the page's widget tree, so it inherits no
-    // Material - and therefore no DefaultTextStyle. Any Text in here then falls
-    // back to DefaultTextStyle.fallback, whose yellow double-underline
-    // decoration shows through even when the Text sets its own size and colour:
-    // that's what put yellow lines under "SWITCH ACCOUNT" and "No pages to
-    // manage" (the only labels here not already inside a _MenuRow, which wraps
-    // itself in Material for its ink splash). One Material at the root covers
-    // the whole menu, including anything added to it later. transparency = no
-    // paint of its own, so the popover's own decoration is untouched.
+    // The overlay lives outside the page's Material and DefaultTextStyle.
     builder: (overlayContext) => Material(
       type: MaterialType.transparency,
       child: _UserMenuOverlay(
@@ -55,7 +46,7 @@ void showUserMenuPopover(
   overlay.insert(entry);
 }
 
-class _UserMenuOverlay extends StatefulWidget {
+class _UserMenuOverlay extends StatelessWidget {
   final Offset anchorTopLeft;
   final Size anchorSize;
   final VoidCallback onClose;
@@ -71,49 +62,11 @@ class _UserMenuOverlay extends StatefulWidget {
   });
 
   @override
-  State<_UserMenuOverlay> createState() => _UserMenuOverlayState();
-}
-
-class _UserMenuOverlayState extends State<_UserMenuOverlay> {
-  bool _isLoadingRealms = true;
-  List<RealmSummary> _realms = const [];
-
-  @override
-  void initState() {
-    super.initState();
-    EntityApi().getMyRealmsRequest().then((realms) {
-      if (!mounted) return;
-      setState(() {
-        _realms = realms;
-        _isLoadingRealms = false;
-      });
-    });
-  }
-
-  /// Hands the actual switch call off to a dedicated full-screen
-  /// /switching route instead of running it here - the switch does a
-  /// wholesale AppState reset (see EntityApi), and running that while this
-  /// popover's own StoreConnector is still live was fragile. Matches
-  /// webapp's own post-switch full page reload much more directly: nothing
-  /// else is on screen while it happens.
-  ///
-  /// Navigates BEFORE closing, not after - widget.onClose() removes this
-  /// OverlayEntry synchronously, which deactivates this exact context. Any
-  /// context.go/push call made on it afterward is a deactivated-widget
-  /// lookup and silently fails (surfaced as "page not found") - every
-  /// navigation call site in this file follows this same navigate-then-
-  /// close order for that reason.
-  void _switchTo(BuildContext context, Future<bool> Function() call) {
-    context.go('/switching', extra: call);
-    widget.onClose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final p = cl(context);
     final screen = MediaQuery.of(context);
     final width = math.min(_popoverWidth, screen.size.width - 16);
-    final anchorCenterX = widget.anchorTopLeft.dx + widget.anchorSize.width / 2;
+    final anchorCenterX = anchorTopLeft.dx + anchorSize.width / 2;
     final popoverLeft = (anchorCenterX - width / 2)
         .clamp(8.0, math.max(8.0, screen.size.width - width - 8))
         .toDouble();
@@ -121,7 +74,7 @@ class _UserMenuOverlayState extends State<_UserMenuOverlay> {
         .clamp(8.0, math.max(8.0, width - 8 - _pointerSize))
         .toDouble();
     // Keep the pointer close to the avatar; its layout adds 14px above the card.
-    final popoverTop = widget.anchorTopLeft.dy + widget.anchorSize.height - 4;
+    final popoverTop = anchorTopLeft.dy + anchorSize.height - 4;
     final maxHeight = math.max(
         0.0,
         math.min(
@@ -138,7 +91,7 @@ class _UserMenuOverlayState extends State<_UserMenuOverlay> {
         Positioned.fill(
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: widget.onClose,
+            onTap: onClose,
             child: const SizedBox.shrink(),
           ),
         ),
@@ -182,14 +135,7 @@ class _UserMenuOverlayState extends State<_UserMenuOverlay> {
                   ],
                 ),
                 child: UserMenuContent(
-                  realms: _realms,
-                  isLoadingRealms: _isLoadingRealms,
-                  // Entity-aware, same target as the top-bar avatar
-                  // (home_tab_scaffold.dart): your personal Profile tab
-                  // normally, or the switched-to page's own read-only
-                  // profile screen while acting as it. Navigates before
-                  // closing - see _switchTo's doc comment on why order
-                  // matters here.
+                  // Navigate first, since closing removes the overlay context.
                   onTapProfile: () {
                     final user =
                         StoreProvider.of<AppState>(context).state.userAuth.user;
@@ -197,13 +143,13 @@ class _UserMenuOverlayState extends State<_UserMenuOverlay> {
                       context.push(
                           '/realm/${user.activeEntity?.slug ?? user.activeEntity?.id}');
                     } else {
-                      widget.onOpenProfile();
+                      onOpenProfile();
                     }
-                    widget.onClose();
+                    onClose();
                   },
                   onTapSettings: () {
                     context.push('/settings');
-                    widget.onClose();
+                    onClose();
                   },
                   onTapManageRealm: () {
                     final entity = StoreProvider.of<AppState>(context)
@@ -226,19 +172,15 @@ class _UserMenuOverlayState extends State<_UserMenuOverlay> {
                       // indistinguishable from a broken button.
                       CLAlerts.show("Couldn't open this page's settings.",
                           type: CLAlertType.error);
-                      widget.onClose();
+                      onClose();
                       return;
                     }
                     openRealmManage(context, target);
-                    widget.onClose();
+                    onClose();
                   },
-                  onTapSwitchToSelf: () =>
-                      _switchTo(context, () => EntityApi().switchBackRequest()),
-                  onTapSwitchToPage: (realm) => _switchTo(
-                      context, () => EntityApi().switchEntityRequest(realm.id)),
                   onTapLogout: () {
-                    widget.onClose();
-                    widget.onLogout();
+                    onClose();
+                    onLogout();
                   },
                 ),
               ),
@@ -253,28 +195,27 @@ class _UserMenuOverlayState extends State<_UserMenuOverlay> {
 class UserMenuContent extends StatelessWidget {
   final bool showApps;
   final VoidCallback? onTapCommunities;
-  final List<RealmSummary> realms;
-  final bool isLoadingRealms;
+  final ({
+    List<RealmSummary> realms,
+    bool isLoading,
+    VoidCallback onTapSelf,
+    ValueChanged<RealmSummary> onTapPage,
+  })? accountSwitcher;
   final VoidCallback onTapProfile;
   final VoidCallback onTapSettings;
 
   /// Taken instead of [onTapSettings] while acting as a page.
   final VoidCallback onTapManageRealm;
-  final VoidCallback onTapSwitchToSelf;
-  final void Function(RealmSummary) onTapSwitchToPage;
   final VoidCallback onTapLogout;
 
   const UserMenuContent({
     super.key,
     this.showApps = false,
     this.onTapCommunities,
-    required this.realms,
-    required this.isLoadingRealms,
+    this.accountSwitcher,
     required this.onTapProfile,
     required this.onTapSettings,
     required this.onTapManageRealm,
-    required this.onTapSwitchToSelf,
-    required this.onTapSwitchToPage,
     required this.onTapLogout,
   });
 
@@ -330,99 +271,102 @@ class UserMenuContent extends StatelessWidget {
                   ],
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 10, 8, 4),
-                child: Text("SWITCH ACCOUNT",
-                    style: TextStyle(
-                        fontSize: CLType.meta,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.4,
-                        color: p.text3)),
-              ),
-              _MenuRow(
-                onTap: isSwitched ? onTapSwitchToSelf : null,
-                highlighted: !isSwitched,
-                child: Row(
-                  children: [
-                    // Your own face (or initials), like the page rows below -
-                    // while acting as a page, this is the way back to you.
-                    CLAvatar(
-                      id: user.id,
-                      name: user.personalDisplayName.isEmpty
-                          ? user.username
-                          : user.personalDisplayName,
-                      src: user.profile != null && user.profile != "none"
-                          ? user.profile
-                          : null,
-                      size: 26,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                          user.personalDisplayName.isEmpty
-                              ? user.username
-                              : user.personalDisplayName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: CLType.bodySm,
-                              fontWeight: FontWeight.w600,
-                              color: !isSwitched ? p.brand : p.text)),
-                    ),
-                  ],
-                ),
-              ),
-              if (isLoadingRealms) ...[
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 4),
-                  child: Column(children: [
-                    CLListRowSkeleton(
-                        avatarSize: 26,
-                        padding: EdgeInsets.symmetric(vertical: 4)),
-                    SizedBox(height: 4),
-                    CLListRowSkeleton(
-                        avatarSize: 26,
-                        padding: EdgeInsets.symmetric(vertical: 4)),
-                  ]),
-                ),
-              ] else if (realms.isEmpty) ...[
+              if (accountSwitcher case final switcher?) ...[
                 Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                  child: Text("No pages to manage",
-                      style:
-                          TextStyle(fontSize: CLType.caption, color: p.text2)),
+                  padding: const EdgeInsets.fromLTRB(8, 10, 8, 4),
+                  child: Text("SWITCH ACCOUNT",
+                      style: TextStyle(
+                          fontSize: CLType.meta,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.4,
+                          color: p.text3)),
                 ),
-              ] else ...[
-                for (final realm in realms)
-                  _MenuRow(
-                    onTap: user.activeEntity?.realmId == realm.id
-                        ? null
-                        : () => onTapSwitchToPage(realm),
-                    highlighted: user.activeEntity?.realmId == realm.id,
-                    child: Row(
-                      children: [
-                        CLAvatar(
-                          id: realm.id,
-                          name: realm.name,
-                          src: realm.profile,
-                          size: 26,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(realm.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontSize: CLType.bodySm,
-                                  fontWeight: FontWeight.w600,
-                                  color: user.activeEntity?.realmId == realm.id
-                                      ? p.brand
-                                      : p.text)),
-                        ),
-                      ],
-                    ),
+                _MenuRow(
+                  onTap: isSwitched ? switcher.onTapSelf : null,
+                  highlighted: !isSwitched,
+                  child: Row(
+                    children: [
+                      // Your own face (or initials), like the page rows below -
+                      // while acting as a page, this is the way back to you.
+                      CLAvatar(
+                        id: user.id,
+                        name: user.personalDisplayName.isEmpty
+                            ? user.username
+                            : user.personalDisplayName,
+                        src: user.profile != null && user.profile != "none"
+                            ? user.profile
+                            : null,
+                        size: 26,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                            user.personalDisplayName.isEmpty
+                                ? user.username
+                                : user.personalDisplayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: CLType.bodySm,
+                                fontWeight: FontWeight.w600,
+                                color: !isSwitched ? p.brand : p.text)),
+                      ),
+                    ],
                   ),
+                ),
+                if (switcher.isLoading) ...[
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 4),
+                    child: Column(children: [
+                      CLListRowSkeleton(
+                          avatarSize: 26,
+                          padding: EdgeInsets.symmetric(vertical: 4)),
+                      SizedBox(height: 4),
+                      CLListRowSkeleton(
+                          avatarSize: 26,
+                          padding: EdgeInsets.symmetric(vertical: 4)),
+                    ]),
+                  ),
+                ] else if (switcher.realms.isEmpty) ...[
+                  Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    child: Text("No pages to manage",
+                        style: TextStyle(
+                            fontSize: CLType.caption, color: p.text2)),
+                  ),
+                ] else ...[
+                  for (final realm in switcher.realms)
+                    _MenuRow(
+                      onTap: user.activeEntity?.realmId == realm.id
+                          ? null
+                          : () => switcher.onTapPage(realm),
+                      highlighted: user.activeEntity?.realmId == realm.id,
+                      child: Row(
+                        children: [
+                          CLAvatar(
+                            id: realm.id,
+                            name: realm.name,
+                            src: realm.profile,
+                            size: 26,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(realm.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: CLType.bodySm,
+                                    fontWeight: FontWeight.w600,
+                                    color:
+                                        user.activeEntity?.realmId == realm.id
+                                            ? p.brand
+                                            : p.text)),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
               ],
               if (showApps) ...[
                 const SizedBox(height: 18),
