@@ -40,8 +40,8 @@ class ProfileRelationshipUpdate {
 /// Latest relationship change. A ValueNotifier rather than redux: the only
 /// thing that cares is whichever profile screen happens to be mounted, and
 /// putting it in the store would be a write-then-read of state nothing else
-/// consumes. Listeners MUST compare entityId against the profile they are
-/// showing before refetching.
+/// consumes. Refresh the named party's profile or the receiving account's own
+/// profile, whose counts may have changed.
 final ValueNotifier<ProfileRelationshipUpdate?> profileRelationshipUpdates =
     ValueNotifier<ProfileRelationshipUpdate?>(null);
 
@@ -477,9 +477,8 @@ class SseEvents {
         //
         // Published after commit server side, so refetching on it reads
         // settled rows. An open profile screen listens on this notifier and
-        // refreshes only when the id matches the profile it is showing -
-        // reacting to it unconditionally would reload whatever screen happens
-        // to be open.
+        // refreshes either the matching party or the current account's own
+        // profile, whose totals may also have changed.
         try {
           final parsed = jsonDecode(event.data as String);
           if (parsed is Map &&

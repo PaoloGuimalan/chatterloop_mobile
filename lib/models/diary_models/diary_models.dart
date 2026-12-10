@@ -316,12 +316,7 @@ class DiaryEntry {
   }
 }
 
-/// The public diary summary shown on a profile.
-///
-/// Comes from the only diary endpoint that allows anonymous access
-/// (DiaryTotalView sets AllowAny and returns no authenticators for GET), which
-/// is what lets the card render on someone else's profile even though their
-/// entries themselves are unreadable.
+/// The diary summary shown on the signed-in account's own profile.
 class DiaryTotal {
   const DiaryTotal({
     required this.user,

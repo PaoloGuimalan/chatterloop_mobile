@@ -1,12 +1,4 @@
-// The diary summary shown on a profile - mirrors the Diary block in webapp's
-// Profile.tsx (the "Diary" heading, latest-entry date, entry count and top
-// tags, linking to /:userID/diary).
-//
-// Backed by GET /api/diary/total/<username>/, the one diary endpoint that
-// allows anonymous access - which is why this renders on anyone's profile even
-// though their entries themselves are unreadable. Reading the entries is
-// self-only (DiaryListView filters on request.user), so the tap-through is
-// offered only on your own profile.
+// The diary summary shown on the signed-in account's own profile.
 
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
@@ -17,17 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 class ProfileDiaryCard extends StatefulWidget {
-  const ProfileDiaryCard({
-    super.key,
-    required this.username,
-    required this.isSelf,
-  });
-
-  final String username;
-
-  /// Only your own diary is readable, so this decides whether the card is a
-  /// link or just a summary.
-  final bool isSelf;
+  const ProfileDiaryCard({super.key});
 
   @override
   State<ProfileDiaryCard> createState() => _ProfileDiaryCardState();
@@ -43,17 +25,8 @@ class _ProfileDiaryCardState extends State<ProfileDiaryCard> {
     _load();
   }
 
-  @override
-  void didUpdateWidget(covariant ProfileDiaryCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    // The profile screens are reused across usernames when navigating between
-    // profiles, so refetch rather than showing the previous person's counts.
-    if (oldWidget.username != widget.username) _load();
-  }
-
   Future<void> _load() async {
-    setState(() => _isLoading = true);
-    final result = await DiaryApi().getDiaryTotal(widget.username);
+    final result = await DiaryApi().getDiaryTotal();
     if (!mounted) return;
     setState(() {
       _total = result;
@@ -65,9 +38,6 @@ class _ProfileDiaryCardState extends State<ProfileDiaryCard> {
   Widget build(BuildContext context) {
     final p = cl(context);
 
-    // A profile whose diary can't be summarised shows nothing at all rather
-    // than an empty card - the endpoint 500s for accounts that have never
-    // touched the feature.
     if (!_isLoading && _total == null) return const SizedBox.shrink();
 
     final total = _total;
@@ -76,7 +46,7 @@ class _ProfileDiaryCardState extends State<ProfileDiaryCard> {
       padding: const EdgeInsets.symmetric(horizontal: CLSpacing.contentGutter),
       child: InkWell(
         borderRadius: BorderRadius.circular(CLRadii.md),
-        onTap: widget.isSelf ? () => context.push('/diary') : null,
+        onTap: () => context.push('/diary'),
         child: CLCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -101,8 +71,7 @@ class _ProfileDiaryCardState extends State<ProfileDiaryCard> {
                             fontSize: CLType.title,
                             fontWeight: FontWeight.w800)),
                   ),
-                  if (widget.isSelf)
-                    Icon(Icons.chevron_right, size: 20, color: p.text3),
+                  Icon(Icons.chevron_right, size: 20, color: p.text3),
                 ],
               ),
               const SizedBox(height: 12),

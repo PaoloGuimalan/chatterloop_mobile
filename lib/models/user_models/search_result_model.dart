@@ -156,6 +156,7 @@ class PublicProfile {
   /// (null). Null when the backend omits it (own profile, or an older
   /// server), which reads as "no restriction".
   final bool canView;
+  final ProfileConnectionStats? connectionStats;
 
   /// The payload's own "type". /api/user/auth/:handle/ serves BOTH people and
   /// pages from one route and branches on this: "user" for a person, the
@@ -204,6 +205,7 @@ class PublicProfile {
     this.isFollowPending = false,
     this.isPrivate = false,
     this.canView = true,
+    this.connectionStats,
     this.type = "user",
     this.slug,
     this.birthMonth,
@@ -257,6 +259,7 @@ class PublicProfile {
       // server (or your own profile, where the backend omits it) would render
       // every profile as locked.
       canView: json["canView"] != false,
+      connectionStats: ProfileConnectionStats.fromJson(json['connectionStats']),
       type: (json["type"] ?? "user").toString(),
       slug: json["slug"]?.toString(),
       birthMonth: birthdate?["month"]?.toString(),
@@ -264,5 +267,33 @@ class PublicProfile {
       birthYear: birthdate?["year"]?.toString(),
       joinedDate: dateCreated["date"]?.toString(),
     );
+  }
+}
+
+class ProfileConnectionStats {
+  const ProfileConnectionStats({
+    required this.connectionCount,
+    required this.followerCount,
+    required this.mutualConnectionCount,
+  });
+
+  final int connectionCount;
+  final int followerCount;
+  final int? mutualConnectionCount;
+
+  static ProfileConnectionStats? fromJson(Object? json) {
+    if (json
+        case {
+          'connectionCount': final int connections,
+          'followerCount': final int followers,
+        } when connections >= 0 && followers >= 0) {
+      final mutual = json['mutualConnectionCount'];
+      return ProfileConnectionStats(
+        connectionCount: connections,
+        followerCount: followers,
+        mutualConnectionCount: mutual is int && mutual >= 0 ? mutual : null,
+      );
+    }
+    return null;
   }
 }

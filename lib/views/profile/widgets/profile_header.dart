@@ -8,6 +8,7 @@
 
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
+import 'package:chatterloop_app/models/user_models/search_result_model.dart';
 import 'package:chatterloop_app/views/moments/profile_ephemeral.dart';
 import 'package:flutter/material.dart';
 
@@ -94,6 +95,7 @@ class ProfileHeader extends StatelessWidget {
   final String? gender;
   final String? joinedLabel;
   final String? birthdateLabel;
+  final ProfileConnectionStats? connectionStats;
   final Widget? actions;
   final bool online;
 
@@ -115,6 +117,7 @@ class ProfileHeader extends StatelessWidget {
     this.gender,
     this.joinedLabel,
     this.birthdateLabel,
+    this.connectionStats,
     this.actions,
     this.online = false,
     this.type,
@@ -126,7 +129,8 @@ class ProfileHeader extends StatelessWidget {
         color: p.surface2,
       );
 
-  Widget _infoRow(CLPalette p, IconData icon, String label, String value) {
+  Widget _infoRow(CLPalette p, IconData icon, String label, String value,
+      {String suffix = ''}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: Row(
@@ -138,14 +142,31 @@ class ProfileHeader extends StatelessWidget {
             Text("$label ",
                 style: TextStyle(color: p.text, fontSize: CLType.title)),
           Flexible(
-            child: Text(value,
-                style: TextStyle(
-                    color: p.text,
-                    fontSize: CLType.title,
-                    fontWeight: FontWeight.w700),
+            child: Text.rich(
+                TextSpan(children: [
+                  TextSpan(
+                      text: value,
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                  if (suffix.isNotEmpty) TextSpan(text: ' $suffix'),
+                ]),
+                style: TextStyle(color: p.text, fontSize: CLType.title),
+                maxLines: 1,
                 overflow: TextOverflow.ellipsis),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _infoCard(List<Widget> rows) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: CLSpacing.contentGutter),
+      child: CLCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: rows,
+        ),
       ),
     );
   }
@@ -156,6 +177,8 @@ class ProfileHeader extends StatelessWidget {
     final hasInfoCard = (gender != null && gender!.isNotEmpty) ||
         joinedLabel != null ||
         birthdateLabel != null;
+    final stats = connectionStats;
+    final mutual = stats?.mutualConnectionCount;
 
     return Column(
       children: [
@@ -343,24 +366,30 @@ class ProfileHeader extends StatelessWidget {
         ],
         if (hasInfoCard) ...[
           const SizedBox(height: 16),
-          Padding(
-            padding:
-                const EdgeInsets.symmetric(horizontal: CLSpacing.contentGutter),
-            child: CLCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (gender != null && gender!.isNotEmpty)
-                    _infoRow(p, _genderIcon(gender!), "", gender!),
-                  if (joinedLabel != null)
-                    _infoRow(p, Icons.access_time, "Joined", joinedLabel!),
-                  if (birthdateLabel != null)
-                    _infoRow(
-                        p, Icons.cake_outlined, "Born in", birthdateLabel!),
-                ],
-              ),
-            ),
+          _infoCard([
+            if (gender != null && gender!.isNotEmpty)
+              _infoRow(p, _genderIcon(gender!), "", gender!),
+            if (joinedLabel != null)
+              _infoRow(p, Icons.access_time, "Joined", joinedLabel!),
+            if (birthdateLabel != null)
+              _infoRow(p, Icons.cake_outlined, "Born in", birthdateLabel!),
+          ]),
+        ],
+        if (stats != null) ...[
+          SizedBox(height: hasInfoCard ? 8 : 16),
+          Semantics(
+            container: true,
+            label: 'Contact and follower counts',
+            child: _infoCard([
+              _infoRow(
+                  p, Icons.contacts_outlined, '', '${stats.connectionCount}',
+                  suffix: stats.connectionCount == 1 ? 'contact' : 'contacts'),
+              _infoRow(p, Icons.person_add_alt, '', '${stats.followerCount}',
+                  suffix: stats.followerCount == 1 ? 'follower' : 'followers'),
+              if (mutual != null)
+                _infoRow(p, Icons.groups_outlined, '', '$mutual',
+                    suffix: mutual == 1 ? 'mutual contact' : 'mutual contacts'),
+            ]),
           ),
         ],
         const SizedBox(height: 8),

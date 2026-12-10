@@ -84,10 +84,7 @@ class Endpoints {
   /// only, on web as well.
   String diaryEntry = '/api/diary/entry/';
 
-  /// PUBLIC summary for a username (append `<username>/`) - DiaryTotalView
-  /// returns no authenticators for GET, so this is the one diary endpoint
-  /// that works unauthenticated, and the only one that can describe another
-  /// account's diary. Returns {user, total_entries, latest_entry, top_tags}.
+  /// Summary for the signed-in account.
   String diaryTotal = '/api/diary/total/';
 
   /// The fixed, server-seeded mood list. Takes ?page=&page_size=.

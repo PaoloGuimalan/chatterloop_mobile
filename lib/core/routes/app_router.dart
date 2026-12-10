@@ -672,8 +672,15 @@ GoRouter buildAppRouter(
           ),
           GoRoute(
             path: '/user/:username',
-            pageBuilder: (c, s) => _clPage(
-                s, UserProfileScreen(username: s.pathParameters['username']!)),
+            pageBuilder: (c, s) {
+              final username = s.pathParameters['username']!;
+              return _clPage(
+                  s,
+                  UserProfileScreen(
+                    key: ValueKey(username),
+                    username: username,
+                  ));
+            },
           ),
           // Mobile dispatches by entity KIND at the route, unlike the webapp
           // whose single /:handle shell resolves the type from the response.

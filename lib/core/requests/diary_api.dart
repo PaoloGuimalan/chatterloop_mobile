@@ -21,9 +21,7 @@ class DiaryApi {
 
   /// The signed-in account's own entries, newest first.
   ///
-  /// There is no variant of this for another account - DiaryListView filters
-  /// on `account=request.user` unconditionally. Someone else's diary can only
-  /// ever be summarised via [getDiaryTotal].
+  /// DiaryListView filters on `account=request.user` unconditionally.
   Future<DiaryPage<DiaryEntry>> getEntries(
       {int page = 1, int range = 10}) async {
     try {
@@ -98,10 +96,10 @@ class DiaryApi {
     }
   }
 
-  /// Public summary for [username] - works without auth and for any account.
-  Future<DiaryTotal?> getDiaryTotal(String username) async {
+  /// Private summary for the signed-in account.
+  Future<DiaryTotal?> getDiaryTotal() async {
     try {
-      final response = await _dio.get('${_endpoints.diaryTotal}$username/');
+      final response = await _dio.get(_endpoints.diaryTotal);
       final data = response.data;
       if (data is! Map) return null;
       return DiaryTotal.fromJson(Map<String, dynamic>.from(data));

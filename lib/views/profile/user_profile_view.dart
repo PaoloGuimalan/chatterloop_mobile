@@ -127,6 +127,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
   /// its three states.
   bool _isFollowPending = false;
   bool _isUpdatingFollow = false;
+  int _profileLoadGeneration = 0;
 
   @override
   void initState() {
@@ -144,23 +145,23 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     super.dispose();
   }
 
-  /// Refresh when the person whose profile is on screen answers a request we
-  /// sent them - a contact accept, or a follow-request approval.
-  ///
-  /// Matched against THIS profile's entity id: the event names the other
-  /// party, and refreshing on an unaddressed one would reload whatever screen
-  /// happened to be open. Without this the button keeps reading "Requested",
-  /// and a private profile stays locked, until a manual pull-to-refresh.
+  /// The event identifies the other party. Refresh their profile if it is
+  /// open, or the signed-in account's profile since its totals may change too.
   void _onRelationshipUpdate() {
     final changed = profileRelationshipUpdates.value;
-    if (changed == null || changed.entityId.isEmpty) return;
-    if (profile?.entityId != changed.entityId) return;
-    _load();
+    final current = profile;
+    if (changed == null || changed.entityId.isEmpty || current == null) return;
+    final auth = StoreProvider.of<AppState>(context).state.userAuth;
+    if (auth.auth != true) return;
+    if (current.id == auth.user.id || current.entityId == changed.entityId) {
+      _load();
+    }
   }
 
   Future<void> _load() async {
+    final generation = ++_profileLoadGeneration;
     final result = await ProfileApi().getPublicProfileRequest(widget.username);
-    if (!mounted) return;
+    if (!mounted || generation != _profileLoadGeneration) return;
 
     // /api/user/auth/:handle/ serves people AND pages from one route. A realm
     // payload has none of the user fields this screen reads, so it would
@@ -213,7 +214,6 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
 
     if (!mounted) return;
     setState(() {
-      _isUpdatingFollow = false;
       if (!result.ok) {
         // Restore BOTH flags - assuming !was would lose the pending state.
         _isFollowing = wasFollowing;
@@ -225,6 +225,8 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
         _isFollowPending = true;
       }
     });
+    if (result.ok) await _load();
+    if (mounted) setState(() => _isUpdatingFollow = false);
   }
 
   Future<void> _addContact() async {
@@ -613,6 +615,10 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final p = cl(context);
+    final auth = StoreProvider.of<AppState>(context).state.userAuth;
+    final ownsDiary = auth.auth == true &&
+        profile?.id == auth.user.id &&
+        profile?.username == widget.username;
     return CLScreen(
       backgroundColor: p.bg,
       // Transparent + extended behind the body so the back button floats
@@ -710,6 +716,10 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                                 profile!.birthMonth,
                                 profile!.birthDay,
                                 profile!.birthYear),
+                            connectionStats:
+                                auth.auth == true && profile!.canView
+                                    ? profile!.connectionStats
+                                    : null,
                             actions: Padding(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: CLSpacing.contentGutter),
@@ -726,14 +736,8 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                         if (!profile!.canView)
                           _LockedProfileNotice(
                               displayName: profile!.displayName)
-                        else
-                          // Renders on anyone's profile - the totals endpoint is
-                          // public - but only links through on your own, since
-                          // the entries themselves are self-only.
-                          ProfileDiaryCard(
-                            username: profile!.username,
-                            isSelf: _isSelf(context),
-                          ),
+                        else if (ownsDiary)
+                          ProfileDiaryCard(key: ValueKey(profile!.id)),
                         // Posts only on a profile you're allowed to see - the
                         // endpoint enforces this too, but asking for a locked
                         // profile's feed just to render an empty section is a
