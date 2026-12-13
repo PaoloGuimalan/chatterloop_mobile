@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
+import 'package:chatterloop_app/core/ui/cl_alerts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
@@ -17,6 +18,7 @@ class MapFeedView extends StatefulWidget {
 }
 
 class _MapFeedViewState extends State<MapFeedView> {
+  static const _default3DTilt = 45.0;
   static const _initialCamera = CameraPosition(
     target: LatLng(14.5995, 120.9842),
     zoom: 17,
@@ -33,6 +35,7 @@ class _MapFeedViewState extends State<MapFeedView> {
   bool _styleFailed = false;
   bool _is3D = false;
   bool _changingDimension = false;
+  bool _hasShown3DGestureHint = false;
 
   @override
   void initState() {
@@ -111,10 +114,17 @@ class _MapFeedViewState extends State<MapFeedView> {
     final enable = !_is3D;
     setState(() => _changingDimension = true);
     try {
-      await map.moveCamera(CameraUpdate.tiltTo(enable ? 45 : 0));
+      await map.moveCamera(CameraUpdate.tiltTo(enable ? _default3DTilt : 0));
       if (!mounted) return;
       await map.setLayerVisibility(mapFeedBuildingsLayer, enable);
-      if (mounted) setState(() => _is3D = enable);
+      if (!mounted) return;
+      setState(() => _is3D = enable);
+      if (enable && !_hasShown3DGestureHint) {
+        _hasShown3DGestureHint = true;
+        CLAlerts.info(
+          'Drag up or down with two fingers to tilt. Twist to rotate.',
+        );
+      }
     } on PlatformException {
       // A native map update can fail while the view is closing.
     } finally {

@@ -55,7 +55,7 @@ const List<String> _tabTitles = [
 ];
 
 // Appended in the router to preserve the existing branch indices. The bar
-// positions Map next to Messages independently of branch registration order.
+// positions Map after Contacts independently of branch registration order.
 const mobileMapBranchIndex = 6;
 
 /// The shell header's title: a tab's name, or on the home tab the wordmark.
@@ -386,6 +386,10 @@ class _HomeTabScaffoldState extends State<HomeTabScaffold> {
                             widget.navigationShell.currentIndex == 1,
                             unreadTotal,
                             () => widget.navigationShell.goBranch(1)),
+                        _navButton(
+                            Icons.contacts,
+                            widget.navigationShell.currentIndex == 2,
+                            () => widget.navigationShell.goBranch(2)),
                         if (supportsMobileMapFeed &&
                             state.userAuth.user.canAccessMobileMap)
                           Tooltip(
@@ -398,11 +402,6 @@ class _HomeTabScaffoldState extends State<HomeTabScaffold> {
                                   .goBranch(mobileMapBranchIndex),
                             ),
                           ),
-                        _navButton(
-                            Icons.contacts,
-                            widget.navigationShell.currentIndex == 2,
-                            () => widget.navigationShell.goBranch(2)),
-                        // After contacts, per the tab order.
                         _navButton(
                             Icons.dns,
                             widget.navigationShell.currentIndex == 3,
