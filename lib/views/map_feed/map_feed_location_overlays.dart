@@ -6,6 +6,28 @@ import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+const _markerBounds = Rect.fromLTRB(-10, -10, 10, 10);
+const _profileBounds = Rect.fromLTWH(16, 14, 184, 106);
+const _speedBounds = Rect.fromLTWH(-122, -54, 106, 40);
+
+EdgeInsets mapFeedFollowInsets({
+  required bool showProfile,
+  required bool showSpeed,
+}) {
+  var bounds = _markerBounds;
+  if (showProfile) bounds = bounds.expandToInclude(_profileBounds);
+  if (showSpeed) bounds = bounds.expandToInclude(_speedBounds);
+  // Camera padding moves the marker by half the difference between each
+  // pair of opposing insets. Offset it by the center of the callout group.
+  final center = bounds.center;
+  return EdgeInsets.fromLTRB(
+    math.max(0, -2 * center.dx),
+    math.max(0, -2 * center.dy),
+    math.max(0, 2 * center.dx),
+    math.max(0, 2 * center.dy),
+  );
+}
+
 double? mapFeedSpeedKmh(double metersPerSecond) =>
     metersPerSecond.isFinite && metersPerSecond >= 0
         ? metersPerSecond * 3.6
@@ -62,8 +84,6 @@ class _MapFeedLocationOverlaysState extends State<MapFeedLocationOverlays> {
   @override
   Widget build(BuildContext context) {
     final palette = cl(context);
-    const profileSize = Size(184, 106);
-    const speedSize = Size(106, 40);
     return ClipRect(
       child: IgnorePointer(
         child: LayoutBuilder(builder: (context, constraints) {
@@ -75,12 +95,10 @@ class _MapFeedLocationOverlaysState extends State<MapFeedLocationOverlays> {
               // These offsets are relative to the native map's projected point.
               // The viewport clips the cards as they pan past its edges.
               final profile = widget.showProfile && point != null
-                  ? (point + const Offset(16, 14)) & profileSize
+                  ? _profileBounds.shift(point)
                   : null;
               final speed = speedCard != null && point != null
-                  ? (point -
-                          Offset(16 + speedSize.width, 14 + speedSize.height)) &
-                      speedSize
+                  ? _speedBounds.shift(point)
                   : null;
               if (profile != null && viewport.overlaps(profile)) {
                 _profileCard ??= RepaintBoundary(
@@ -98,7 +116,7 @@ class _MapFeedLocationOverlaysState extends State<MapFeedLocationOverlays> {
                 if (_profileCard != null)
                   Positioned.fromRect(
                     key: const ValueKey('location-profile'),
-                    rect: profile ?? (Offset.zero & profileSize),
+                    rect: profile ?? _profileBounds,
                     child: Offstage(
                       offstage: profile == null || !viewport.overlaps(profile),
                       child: _profileCard,

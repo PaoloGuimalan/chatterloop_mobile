@@ -1,14 +1,21 @@
 import 'dart:async';
 
+import 'package:chatterloop_app/core/design/theme_provider.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/location/device_location.dart';
 import 'package:chatterloop_app/core/utils/map_feed_prefs.dart';
 import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_location_overlays.dart';
+import 'package:chatterloop_app/views/map_feed/map_feed_view.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _LocationPlatform extends GeolocatorPlatform {
@@ -36,6 +43,23 @@ class _LocationPlatform extends GeolocatorPlatform {
   @override
   Stream<Position> getPositionStream({LocationSettings? locationSettings}) =>
       positions.stream;
+}
+
+class _MapPlatform extends MapLibreMethodChannel {
+  bool _created = false;
+
+  @override
+  Widget buildView(
+    Map<String, dynamic> params,
+    OnPlatformViewCreatedCallback onCreated,
+    Set<Factory<OneSequenceGestureRecognizer>>? recognizers,
+  ) {
+    if (!_created) {
+      _created = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => onCreated(0));
+    }
+    return const SizedBox.expand();
+  }
 }
 
 void main() {
@@ -101,6 +125,113 @@ void main() {
     expect([null, 0.0, 5.0, 15.0, 40.0, 80.0].map(mapFeedFollowZoom),
         [17.0, 18.0, 17.0, 16.0, 15.0, 14.0]);
   });
+
+  test('follow framing reserves space for the visible location cards', () {
+    expect(mapFeedFollowInsets(showProfile: false, showSpeed: false),
+        EdgeInsets.zero);
+    expect(mapFeedFollowInsets(showProfile: true, showSpeed: false),
+        const EdgeInsets.only(right: 190, bottom: 110));
+    expect(mapFeedFollowInsets(showProfile: false, showSpeed: true),
+        const EdgeInsets.only(left: 112, top: 44));
+    expect(mapFeedFollowInsets(showProfile: true, showSpeed: true),
+        const EdgeInsets.only(right: 78, bottom: 66));
+  });
+
+  testWidgets(
+      'theme is above the info button in portrait and in the landscape row',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(280, 300);
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({'map_feed_enable_tester': true});
+    final previousLocationPlatform = GeolocatorPlatform.instance;
+    final previousMapPlatform = MapLibrePlatform.createInstance;
+    final platform = _LocationPlatform()
+      ..permission = LocationPermission.whileInUse;
+    GeolocatorPlatform.instance = platform;
+    MapLibrePlatform.createInstance = _MapPlatform.new;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/maplibre_gl_0'),
+      (_) async => null,
+    );
+    final location = DeviceLocationController()..setAccount('tester');
+    final theme = ThemeController();
+    addTearDown(() {
+      location.dispose();
+      theme.dispose();
+      unawaited(platform.positions.close());
+      unawaited(platform.services.close());
+      GeolocatorPlatform.instance = previousLocationPlatform;
+      MapLibrePlatform.createInstance = previousMapPlatform;
+    });
+
+    await http.runWithClient(() async {
+      await tester.pumpWidget(ThemeScope(
+        notifier: theme,
+        child: DeviceLocationScope(
+          notifier: location,
+          child: AnimatedBuilder(
+            animation: theme,
+            builder: (context, _) => MaterialApp(
+              theme: buildCLTheme(Brightness.light),
+              darkTheme: buildCLTheme(Brightness.dark),
+              themeMode: theme.mode,
+              home: const MapFeedView(),
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      tester
+          .widget<MapLibreMap>(find.byType(MapLibreMap))
+          .onStyleLoadedCallback!();
+      await tester.pumpAndSettle();
+
+      final rail = find.byType(SingleChildScrollView);
+      final scroller =
+          find.descendant(of: rail, matching: find.byType(Scrollable));
+      final portraitTheme = find.byTooltip('Switch to dark theme');
+      final themePosition = tester.getCenter(portraitTheme);
+      expect(tester.widget<SingleChildScrollView>(rail).scrollDirection,
+          Axis.vertical);
+      expect(tester.state<ScrollableState>(scroller).position.maxScrollExtent,
+          greaterThan(0));
+      await tester.drag(rail, const Offset(0, -100));
+      await tester.pumpAndSettle();
+      expect(tester.state<ScrollableState>(scroller).position.pixels,
+          greaterThan(0));
+      expect(tester.getCenter(portraitTheme), themePosition);
+      expect(tester.getRect(portraitTheme).bottom, 260);
+      final margins = tester
+          .widget<MapLibreMap>(find.byType(MapLibreMap))
+          .attributionButtonMargins!;
+      expect(margins.x, 8);
+      expect(margins.y, 8);
+
+      tester.view.physicalSize = const Size(270, 240);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SingleChildScrollView>(rail).scrollDirection,
+          Axis.horizontal);
+      final landscapeTheme = tester.getCenter(portraitTheme);
+      expect(landscapeTheme.dy, tester.getCenter(find.text('2D')).dy);
+      expect(tester.state<ScrollableState>(scroller).position.maxScrollExtent,
+          greaterThan(0));
+      await tester.drag(rail, const Offset(-100, 0));
+      await tester.pumpAndSettle();
+      expect(tester.state<ScrollableState>(scroller).position.pixels,
+          greaterThan(0));
+      expect(tester.getCenter(portraitTheme).dx, lessThan(landscapeTheme.dx));
+      expect(tester.getCenter(portraitTheme).dy, landscapeTheme.dy);
+
+      await tester.tap(portraitTheme);
+      await tester.pumpAndSettle();
+      expect(theme.mode, ThemeMode.dark);
+      expect(find.byTooltip('Switch to light theme'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+        () => MockClient((_) async =>
+            http.Response('{"version":8,"sources":{},"layers":[]}', 200)));
+  }, variant: const TargetPlatformVariant({TargetPlatform.android}));
 
   testWidgets('map cards stay by the marker and retain the mounted profile',
       (tester) async {

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' show Point;
 
+import 'package:chatterloop_app/core/design/theme_provider.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/location/device_location.dart';
@@ -24,6 +25,9 @@ class MapFeedView extends StatefulWidget {
 
 class _MapFeedViewState extends State<MapFeedView> {
   static const _default3DTilt = 45.0;
+  static const _controlSize = 44.0;
+  static const _controlSpacing = 8.0;
+  static const _controlsMargin = 12.0;
   static const _initialCamera = CameraPosition(
     target: LatLng(14.5995, 120.9842),
     zoom: 16,
@@ -39,6 +43,9 @@ class _MapFeedViewState extends State<MapFeedView> {
   bool _showProfile = true;
   bool _showSpeed = false;
   MapLibreMapController? _map;
+  EdgeInsets? _cameraInsets = EdgeInsets.zero;
+  EdgeInsets _followControlsInsets = EdgeInsets.zero;
+  int _positionRequest = 0;
   Brightness? _requestedBrightness;
   String? _style;
   Timer? _clockTimer;
@@ -62,6 +69,22 @@ class _MapFeedViewState extends State<MapFeedView> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _refreshClock();
+    final controlsInsets =
+        MediaQuery.orientationOf(context) == Orientation.landscape
+            ? EdgeInsets.only(
+                top: MediaQuery.paddingOf(context).top +
+                    _controlsMargin +
+                    _controlSize +
+                    _controlSpacing)
+            : EdgeInsets.zero;
+    if (_followControlsInsets != controlsInsets) {
+      _followControlsInsets = controlsInsets;
+      if (_styleReady && _followLocked) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_updatePosition());
+        });
+      }
+    }
     final location = DeviceLocationScope.maybeOf(context);
     if (_location != location) {
       _location?.position.removeListener(_onPositionChanged);
@@ -84,9 +107,10 @@ class _MapFeedViewState extends State<MapFeedView> {
     unawaited(_updatePosition());
   }
 
-  Future<void> _updatePosition({bool moveCamera = true}) async {
+  Future<void> _updatePosition() async {
     final map = _map;
     if (map == null || !_styleReady) return;
+    final request = ++_positionRequest;
     final position = _position;
     try {
       await map.setGeoJsonSource(
@@ -96,11 +120,23 @@ class _MapFeedViewState extends State<MapFeedView> {
             longitude: position?.longitude,
             following: _followLocked,
           ));
-      if (!mounted || !_styleReady || position != _position) return;
-      if (moveCamera &&
-          position != null &&
-          _followLocked &&
-          !_changingDimension) {
+      if (!mounted || !_styleReady || request != _positionRequest) return;
+      final insets = position != null && _followLocked
+          ? mapFeedFollowInsets(
+                  showProfile: _showProfile, showSpeed: _showSpeed) +
+              _followControlsInsets
+          : EdgeInsets.zero;
+      if (insets != _cameraInsets) {
+        _cameraInsets = insets;
+        try {
+          await map.updateContentInsets(insets);
+        } on PlatformException {
+          if (_cameraInsets == insets) _cameraInsets = null;
+          rethrow;
+        }
+        if (!mounted || !_styleReady || request != _positionRequest) return;
+      }
+      if (position != null && _followLocked && !_changingDimension) {
         final heading = position.heading;
         final bearing = position.hasHeading && heading.isFinite && heading >= 0
             ? heading % 360
@@ -118,6 +154,14 @@ class _MapFeedViewState extends State<MapFeedView> {
       if (mounted) _projectPosition();
     } on PlatformException {
       // The platform view can be closing or replacing its current style.
+    }
+  }
+
+  void _refreshLocationCards() {
+    if (_followLocked) {
+      unawaited(_updatePosition());
+    } else {
+      _projectPosition();
     }
   }
 
@@ -215,7 +259,9 @@ class _MapFeedViewState extends State<MapFeedView> {
       if (_is3D) await map.setLayerVisibility(mapFeedBuildingsLayer, true);
       if (mounted && style == _style) {
         setState(() => _styleReady = true);
-        if (_position != null) _onPositionChanged();
+        if (_position != null || _cameraInsets != EdgeInsets.zero) {
+          unawaited(_updatePosition());
+        }
       }
     } on PlatformException {
       if (mounted && style == _style) setState(() => _styleFailed = true);
@@ -269,6 +315,19 @@ class _MapFeedViewState extends State<MapFeedView> {
     final palette = cl(context);
     final style = _style;
     final safeInsets = MediaQuery.paddingOf(context);
+    final rightInset = safeInsets.right + _controlsMargin;
+    const themeButtonBottom = 40.0;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final landscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    final controlsAxis = landscape ? Axis.horizontal : Axis.vertical;
+    final themeButton = _control(
+      palette,
+      isDark ? 'Switch to light theme' : 'Switch to dark theme',
+      () => ThemeScope.of(context).toggle(),
+      Icon(isDark ? Icons.light_mode : Icons.dark_mode, size: 21),
+      active: isDark,
+    );
     final location = _location;
     final locationEnabled = location?.enabled ?? false;
     final position = _position;
@@ -283,7 +342,10 @@ class _MapFeedViewState extends State<MapFeedView> {
             MapLibreMap(
               initialCameraPosition: _initialCamera,
               styleString: style,
-              onMapCreated: (map) => _map = map,
+              onMapCreated: (map) {
+                _map = map;
+                _cameraInsets = EdgeInsets.zero;
+              },
               onStyleLoadedCallback: () => unawaited(_onStyleLoaded(style)),
               myLocationEnabled: false,
               compassEnabled: false,
@@ -333,18 +395,22 @@ class _MapFeedViewState extends State<MapFeedView> {
             )
           else if (style == null)
             const Center(child: CircularProgressIndicator.adaptive()),
-          if (style != null || location?.supported == true)
-            Positioned.fill(
-              top: safeInsets.top + 12,
-              right: safeInsets.right + 12,
-              bottom: 10,
+          if (style != null || location?.supported == true || landscape)
+            Positioned(
+              top: safeInsets.top + _controlsMargin,
+              left: landscape ? safeInsets.left + _controlsMargin : null,
+              right: rightInset,
+              bottom: landscape
+                  ? null
+                  : themeButtonBottom + _controlSize + _controlSpacing,
               child: Align(
                 alignment: Alignment.topRight,
                 child: SingleChildScrollView(
-                  clipBehavior: Clip.none,
-                  child: Column(
+                  scrollDirection: controlsAxis,
+                  child: Flex(
+                    direction: controlsAxis,
                     mainAxisSize: MainAxisSize.min,
-                    spacing: 8,
+                    spacing: _controlSpacing,
                     children: [
                       if (style != null)
                         _control(
@@ -389,14 +455,14 @@ class _MapFeedViewState extends State<MapFeedView> {
                                 ? 'Stop following'
                                 : 'Follow my location', () {
                           setState(() => _following = !_following);
-                          unawaited(_updatePosition(moveCamera: _following));
+                          unawaited(_updatePosition());
                           if (!_following) _show3DGestureHint();
                         }, const Icon(Icons.my_location, size: 21),
                             active: _following),
                         _control(palette,
                             _showProfile ? 'Hide profile' : 'Show profile', () {
                           setState(() => _showProfile = !_showProfile);
-                          _projectPosition();
+                          _refreshLocationCards();
                         },
                             Icon(
                                 _showProfile
@@ -408,14 +474,21 @@ class _MapFeedViewState extends State<MapFeedView> {
                             palette, _showSpeed ? 'Hide speed' : 'Show speed',
                             () {
                           setState(() => _showSpeed = !_showSpeed);
-                          _projectPosition();
+                          _refreshLocationCards();
                         }, const Icon(Icons.speed, size: 21),
                             active: _showSpeed),
                       ],
+                      if (landscape) themeButton,
                     ],
                   ),
                 ),
               ),
+            ),
+          if (!landscape)
+            Positioned(
+              right: rightInset,
+              bottom: themeButtonBottom,
+              child: themeButton,
             ),
         ],
       ),
@@ -438,7 +511,7 @@ class _MapFeedViewState extends State<MapFeedView> {
         child: InkWell(
           onTap: onTap,
           child: SizedBox.square(
-            dimension: 44,
+            dimension: _controlSize,
             child: Center(
               child: IconTheme.merge(
                 data: IconThemeData(color: color),
