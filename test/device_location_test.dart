@@ -102,34 +102,64 @@ void main() {
         [17.0, 18.0, 17.0, 16.0, 15.0, 14.0]);
   });
 
-  testWidgets('profile and speed sit on opposite sides of the location marker',
+  testWidgets('map cards stay by the marker and retain the mounted profile',
       (tester) async {
-    const point = Offset(196, 300);
-    await tester.pumpWidget(MaterialApp(
-      theme: buildCLTheme(Brightness.light),
-      home: const Center(
-        child: SizedBox(
-          width: 393,
-          height: 600,
-          child: MapFeedLocationOverlays(
-            point: point,
-            user: UserAccount('preview', 'maya', 'Maya', '', 'Santos', null,
-                true, true, null, null, null, null),
-            speedKmh: 46,
-            showProfile: true,
-            showSpeed: true,
+    const start = Offset(196, 300);
+    final point = ValueNotifier<Offset?>(const Offset(420, 300));
+    addTearDown(point.dispose);
+    Future<void> pumpMap({bool showProfile = true}) =>
+        tester.pumpWidget(MaterialApp(
+          theme: buildCLTheme(Brightness.light),
+          home: Center(
+            child: SizedBox(
+              width: 393,
+              height: 600,
+              child: MapFeedLocationOverlays(
+                point: point,
+                user: const UserAccount('preview', 'maya', 'Maya', '', 'Santos',
+                    null, true, true, null, null, null, null),
+                speedKmh: 46,
+                showProfile: showProfile,
+                showSpeed: true,
+              ),
+            ),
           ),
-        ),
-      ),
-    ));
+        ));
 
-    final origin = tester.getTopLeft(find.byType(MapFeedLocationOverlays));
-    final marker = origin + point;
-    final profile = tester.getCenter(find.text('Maya Santos'));
+    await pumpMap();
+    final profile = find.text('Maya Santos', skipOffstage: false);
+    final profileCard =
+        find.byKey(const ValueKey('location-profile'), skipOffstage: false);
+    expect(profile, findsNothing);
+
+    point.value = start;
+    await tester.pump();
+    final profileElement = tester.element(profile);
+    final bounds = tester.getRect(profileCard);
+    final viewport = tester.getRect(find.byType(MapFeedLocationOverlays));
     final speed = tester.getCenter(find.text('46 km/h'));
-    expect(profile.dx, greaterThan(marker.dx));
-    expect(profile.dy, greaterThan(marker.dy));
-    expect(speed.dx, lessThan(marker.dx));
-    expect(speed.dy, lessThan(marker.dy));
+    expect(bounds.topLeft, viewport.topLeft + start + const Offset(16, 14));
+    expect(speed.dx, lessThan(viewport.left + start.dx));
+    expect(speed.dy, lessThan(viewport.top + start.dy));
+
+    const pan = Offset(140, 230);
+    point.value = start + pan;
+    await tester.pump();
+    expect(tester.getRect(profileCard), bounds.shift(pan));
+    expect(tester.getRect(profileCard).right, greaterThan(viewport.right));
+    expect(tester.getRect(profileCard).bottom, greaterThan(viewport.bottom));
+    expect(tester.getCenter(find.text('46 km/h')), speed + pan);
+    expect(tester.element(profile), same(profileElement));
+
+    await pumpMap(showProfile: false);
+    expect(find.text('Maya Santos'), findsNothing);
+    await pumpMap();
+    expect(tester.element(profile), same(profileElement));
+
+    point.value = const Offset(410, 300);
+    await tester.pump();
+    expect(find.text('Maya Santos'), findsNothing);
+    expect(tester.element(profile), same(profileElement));
+    expect(find.text('46 km/h'), findsOneWidget);
   });
 }

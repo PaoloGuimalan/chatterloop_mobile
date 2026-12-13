@@ -32,7 +32,7 @@ class _MapFeedViewState extends State<MapFeedView> {
   final _styles = <Brightness, String>{};
   final _dimensionTooltip = GlobalKey<TooltipState>();
   DeviceLocationController? _location;
-  Offset? _locationOnScreen;
+  final _locationOnScreen = ValueNotifier<Offset?>(null);
   bool _projectingLocation = false;
   bool _projectAgain = false;
   bool _following = true;
@@ -72,12 +72,15 @@ class _MapFeedViewState extends State<MapFeedView> {
   }
 
   Position? get _position => _location?.position.value;
+  bool get _followLocked => _following && (_location?.enabled ?? false);
+
+  double? _locationSpeed(Position? position) =>
+      position?.hasSpeed == true ? mapFeedSpeedKmh(position!.speed) : null;
 
   void _onPositionChanged() {
     if (!mounted) return;
-    setState(() {
-      if (_position == null) _locationOnScreen = null;
-    });
+    if (_position == null) _locationOnScreen.value = null;
+    setState(() {});
     unawaited(_updatePosition());
   }
 
@@ -91,15 +94,24 @@ class _MapFeedViewState extends State<MapFeedView> {
           mapFeedLocationData(
             latitude: position?.latitude,
             longitude: position?.longitude,
-            following: _following,
+            following: _followLocked,
           ));
       if (!mounted || !_styleReady || position != _position) return;
-      if (moveCamera && position != null && _following && !_changingDimension) {
+      if (moveCamera &&
+          position != null &&
+          _followLocked &&
+          !_changingDimension) {
+        final heading = position.heading;
+        final bearing = position.hasHeading && heading.isFinite && heading >= 0
+            ? heading % 360
+            : map.cameraPosition?.bearing ?? 0;
         await map.animateCamera(
-          CameraUpdate.newLatLngZoom(
-            LatLng(position.latitude, position.longitude),
-            mapFeedFollowZoom(mapFeedSpeedKmh(position.speed)),
-          ),
+          CameraUpdate.newCameraPosition(CameraPosition(
+            target: LatLng(position.latitude, position.longitude),
+            zoom: mapFeedFollowZoom(_locationSpeed(position)),
+            bearing: bearing,
+            tilt: _is3D ? _default3DTilt : 0,
+          )),
           duration: const Duration(milliseconds: 450),
         );
       }
@@ -125,9 +137,7 @@ class _MapFeedViewState extends State<MapFeedView> {
         position == null ||
         !_styleReady ||
         !(_showProfile || _showSpeed)) {
-      if (mounted && _locationOnScreen != null) {
-        setState(() => _locationOnScreen = null);
-      }
+      _locationOnScreen.value = null;
       return;
     }
     _projectingLocation = true;
@@ -139,7 +149,7 @@ class _MapFeedViewState extends State<MapFeedView> {
           .toScreenLocation(LatLng(position.latitude, position.longitude));
       if (mounted && _position == position) {
         final offset = Offset(point.x / ratio, point.y / ratio);
-        setState(() => _locationOnScreen = offset.isFinite ? offset : null);
+        _locationOnScreen.value = offset.isFinite ? offset : null;
       }
     } on PlatformException {
       // Wait for the next camera or location event if the map is changing style.
@@ -223,27 +233,32 @@ class _MapFeedViewState extends State<MapFeedView> {
       await map.setLayerVisibility(mapFeedBuildingsLayer, enable);
       if (!mounted) return;
       setState(() => _is3D = enable);
-      if (enable && !_hasShown3DGestureHint) {
-        _hasShown3DGestureHint = true;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _is3D) {
-            _dimensionTooltip.currentState?.ensureTooltipVisible();
-          }
-        });
-      }
+      if (enable) _show3DGestureHint();
     } on PlatformException {
       // A native map update can fail while the view is closing.
     } finally {
       if (mounted) {
         setState(() => _changingDimension = false);
         _applyRequestedStyle();
+        if (_followLocked) _onPositionChanged();
       }
     }
+  }
+
+  void _show3DGestureHint() {
+    if (!_is3D || _followLocked || _hasShown3DGestureHint) return;
+    _hasShown3DGestureHint = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _is3D && !_followLocked) {
+        _dimensionTooltip.currentState?.ensureTooltipVisible();
+      }
+    });
   }
 
   @override
   void dispose() {
     _location?.position.removeListener(_onPositionChanged);
+    _locationOnScreen.dispose();
     _clockTimer?.cancel();
     _clockLifecycle?.dispose();
     super.dispose();
@@ -257,8 +272,8 @@ class _MapFeedViewState extends State<MapFeedView> {
     final location = _location;
     final locationEnabled = location?.enabled ?? false;
     final position = _position;
-    final followLocked = _following && position != null;
-    final popup = _locationOnScreen;
+    final followLocked = _followLocked;
+    final showLocationCards = _styleReady && position != null;
     return ColoredBox(
       color: palette.bg,
       child: Stack(
@@ -272,11 +287,12 @@ class _MapFeedViewState extends State<MapFeedView> {
               onStyleLoadedCallback: () => unawaited(_onStyleLoaded(style)),
               myLocationEnabled: false,
               compassEnabled: false,
-              tiltGesturesEnabled: _is3D,
+              tiltGesturesEnabled: _is3D && !followLocked,
+              rotateGesturesEnabled: !followLocked,
               scrollGesturesEnabled: !followLocked,
               zoomGesturesEnabled: !followLocked,
-              trackCameraPosition:
-                  position != null && (_showProfile || _showSpeed),
+              trackCameraPosition: followLocked ||
+                  (position != null && (_showProfile || _showSpeed)),
               onCameraMove: (_) => _projectPosition(),
               onCameraIdle: _projectPosition,
               attributionButtonMargins:
@@ -284,17 +300,15 @@ class _MapFeedViewState extends State<MapFeedView> {
                       ? Point(8 + safeInsets.right, 8)
                       : null,
             ),
-          if (_styleReady &&
-              popup != null &&
-              position != null &&
-              (_showProfile || _showSpeed))
-            MapFeedLocationOverlays(
-              point: popup,
+          Positioned.fill(
+            child: MapFeedLocationOverlays(
+              point: _locationOnScreen,
               user: appStore.state.userAuth.user,
-              speedKmh: mapFeedSpeedKmh(position.speed),
-              showProfile: _showProfile,
-              showSpeed: _showSpeed,
+              speedKmh: _locationSpeed(position),
+              showProfile: showLocationCards && _showProfile,
+              showSpeed: showLocationCards && _showSpeed,
             ),
+          ),
           if (_styleFailed)
             Center(
               child: Material(
@@ -335,17 +349,16 @@ class _MapFeedViewState extends State<MapFeedView> {
                       if (style != null)
                         _control(
                           palette,
-                          _is3D
+                          _is3D && !followLocked
                               ? 'Switch to 2D map\nDrag up or down with two fingers to tilt. Twist to rotate.'
-                              : 'Switch to 3D map',
+                              : _is3D
+                                  ? 'Switch to 2D map'
+                                  : 'Switch to 3D map',
                           _styleReady && !_changingDimension && !_styleFailed
                               ? _toggleDimension
                               : null,
-                          Text(_is3D ? '3D' : '2D',
-                              style: TextStyle(
-                                color: _is3D ? palette.brand : palette.text,
-                                fontWeight: FontWeight.w700,
-                              )),
+                          Text(_is3D ? '3D' : '2D'),
+                          active: _is3D,
                           tooltipKey: _dimensionTooltip,
                         ),
                       if (location != null && location.supported)
@@ -366,10 +379,8 @@ class _MapFeedViewState extends State<MapFeedView> {
                                   locationEnabled
                                       ? Icons.location_on
                                       : Icons.location_off,
-                                  size: 21,
-                                  color: locationEnabled
-                                      ? palette.brand
-                                      : palette.text2),
+                                  size: 21),
+                          active: locationEnabled,
                         ),
                       if (locationEnabled && _styleReady) ...[
                         _control(
@@ -379,11 +390,9 @@ class _MapFeedViewState extends State<MapFeedView> {
                                 : 'Follow my location', () {
                           setState(() => _following = !_following);
                           unawaited(_updatePosition(moveCamera: _following));
-                        },
-                            Icon(Icons.my_location,
-                                size: 21,
-                                color:
-                                    _following ? palette.green : palette.gold)),
+                          if (!_following) _show3DGestureHint();
+                        }, const Icon(Icons.my_location, size: 21),
+                            active: _following),
                         _control(palette,
                             _showProfile ? 'Hide profile' : 'Show profile', () {
                           setState(() => _showProfile = !_showProfile);
@@ -393,20 +402,15 @@ class _MapFeedViewState extends State<MapFeedView> {
                                 _showProfile
                                     ? Icons.account_circle
                                     : Icons.account_circle_outlined,
-                                size: 21,
-                                color: _showProfile
-                                    ? palette.green
-                                    : palette.text2)),
+                                size: 21),
+                            active: _showProfile),
                         _control(
                             palette, _showSpeed ? 'Hide speed' : 'Show speed',
                             () {
                           setState(() => _showSpeed = !_showSpeed);
                           _projectPosition();
-                        },
-                            Icon(Icons.speed,
-                                size: 21,
-                                color:
-                                    _showSpeed ? palette.gold : palette.text2)),
+                        }, const Icon(Icons.speed, size: 21),
+                            active: _showSpeed),
                       ],
                     ],
                   ),
@@ -419,21 +423,34 @@ class _MapFeedViewState extends State<MapFeedView> {
   }
 
   Widget _control(
-          CLPalette palette, String label, VoidCallback? onTap, Widget child,
-          {GlobalKey<TooltipState>? tooltipKey}) =>
-      Material(
-        color: palette.surface,
-        elevation: 2,
-        borderRadius: BorderRadius.circular(10),
-        clipBehavior: Clip.antiAlias,
-        child: Tooltip(
-          key: tooltipKey,
-          message: label,
-          preferBelow: true,
-          child: InkWell(
-            onTap: onTap,
-            child: SizedBox.square(dimension: 44, child: Center(child: child)),
+      CLPalette palette, String label, VoidCallback? onTap, Widget child,
+      {required bool active, GlobalKey<TooltipState>? tooltipKey}) {
+    final color = active ? palette.green : palette.gold;
+    return Material(
+      color: palette.surface,
+      elevation: 2,
+      borderRadius: BorderRadius.circular(10),
+      clipBehavior: Clip.antiAlias,
+      child: Tooltip(
+        key: tooltipKey,
+        message: label,
+        preferBelow: true,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox.square(
+            dimension: 44,
+            child: Center(
+              child: IconTheme.merge(
+                data: IconThemeData(color: color),
+                child: DefaultTextStyle.merge(
+                  style: TextStyle(color: color, fontWeight: FontWeight.w700),
+                  child: child,
+                ),
+              ),
+            ),
           ),
         ),
-      );
+      ),
+    );
+  }
 }
