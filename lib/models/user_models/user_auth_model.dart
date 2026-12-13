@@ -59,6 +59,8 @@ class UserAccount {
   /// the JWT payload itself. No entity-switcher UI consumes this yet; it's
   /// stored now so the shape doesn't need re-migrating later.
   final List<String> allowedModules;
+  bool get canAccessMobileMap =>
+      allowedModules.contains('map.feed.mobile.access');
   final ActiveEntity? activeEntity;
   final String? personalEntityId;
 

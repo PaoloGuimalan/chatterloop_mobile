@@ -12,6 +12,7 @@ import 'package:chatterloop_app/models/user_models/realm_approval_model.dart';
 import 'package:chatterloop_app/core/auth/auth_controller.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
+import 'package:chatterloop_app/core/configs/mobile_map_feed.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/ui/system_update_controller.dart';
 import 'package:chatterloop_app/models/call_models/incoming_call_alert_model.dart';
@@ -67,6 +68,7 @@ import 'package:chatterloop_app/views/settings/map_feed_view.dart';
 import 'package:chatterloop_app/views/settings/device_sessions_view.dart';
 import 'package:chatterloop_app/views/settings/personal_information_view.dart';
 import 'package:chatterloop_app/views/settings/settings_view.dart';
+import 'package:chatterloop_app/views/map_feed/map_feed_view.dart';
 import 'package:chatterloop_app/views/shell/authenticated_shell.dart';
 import 'package:chatterloop_app/views/shell/home_tab_scaffold.dart';
 import 'package:chatterloop_app/views/user/user_menu_view.dart';
@@ -403,6 +405,16 @@ GoRouter buildAppRouter(
                 GoRoute(
                     path: '/user',
                     pageBuilder: (c, s) => _clPage(s, const UserMenuView()))
+              ]),
+              StatefulShellBranch(routes: [
+                GoRoute(
+                  path: '/map',
+                  redirect: (c, s) => supportsMobileMapFeed &&
+                          appStore.state.userAuth.user.canAccessMobileMap
+                      ? null
+                      : '/newsfeed',
+                  pageBuilder: (c, s) => _clPage(s, const MapFeedView()),
+                ),
               ]),
               // No profile branch. Your own profile is not a tab: it pushes
               // /user/<your username> like any other, so one screen renders

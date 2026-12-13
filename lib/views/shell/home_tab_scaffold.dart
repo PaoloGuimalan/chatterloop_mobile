@@ -8,6 +8,7 @@
 
 import 'package:chatterloop_app/core/design/theme_provider.dart';
 import 'package:chatterloop_app/core/auth/logout_user.dart';
+import 'package:chatterloop_app/core/configs/mobile_map_feed.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/notifications/push_notification_service.dart';
@@ -49,8 +50,13 @@ const List<String> _tabTitles = [
   "Contacts",
   "Servers",
   "Explore",
-  "Your account"
+  "Your account",
+  "Map",
 ];
+
+// Appended in the router to preserve the existing branch indices. The bar
+// positions Map next to Messages independently of branch registration order.
+const mobileMapBranchIndex = 6;
 
 /// The shell header's title: a tab's name, or on the home tab the wordmark.
 class _HeaderTitle extends StatelessWidget {
@@ -380,6 +386,18 @@ class _HomeTabScaffoldState extends State<HomeTabScaffold> {
                             widget.navigationShell.currentIndex == 1,
                             unreadTotal,
                             () => widget.navigationShell.goBranch(1)),
+                        if (supportsMobileMapFeed &&
+                            state.userAuth.user.canAccessMobileMap)
+                          Tooltip(
+                            message: 'Map',
+                            child: _navButton(
+                              Icons.map,
+                              widget.navigationShell.currentIndex ==
+                                  mobileMapBranchIndex,
+                              () => widget.navigationShell
+                                  .goBranch(mobileMapBranchIndex),
+                            ),
+                          ),
                         _navButton(
                             Icons.contacts,
                             widget.navigationShell.currentIndex == 2,
