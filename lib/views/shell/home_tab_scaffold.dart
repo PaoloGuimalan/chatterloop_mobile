@@ -244,6 +244,8 @@ class _HomeTabScaffoldState extends State<HomeTabScaffold> {
             })>(
         distinct: true,
         builder: (context, state) {
+          final isMapTab =
+              widget.navigationShell.currentIndex == mobileMapBranchIndex;
           int unreadTotal = state.messages.isEmpty
               ? 0
               : state.messages.map((m) => m.unread).reduce((a, b) => a + b);
@@ -266,92 +268,94 @@ class _HomeTabScaffoldState extends State<HomeTabScaffold> {
             backgroundColor: p.bg,
             body: Column(
               children: [
-                Container(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 10, 12),
-                  decoration: BoxDecoration(
-                      color: p.surface,
-                      border: Border(bottom: BorderSide(color: p.border))),
-                  child: SafeArea(
-                    bottom: false,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        // Same size AND weight as appBarTheme.titleTextStyle -
-                        // this header and a pushed screen's AppBar have to read
-                        // as one thing. Except the home tab's WORDMARK, set
-                        // the way webapp sets "Chatterloop" everywhere: Inter
-                        // ExtraBold, tracked in by 2% of its size.
-                        _HeaderTitle(
-                            text:
-                                _tabTitles[widget.navigationShell.currentIndex],
-                            wordmark: widget.navigationShell.currentIndex == 0),
-                        Row(
-                          children: [
-                            // Explore left the bottom bar to make room for the
-                            // newsfeed, so it lives here - a destination you
-                            // GO to rather than a place you dwell, which is
-                            // what the other header actions are too.
-                            CLIconBtn(
-                              icon: Icons.search,
-                              tooltip: "Explore",
-                              // Branch 4. Explore moved from 3 to 4 when the
-                              // Servers tab was inserted after Contacts -
-                              // these are LIST POSITIONS in app_router, not
-                              // stable ids, so adding a branch renumbers every
-                              // one after it.
-                              onPressed: () =>
-                                  widget.navigationShell.goBranch(4),
-                            ),
-                            CLIconBtn(
-                              icon: Theme.of(context).brightness ==
-                                      Brightness.dark
-                                  ? Icons.light_mode
-                                  : Icons.dark_mode,
-                              tooltip: "Toggle theme",
-                              onPressed: () => ThemeScope.of(context).toggle(),
-                            ),
-                            _badgeIconButton(
-                              icon: Icons.notifications,
-                              count: state.notificationsstate.totalunread,
-                              onPressed: () => context.push('/notifications'),
-                            ),
-                            const SizedBox(width: 4),
-                            // The avatar opens the account widget; profile is its first row.
-                            InkWell(
-                              key: _avatarButtonKey,
-                              onTap: () => showUserMenuPopover(context,
-                                  anchorKey: _avatarButtonKey,
-                                  onOpenProfile: () =>
-                                      _openOwnProfile(state.userAuth.user),
-                                  onLogout: () => logoutUser(context)),
-                              borderRadius: BorderRadius.circular(CLRadii.pill),
-                              child: CLAvatar(
-                                id: state.userAuth.user.activeAvatarSeed,
-                                entityId: state.userAuth.user.entityId,
-                                name: state.userAuth.user.activeDisplayName,
-                                src: state.userAuth.user.activeAvatarSrc,
-                                size: 34,
+                if (!isMapTab)
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 10, 12),
+                    decoration: BoxDecoration(
+                        color: p.surface,
+                        border: Border(bottom: BorderSide(color: p.border))),
+                    child: SafeArea(
+                      bottom: false,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          // Same size AND weight as appBarTheme.titleTextStyle -
+                          // this header and a pushed screen's AppBar have to read
+                          // as one thing. Except the home tab's WORDMARK, set
+                          // the way webapp sets "Chatterloop" everywhere: Inter
+                          // ExtraBold, tracked in by 2% of its size.
+                          _HeaderTitle(
+                              text: _tabTitles[
+                                  widget.navigationShell.currentIndex],
+                              wordmark:
+                                  widget.navigationShell.currentIndex == 0),
+                          Row(
+                            children: [
+                              // Explore left the bottom bar to make room for the
+                              // newsfeed, so it lives here - a destination you
+                              // GO to rather than a place you dwell, which is
+                              // what the other header actions are too.
+                              CLIconBtn(
+                                icon: Icons.search,
+                                tooltip: "Explore",
+                                // Branch 4. Explore moved from 3 to 4 when the
+                                // Servers tab was inserted after Contacts -
+                                // these are LIST POSITIONS in app_router, not
+                                // stable ids, so adding a branch renumbers every
+                                // one after it.
+                                onPressed: () =>
+                                    widget.navigationShell.goBranch(4),
                               ),
-                            ),
-                          ],
-                        ),
-                      ],
+                              CLIconBtn(
+                                icon: Theme.of(context).brightness ==
+                                        Brightness.dark
+                                    ? Icons.light_mode
+                                    : Icons.dark_mode,
+                                tooltip: "Toggle theme",
+                                onPressed: () =>
+                                    ThemeScope.of(context).toggle(),
+                              ),
+                              _badgeIconButton(
+                                icon: Icons.notifications,
+                                count: state.notificationsstate.totalunread,
+                                onPressed: () => context.push('/notifications'),
+                              ),
+                              const SizedBox(width: 4),
+                              // The avatar opens the account widget; profile is its first row.
+                              InkWell(
+                                key: _avatarButtonKey,
+                                onTap: () => showUserMenuPopover(context,
+                                    anchorKey: _avatarButtonKey,
+                                    onOpenProfile: () =>
+                                        _openOwnProfile(state.userAuth.user),
+                                    onLogout: () => logoutUser(context)),
+                                borderRadius:
+                                    BorderRadius.circular(CLRadii.pill),
+                                child: CLAvatar(
+                                  id: state.userAuth.user.activeAvatarSeed,
+                                  entityId: state.userAuth.user.entityId,
+                                  name: state.userAuth.user.activeDisplayName,
+                                  src: state.userAuth.user.activeAvatarSrc,
+                                  size: 34,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
                 Expanded(
                   child: AnimatedSlide(
                     offset: _tabSlide,
                     duration: _tabSlideDur,
                     curve: Curves.easeOutCubic,
-                    // The sides kept clear too, as the header and the nav bar
-                    // above and below already are: in landscape the camera
-                    // cutout (or a 3-button nav bar) sits on one side, and
-                    // the tabs ran under it. It also takes that inset out of
-                    // what the tabs see, so a sideways list inside no longer
-                    // adds it as a gap of its own (the Moments strip did).
+                    // The map draws under the system bars and cutout. Other
+                    // tabs keep clear of the sides in landscape.
                     child: SafeArea(
                       top: false,
+                      left: !isMapTab,
+                      right: !isMapTab,
                       bottom: false,
                       child: widget.navigationShell,
                     ),

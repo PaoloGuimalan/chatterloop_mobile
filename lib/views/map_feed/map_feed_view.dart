@@ -1,8 +1,9 @@
 import 'dart:async';
+import 'dart:math' show Point;
 
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
-import 'package:chatterloop_app/core/ui/cl_alerts.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
@@ -25,6 +26,7 @@ class _MapFeedViewState extends State<MapFeedView> {
   );
 
   final _styles = <Brightness, String>{};
+  final _dimensionTooltip = GlobalKey<TooltipState>();
   MapLibreMapController? _map;
   Brightness? _requestedBrightness;
   String? _style;
@@ -121,9 +123,11 @@ class _MapFeedViewState extends State<MapFeedView> {
       setState(() => _is3D = enable);
       if (enable && !_hasShown3DGestureHint) {
         _hasShown3DGestureHint = true;
-        CLAlerts.info(
-          'Drag up or down with two fingers to tilt. Twist to rotate.',
-        );
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _is3D) {
+            _dimensionTooltip.currentState?.ensureTooltipVisible();
+          }
+        });
       }
     } on PlatformException {
       // A native map update can fail while the view is closing.
@@ -146,6 +150,7 @@ class _MapFeedViewState extends State<MapFeedView> {
   Widget build(BuildContext context) {
     final palette = cl(context);
     final style = _style;
+    final safeInsets = MediaQuery.paddingOf(context);
     return ColoredBox(
       color: palette.bg,
       child: Stack(
@@ -160,6 +165,10 @@ class _MapFeedViewState extends State<MapFeedView> {
               myLocationEnabled: false,
               compassEnabled: false,
               tiltGesturesEnabled: _is3D,
+              attributionButtonMargins:
+                  defaultTargetPlatform == TargetPlatform.android
+                      ? Point(8 + safeInsets.right, 8)
+                      : null,
             ),
           if (_styleFailed)
             Center(
@@ -187,15 +196,20 @@ class _MapFeedViewState extends State<MapFeedView> {
             const Center(child: CircularProgressIndicator.adaptive()),
           if (style != null)
             Positioned(
-              top: 12,
-              right: 12,
+              top: safeInsets.top + 12,
+              right: safeInsets.right + 12,
               child: Material(
                 color: palette.surface,
                 elevation: 2,
                 borderRadius: BorderRadius.circular(10),
                 clipBehavior: Clip.antiAlias,
                 child: Tooltip(
-                  message: _is3D ? 'Switch to 2D map' : 'Switch to 3D map',
+                  key: _dimensionTooltip,
+                  message: _is3D
+                      ? 'Switch to 2D map\n'
+                          'Drag up or down with two fingers to tilt. Twist to rotate.'
+                      : 'Switch to 3D map',
+                  preferBelow: true,
                   child: InkWell(
                     onTap: _styleReady && !_changingDimension && !_styleFailed
                         ? _toggleDimension
@@ -204,7 +218,7 @@ class _MapFeedViewState extends State<MapFeedView> {
                       dimension: 44,
                       child: Center(
                         child: Text(
-                          _is3D ? '2D' : '3D',
+                          _is3D ? '3D' : '2D',
                           style: TextStyle(
                             color: _is3D ? palette.brand : palette.text,
                             fontWeight: FontWeight.w700,
