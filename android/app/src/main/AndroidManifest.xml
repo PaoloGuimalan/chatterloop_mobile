@@ -92,6 +92,8 @@
         </service>
     </application>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <!-- record's AudioRecorder needs this to capture voice messages. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- Video calling (M7) - flutter_webrtc requests this itself at

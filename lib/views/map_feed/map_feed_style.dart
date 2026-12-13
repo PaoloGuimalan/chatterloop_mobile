@@ -10,6 +10,27 @@ const _mapTilerClientKey = String.fromEnvironment(
   defaultValue: 'AqtwgEiGiqzjVxuM07x4',
 );
 const mapFeedBuildingsLayer = 'chatterloop-3d-buildings';
+const mapFeedLocationSource = 'chatterloop-current-location';
+
+Map<String, dynamic> mapFeedLocationData({
+  double? latitude,
+  double? longitude,
+  bool following = false,
+}) =>
+    {
+      'type': 'FeatureCollection',
+      'features': [
+        if (latitude != null && longitude != null)
+          {
+            'type': 'Feature',
+            'geometry': {
+              'type': 'Point',
+              'coordinates': [longitude, latitude]
+            },
+            'properties': {'color': following ? '#20bd7c' : '#e69500'},
+          },
+      ],
+    };
 
 Future<String> loadMapFeedStyle(Brightness brightness) async {
   final dark = brightness == Brightness.dark;
@@ -77,6 +98,22 @@ Future<String> loadMapFeedStyle(Brightness brightness) async {
         ['get', 'render_height'],
       ],
       'fill-extrusion-base': ['get', 'render_min_height'],
+    },
+  });
+  sources[mapFeedLocationSource] = {
+    'type': 'geojson',
+    'data': mapFeedLocationData()
+  };
+  layers.add({
+    'id': mapFeedLocationSource,
+    'source': mapFeedLocationSource,
+    'type': 'circle',
+    'paint': {
+      'circle-radius': 8,
+      'circle-color': ['get', 'color'],
+      'circle-stroke-width': 2,
+      'circle-stroke-color': dark ? '#0b0e14' : '#ffffff',
+      'circle-opacity': 0.9,
     },
   });
   return jsonEncode(style);

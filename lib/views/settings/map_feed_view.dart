@@ -1,10 +1,6 @@
-// Map Feed Access settings section - mobile counterpart of webapp's
-// MapFeedSettings.tsx. Two local toggles: "Enable location", and (only when
-// that's on) "Share location". Persisted client-side per account, matching
-// the webapp (there's no server endpoint for these).
-
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
+import 'package:chatterloop_app/core/location/device_location.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/utils/map_feed_prefs.dart';
 import 'package:flutter/material.dart';
@@ -18,7 +14,6 @@ class MapFeedSettingsScreen extends StatefulWidget {
 
 class _MapFeedSettingsScreenState extends State<MapFeedSettingsScreen> {
   late final String _entityId;
-  bool _enableLocation = false;
   bool _shareLocation = false;
   bool _loaded = false;
 
@@ -30,18 +25,12 @@ class _MapFeedSettingsScreenState extends State<MapFeedSettingsScreen> {
   }
 
   Future<void> _load() async {
-    final (enable, share) = await MapFeedPrefs.read(_entityId);
+    final share = await MapFeedPrefs.readShare(_entityId);
     if (!mounted) return;
     setState(() {
-      _enableLocation = enable;
       _shareLocation = share;
       _loaded = true;
     });
-  }
-
-  Future<void> _setEnable(bool v) async {
-    setState(() => _enableLocation = v);
-    await MapFeedPrefs.setEnable(_entityId, v);
   }
 
   Future<void> _setShare(bool v) async {
@@ -52,6 +41,9 @@ class _MapFeedSettingsScreenState extends State<MapFeedSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final p = cl(context);
+    final location = DeviceLocationScope.maybeOf(context);
+    final enabled = location?.enabled ?? false;
+    final checking = location?.busy ?? false;
     return CLScreen(
       backgroundColor: p.bg,
       appBar: AppBar(title: const Text('Map Feed Access')),
@@ -65,13 +57,17 @@ class _MapFeedSettingsScreenState extends State<MapFeedSettingsScreen> {
                   _toggleSection(
                     p,
                     title: 'Enable location',
-                    desc: 'Let the app use your location.',
-                    value: _enableLocation,
+                    desc:
+                        'Let Chatterloop use your location while the app is open.',
+                    value: enabled,
                     onLabel: 'Enabled',
-                    offLabel: 'Disabled',
-                    onChanged: _setEnable,
+                    offLabel: checking ? 'Checking…' : 'Disabled',
+                    onChanged:
+                        location != null && location.supported && !checking
+                            ? location.setEnabled
+                            : null,
                   ),
-                  if (_enableLocation) ...[
+                  if (enabled) ...[
                     const SizedBox(height: 26),
                     _toggleSection(
                       p,
@@ -97,7 +93,7 @@ class _MapFeedSettingsScreenState extends State<MapFeedSettingsScreen> {
     required bool value,
     required String onLabel,
     required String offLabel,
-    required ValueChanged<bool> onChanged,
+    required ValueChanged<bool>? onChanged,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

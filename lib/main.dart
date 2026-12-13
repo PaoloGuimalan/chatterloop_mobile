@@ -6,6 +6,7 @@ import 'package:chatterloop_app/core/requests/entity_api.dart';
 import 'package:chatterloop_app/core/auth/auth_controller.dart';
 import 'package:chatterloop_app/core/design/theme_provider.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
+import 'package:chatterloop_app/core/location/device_location.dart';
 import 'package:chatterloop_app/core/redux/state.dart';
 import 'package:chatterloop_app/core/utils/app_messenger.dart';
 import 'package:chatterloop_app/core/utils/gallery_picker.dart';
@@ -129,6 +130,8 @@ class _MyAppState extends State<MyApp> {
   final _updateController = SystemUpdateController();
   late final GoRouter _router;
   final ThemeController _themeController = ThemeController();
+  final _location = DeviceLocationController();
+  late final StreamSubscription<AppState> _locationAccountChanges;
 
   @override
   void initState() {
@@ -156,6 +159,8 @@ class _MyAppState extends State<MyApp> {
     // from AppBarTheme.systemOverlayStyle; see clSystemOverlayStyle.
     _authController = AuthController(appStore);
     _router = buildAppRouter(_authController, _updateController);
+    _updateLocationAccount(appStore.state);
+    _locationAccountChanges = appStore.onChange.listen(_updateLocationAccount);
     realmAccessRecovery.readToken = ApiClient.instance.readToken;
     realmAccessRecovery.switchBack =
         (token) => EntityApi().switchBackRequest(expectedToken: token);
@@ -180,8 +185,17 @@ class _MyAppState extends State<MyApp> {
     _themeController.load();
   }
 
+  void _updateLocationAccount(AppState state) {
+    final auth = state.userAuth;
+    _location.setAccount(auth.auth == true
+        ? (auth.user.personalEntityId ?? auth.user.id)
+        : null);
+  }
+
   @override
   void dispose() {
+    unawaited(_locationAccountChanges.cancel());
+    _location.dispose();
     _router.dispose();
     _authController.dispose();
     _updateController.dispose();
@@ -228,15 +242,18 @@ class _MyAppState extends State<MyApp> {
                 //
                 // The Actions override reaches every text field in the app,
                 // dialogs and sheets included - see _UnfocusOnTapOutside.
-                builder: (context, child) => Actions(
-                  actions: <Type, Action<Intent>>{
-                    EditableTextTapOutsideIntent: _UnfocusOnTapOutside(),
-                  },
-                  child: SystemUpdateHost(
-                    controller: _updateController,
-                    child: CLAlertHost(
-                      child: CallOverlayHost(
-                        child: child ?? const SizedBox.shrink(),
+                builder: (context, child) => DeviceLocationScope(
+                  notifier: _location,
+                  child: Actions(
+                    actions: <Type, Action<Intent>>{
+                      EditableTextTapOutsideIntent: _UnfocusOnTapOutside(),
+                    },
+                    child: SystemUpdateHost(
+                      controller: _updateController,
+                      child: CLAlertHost(
+                        child: CallOverlayHost(
+                          child: child ?? const SizedBox.shrink(),
+                        ),
                       ),
                     ),
                   ),
