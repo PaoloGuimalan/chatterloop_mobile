@@ -131,7 +131,6 @@ class _MapFeedViewState extends State<MapFeedView> {
   void _onPositionChanged() {
     if (!mounted) return;
     if (_position == null) _locationOnScreen.value = null;
-    setState(() {});
     unawaited(_updatePosition());
   }
 
@@ -408,9 +407,7 @@ class _MapFeedViewState extends State<MapFeedView> {
         ),
       _ => ('Enable location', Icons.location_off),
     };
-    final position = _position;
     final followLocked = _followLocked;
-    final showLocationCards = _styleReady && position != null;
     return ColoredBox(
       color: palette.bg,
       child: Stack(
@@ -432,7 +429,7 @@ class _MapFeedViewState extends State<MapFeedView> {
               rotateGesturesEnabled: !followLocked && !_changingDimension,
               scrollGesturesEnabled: !followLocked && !_changingDimension,
               zoomGesturesEnabled: !followLocked && !_changingDimension,
-              trackCameraPosition: position != null,
+              trackCameraPosition: locationEnabled,
               onCameraMove: (_) => _projectPosition(),
               onCameraIdle: _projectPosition,
               attributionButtonMargins:
@@ -440,15 +437,22 @@ class _MapFeedViewState extends State<MapFeedView> {
                       ? Point(8 + safeInsets.right, 8)
                       : null,
             ),
-          Positioned.fill(
-            child: MapFeedLocationOverlays(
-              point: _locationOnScreen,
-              user: appStore.state.userAuth.user,
-              speedKmh: _locationSpeed(position),
-              showProfile: showLocationCards && _showProfile,
-              showSpeed: showLocationCards && _showSpeed,
+          if (location != null)
+            Positioned.fill(
+              child: ValueListenableBuilder<Position?>(
+                valueListenable: location.position,
+                builder: (context, position, _) {
+                  final showCards = _styleReady && position != null;
+                  return MapFeedLocationOverlays(
+                    point: _locationOnScreen,
+                    user: appStore.state.userAuth.user,
+                    speedKmh: _locationSpeed(position),
+                    showProfile: showCards && _showProfile,
+                    showSpeed: showCards && _showSpeed,
+                  );
+                },
+              ),
             ),
-          ),
           if (_styleFailed)
             Center(
               child: Material(

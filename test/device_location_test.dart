@@ -121,11 +121,14 @@ void main() {
     expect(platform.positions.hasListener, isFalse);
   });
 
-  test('following uses web speed thresholds in km/h', () {
+  test('follow zoom changes gradually and keeps road detail at highway speed',
+      () {
     expect(mapFeedSpeedKmh(-1), isNull);
     expect(mapFeedSpeedKmh(10), 36);
-    expect([null, 0.0, 5.0, 15.0, 40.0, 80.0].map(mapFeedFollowZoom),
-        [17.0, 18.0, 17.0, 16.0, 15.0, 14.0]);
+    expect([null, 0.0, 5.0, 25.0, 100.0, 105.0, 150.0].map(mapFeedFollowZoom),
+        [17.0, 18.0, 18.0, 17.75, 16.8125, 16.75, 16.75]);
+    expect(
+        mapFeedFollowZoom(24) - mapFeedFollowZoom(26), closeTo(0.025, 0.001));
   });
 
   test('background session survives Home and the notification stops it',
@@ -396,6 +399,110 @@ void main() {
           [true, false, true, true]);
       await tester.pumpWidget(const SizedBox.shrink());
       expect(screenWakeCalls, [true, false]);
+    },
+        () => MockClient((_) async =>
+            http.Response('{"version":8,"sources":{},"layers":[]}', 200)));
+  }, variant: const TargetPlatformVariant({TargetPlatform.android}));
+
+  testWidgets(
+      'GPS fixes update the cards and follow camera without rebuilding the map',
+      (tester) async {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(420, 700);
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({'map_feed_enable_tester': true});
+    final previousLocationPlatform = GeolocatorPlatform.instance;
+    final previousMapPlatform = MapLibrePlatform.createInstance;
+    final platform = _LocationPlatform()
+      ..permission = LocationPermission.whileInUse;
+    GeolocatorPlatform.instance = platform;
+    MapLibrePlatform.createInstance = _MapPlatform.new;
+    final calls = <MethodCall>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/maplibre_gl_0'),
+      (call) async {
+        calls.add(call);
+        return call.method == 'map#toScreenLocation'
+            ? {'x': 180, 'y': 200}
+            : null;
+      },
+    );
+    final location = DeviceLocationController()..setAccount('tester');
+    final theme = ThemeController();
+    addTearDown(() {
+      location.dispose();
+      theme.dispose();
+      unawaited(platform.positions.close());
+      unawaited(platform.services.close());
+      GeolocatorPlatform.instance = previousLocationPlatform;
+      MapLibrePlatform.createInstance = previousMapPlatform;
+    });
+
+    await http.runWithClient(() async {
+      await tester.pumpWidget(ThemeScope(
+        notifier: theme,
+        child: DeviceLocationScope(
+          notifier: location,
+          child: MaterialApp(
+            theme: buildCLTheme(Brightness.light),
+            home: const MapFeedView(),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final mapFinder = find.byType(MapLibreMap);
+      tester.widget<MapLibreMap>(mapFinder).onStyleLoadedCallback!();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('2D'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Show speed'));
+      await tester.pumpAndSettle();
+      final mapBeforeFixes = tester.widget<MapLibreMap>(mapFinder);
+      calls.clear();
+
+      for (final (speed, longitude, heading, zoom) in [
+        (25, 120.9842, 42.0, 17.75),
+        (110, 120.9852, 51.0, 16.75),
+      ]) {
+        const latitude = 14.5995;
+        platform.positions.add(Position(
+          latitude: latitude,
+          longitude: longitude,
+          timestamp: DateTime.now(),
+          accuracy: 6,
+          altitude: 0,
+          altitudeAccuracy: 0,
+          heading: heading,
+          headingAccuracy: 2,
+          hasHeading: true,
+          speed: speed / 3.6,
+          speedAccuracy: 1,
+          hasSpeed: true,
+        ));
+        await tester.pumpAndSettle();
+        expect(tester.widget<MapLibreMap>(mapFinder), same(mapBeforeFixes));
+        expect(find.text('$speed km/h'), findsOneWidget);
+        final marker =
+            calls.lastWhere((call) => call.method == 'source#setGeoJson');
+        expect(
+            jsonDecode(marker.arguments['geojson']),
+            mapFeedLocationData(
+                latitude: latitude, longitude: longitude, following: true));
+        final camera =
+            calls.lastWhere((call) => call.method == 'camera#animate');
+        expect(camera.arguments['cameraUpdate'], [
+          'newCameraPosition',
+          {
+            'target': LatLng(latitude, longitude).toJson(),
+            'bearing': heading,
+            'tilt': 45.0,
+            'zoom': zoom,
+          }
+        ]);
+      }
+
+      await tester.pumpWidget(const SizedBox.shrink());
     },
         () => MockClient((_) async =>
             http.Response('{"version":8,"sources":{},"layers":[]}', 200)));
