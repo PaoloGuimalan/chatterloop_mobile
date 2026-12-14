@@ -215,8 +215,7 @@ void main() {
         const EdgeInsets.only(right: 78, bottom: 66));
   });
 
-  testWidgets(
-      'map tab bar slides over a fixed viewport and theme stays reachable',
+  testWidgets('map tab bar starts visible and slides over a fixed viewport',
       (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(280, 300);
@@ -309,16 +308,17 @@ void main() {
       final mapView = tester.widget<MapLibreMap>(map);
       final viewport = tester.getRect(map);
       final home = find.byIcon(Icons.home).hitTestable();
-      expect(home, findsNothing);
-      await tester.tap(find.byTooltip('Show tabs'));
-      await tester.pumpAndSettle();
-      expect(tester.getRect(map), viewport);
-      expect(tester.widget<MapLibreMap>(map), same(mapView));
+      expect(home, findsOneWidget);
       await tester.tap(home);
       expect(homeTaps, 1);
       await tester.tap(find.byTooltip('Hide tabs'));
       await tester.pumpAndSettle();
       expect(home, findsNothing);
+      expect(tester.getRect(map), viewport);
+      expect(tester.widget<MapLibreMap>(map), same(mapView));
+      await tester.tap(find.byTooltip('Show tabs'));
+      await tester.pumpAndSettle();
+      expect(home, findsOneWidget);
       expect(tester.getRect(map), viewport);
       expect(tester.widget<MapLibreMap>(map), same(mapView));
       final building = (jsonDecode(mapView.styleString)['layers'] as List)

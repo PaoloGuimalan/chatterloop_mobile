@@ -18,7 +18,7 @@ class MapFeedTabBar extends StatefulWidget {
 }
 
 class _MapFeedTabBarState extends State<MapFeedTabBar> {
-  bool _expanded = false;
+  bool _expanded = true;
 
   @override
   Widget build(BuildContext context) {
