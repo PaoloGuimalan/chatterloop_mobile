@@ -132,10 +132,6 @@ Future<String> loadMapFeedStyle(
     applyViceCityStyle(
       style,
       brightness: brightness,
-      satelliteUrl: Uri.https(
-          'api.maptiler.com',
-          '/tiles/satellite-v2/tiles.json',
-          {'key': _mapTilerClientKey}).toString(),
       buildingsLayer: mapFeedBuildingsLayer,
     );
   }

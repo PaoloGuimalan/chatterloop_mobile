@@ -423,18 +423,24 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.state<ScrollableState>(scroller).position.pixels,
           greaterThan(0));
-      expect(tester.getCenter(portraitTheme), landscapeTheme);
+      final scrolledTheme = tester.getCenter(portraitTheme);
+      expect(scrolledTheme.dy, landscapeTheme.dy);
+      expect(scrolledTheme.dx, lessThan(landscapeTheme.dx));
       final landscapeViewport = tester.getRect(map);
       await tester.tap(find.byTooltip('Hide tabs'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.getCenter(portraitTheme), scrolledTheme);
+      expect(infoInset(), closeTo(8 + MapFeedTabBar.barHeight / 2, .01));
       await tester.pumpAndSettle();
-      expect(tester.getRect(portraitTheme).bottom, 240 - 40);
-      expect(tester.getCenter(portraitTheme).dx, landscapeTheme.dx);
+      expect(tester.getCenter(portraitTheme), scrolledTheme);
       expect(infoInset(), 8);
       expect(tester.getRect(map), landscapeViewport);
       expect(tester.state(map), same(mapState));
       await tester.tap(find.byTooltip('Show tabs'));
       await tester.pumpAndSettle();
-      expect(tester.getCenter(portraitTheme), landscapeTheme);
+      expect(tester.getCenter(portraitTheme), scrolledTheme);
+      expect(infoInset(), 8 + MapFeedTabBar.barHeight);
 
       tester.state<ScrollableState>(scroller).position.jumpTo(0);
       await tester.pumpAndSettle();

@@ -18,7 +18,6 @@ const _day = (
   halo: '#e2e7e5',
   rail: '#647b86',
   light: ('#f8f4e9', .46),
-  raster: (.54, -.78, .33, .87, -.24),
 );
 
 const _night = (
@@ -39,28 +38,18 @@ const _night = (
   halo: '#243342',
   rail: '#4a6c84',
   light: ('#dee6fa', .36),
-  raster: (.48, -.61, .05, .43, -.12),
 );
 
 void applyViceCityStyle(
   Map<String, dynamic> style, {
   required Brightness brightness,
-  required String satelliteUrl,
   required String buildingsLayer,
 }) {
-  const satelliteSource = 'chatterloop-vice-city-satellite';
   final dark = brightness == Brightness.dark;
   final palette = dark ? _night : _day;
   final (lightColor, lightIntensity) = palette.light;
-  final (opacity, saturation, minimum, maximum, contrast) = palette.raster;
 
   style['name'] = dark ? 'Vice City Night' : 'Vice City Day';
-  style['sources'][satelliteSource] = {
-    'type': 'raster',
-    'url': satelliteUrl,
-    'tileSize': 512,
-    'attribution': '© MapTiler',
-  };
   style['light'] = {
     'anchor': 'viewport',
     'color': lightColor,
@@ -78,20 +67,6 @@ void applyViceCityStyle(
     switch (layer['id']) {
       case 'Background':
         paint['background-color'] = palette.land;
-        layers.add(layer);
-        layers.add({
-          'id': 'Satellite detail',
-          'type': 'raster',
-          'source': satelliteSource,
-          'paint': {
-            'raster-opacity': opacity,
-            'raster-saturation': saturation,
-            'raster-brightness-min': minimum,
-            'raster-brightness-max': maximum,
-            'raster-contrast': contrast,
-          },
-        });
-        continue;
       case 'Residential':
         paint.addAll({'fill-color': palette.suburb, 'fill-opacity': .28});
       case 'Glacier' || 'Forest' || 'Grass' || 'Wood':

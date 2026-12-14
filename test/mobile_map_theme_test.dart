@@ -63,7 +63,7 @@ void main() {
         find.descendant(of: selected, matching: find.text(name));
     expect(selectedName('Default'), findsOneWidget);
     expect(find.textContaining('original street map'), findsOneWidget);
-    expect(find.textContaining('satellite detail'), findsOneWidget);
+    expect(find.textContaining('high-contrast roads'), findsOneWidget);
     await tester.tap(find.text('Vice City'));
     await tester.pumpAndSettle();
     expect(selectedName('Vice City'), findsOneWidget);
@@ -89,11 +89,13 @@ void main() {
           for (final layer in vice['layers'] as List) layer['id']: layer,
         };
         expect(standard['name'], 'Original');
-        expect(standard['sources']['chatterloop-vice-city-satellite'], isNull);
         expect(vice['name'], dark ? 'Vice City Night' : 'Vice City Day');
         expect(layers['Background']['paint']['background-color'],
             dark ? '#283142' : '#a8b0ae');
-        expect(layers['Satellite detail']['type'], 'raster');
+        expect(layers.values.map((layer) => layer['type']),
+            isNot(contains('raster')));
+        expect((vice['sources'] as Map).values.map((source) => source['type']),
+            isNot(contains('raster')));
         expect(layers['Road casing']['paint']['line-width'][1],
             ['exponential', 2]);
         expect(layers[mapFeedBuildingsLayer]['layout']['visibility'], 'none');

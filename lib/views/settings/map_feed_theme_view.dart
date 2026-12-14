@@ -97,7 +97,7 @@ class _ThemeOption extends StatelessWidget {
         ),
       MapFeedTheme.viceCity => (
           Icons.location_city_outlined,
-          'A coastal palette with satellite detail and high-contrast roads.',
+          'A coastal palette with high-contrast roads and cool blue water.',
         ),
     };
     final radius = BorderRadius.circular(CLRadii.sm);

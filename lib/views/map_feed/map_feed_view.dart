@@ -637,9 +637,7 @@ class _MapFeedViewState extends State<MapFeedView>
             Positioned(
               top: safeInsets.top + _controlsMargin,
               left: landscape ? safeInsets.left + _controlsMargin : null,
-              right: landscape
-                  ? rightInset + _controlSize + _controlSpacing
-                  : rightInset,
+              right: rightInset,
               bottom: landscape
                   ? null
                   : themeButtonBottom + _controlSize + _controlSpacing,
@@ -721,22 +719,18 @@ class _MapFeedViewState extends State<MapFeedView>
                         }, const Icon(Icons.speed, size: 21),
                             active: _showSpeed),
                       ],
+                      if (landscape) themeButton,
                     ],
                   ),
                 ),
               ),
             ),
-          Positioned(
-            right: rightInset,
-            top: landscape ? safeInsets.top + _controlsMargin : null,
-            bottom: landscape ? safeInsets.bottom + 40 : themeButtonBottom,
-            child: landscape
-                ? Align(
-                    alignment: Alignment(1, 1 - 2 * tabBarProgress),
-                    child: themeButton,
-                  )
-                : themeButton,
-          ),
+          if (!landscape)
+            Positioned(
+              right: rightInset,
+              bottom: themeButtonBottom,
+              child: themeButton,
+            ),
         ],
       ),
     );
