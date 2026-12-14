@@ -57,8 +57,7 @@ class _MapFeedSettingsScreenState extends State<MapFeedSettingsScreen> {
                   _toggleSection(
                     p,
                     title: 'Enable location',
-                    desc:
-                        'Let Chatterloop use your location while the app is open.',
+                    desc: 'Show your current position and speed on Map Feed.',
                     value: enabled,
                     onLabel: 'Enabled',
                     offLabel: checking ? 'Checking…' : 'Disabled',
@@ -68,6 +67,18 @@ class _MapFeedSettingsScreenState extends State<MapFeedSettingsScreen> {
                             : null,
                   ),
                   if (enabled) ...[
+                    const SizedBox(height: 26),
+                    _toggleSection(
+                      p,
+                      title: 'Keep location active in background',
+                      desc:
+                          'Keep updating after you press Home or switch apps. This setting resets when you close the app. If notifications are allowed, tap Stop location in the notification to turn off location.',
+                      value: location?.backgroundEnabled ?? false,
+                      onLabel: 'Enabled',
+                      offLabel: 'Disabled',
+                      onChanged:
+                          checking ? null : location?.setBackgroundEnabled,
+                    ),
                     const SizedBox(height: 26),
                     _toggleSection(
                       p,

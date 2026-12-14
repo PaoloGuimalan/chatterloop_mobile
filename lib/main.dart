@@ -177,7 +177,11 @@ class _MyAppState extends State<MyApp> {
     // the token (sent via the fcm-token header) and sets up display/tap
     // handlers. The permission prompt is triggered later, from the logged-in
     // shell, not here.
-    PushNotificationService.instance.init();
+    PushNotificationService.instance.init(
+      onStopLocation: () {
+        if (_location.backgroundEnabled) unawaited(_location.setEnabled(false));
+      },
+    );
     // Carries a live call into the background: the ongoing-call
     // notification, picture-in-picture, and their Hang up / Mute buttons.
     CallBackground.instance.init();

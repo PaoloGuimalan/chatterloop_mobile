@@ -62,11 +62,12 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Chatterloop needs access to your camera for video calls.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Chatterloop uses your location to show your position and speed on Map Feed while you use the app.</string>
+	<string>Chatterloop uses your location to show your position and speed on Map Feed and can keep updating while the app is in the background if you turn that on.</string>
 	<!-- Keeps a call's audio running with the app in the background. -->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>location</string>
 	</array>
 </dict>
 </plist>

@@ -22,6 +22,7 @@
 import 'dart:convert';
 
 import 'package:chatterloop_app/core/calls/incoming_call_alerts.dart';
+import 'package:chatterloop_app/core/location/device_location.dart';
 import 'package:chatterloop_app/core/notifications/fcm_token_holder.dart';
 import 'package:chatterloop_app/core/notifications/notification_renderer.dart';
 import 'package:chatterloop_app/core/notifications/push_payload.dart';
@@ -51,11 +52,11 @@ class PushNotificationService with WidgetsBindingObserver {
   /// exists (so tap navigation can run). Idempotent. Does NOT prompt for
   /// permission - call [requestPermission] from a logged-in surface instead,
   /// so the one-shot Android dialog isn't burned on a cold first launch.
-  Future<void> init() async {
+  Future<void> init({required VoidCallback onStopLocation}) async {
     if (_initialized) return;
     _initialized = true;
 
-    await _initLocalNotifications();
+    await _initLocalNotifications(onStopLocation);
 
     // Cache the token now and keep it fresh. The interceptor reads
     // fcmTokenForHeader; jwtchecker persists it on the next authed request.
@@ -109,12 +110,34 @@ class PushNotificationService with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _initLocalNotifications() async {
+  Future<void> _initLocalNotifications(VoidCallback onStopLocation) async {
     await _local.initialize(
-      settings: const InitializationSettings(
-        android: AndroidInitializationSettings('@drawable/ic_stat_chatterloop'),
+      settings: InitializationSettings(
+        android: const AndroidInitializationSettings(
+            '@drawable/ic_stat_chatterloop'),
+        iOS: DarwinInitializationSettings(
+          requestAlertPermission: false,
+          requestBadgePermission: false,
+          requestSoundPermission: false,
+          notificationCategories: [
+            DarwinNotificationCategory(
+              DeviceLocationController.notificationCategory,
+              actions: [
+                DarwinNotificationAction.plain(
+                  DeviceLocationController.stopNotificationAction,
+                  'Stop location',
+                  options: {DarwinNotificationActionOption.foreground},
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
       onDidReceiveNotificationResponse: (resp) {
+        if (resp.actionId == DeviceLocationController.stopNotificationAction) {
+          onStopLocation();
+          return;
+        }
         final payload = resp.payload;
         if (payload != null && payload.isNotEmpty) {
           _navigateFromData(_decode(payload), actionId: resp.actionId);
@@ -125,6 +148,9 @@ class PushNotificationService with WidgetsBindingObserver {
       onDidReceiveBackgroundNotificationResponse:
           NotificationRenderer.onBackgroundAction,
     );
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      await _local.cancel(id: DeviceLocationController.notificationId);
+    }
 
     // Every channel up front, so they exist in system settings from first
     // launch rather than only appearing after the first notification of each

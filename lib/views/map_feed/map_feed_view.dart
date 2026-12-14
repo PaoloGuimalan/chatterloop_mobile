@@ -28,6 +28,8 @@ class _MapFeedViewState extends State<MapFeedView> {
   static const _controlSize = 44.0;
   static const _controlSpacing = 8.0;
   static const _controlsMargin = 12.0;
+  static const _cameraDuration = Duration(milliseconds: 450);
+  static const _display = MethodChannel('chatterloop/map_display');
   static const _initialCamera = CameraPosition(
     target: LatLng(14.5995, 120.9842),
     zoom: 16,
@@ -44,12 +46,15 @@ class _MapFeedViewState extends State<MapFeedView> {
   bool _showSpeed = false;
   MapLibreMapController? _map;
   EdgeInsets? _cameraInsets = EdgeInsets.zero;
+  Future<void>? _insetAnimation;
   EdgeInsets _followControlsInsets = EdgeInsets.zero;
   int _positionRequest = 0;
   Brightness? _requestedBrightness;
   String? _style;
   Timer? _clockTimer;
-  AppLifecycleListener? _clockLifecycle;
+  late final AppLifecycleListener _lifecycle;
+  bool _mapVisible = false;
+  bool _screenAwake = false;
   int _styleRequest = 0;
   bool _styleReady = false;
   bool _styleFailed = false;
@@ -60,14 +65,22 @@ class _MapFeedViewState extends State<MapFeedView> {
   @override
   void initState() {
     super.initState();
-    if (mapFeedThemeSource == MapFeedThemeSource.localTime) {
-      _clockLifecycle = AppLifecycleListener(onResume: _refreshClock);
-    }
+    _lifecycle = AppLifecycleListener(onStateChange: (state) {
+      _keepScreenOn(_mapVisible && state == AppLifecycleState.resumed);
+      if (state == AppLifecycleState.resumed &&
+          mapFeedThemeSource == MapFeedThemeSource.localTime) {
+        _refreshClock();
+      }
+    });
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _mapVisible = TickerMode.valuesOf(context).enabled &&
+        (ModalRoute.isCurrentOf(context) ?? true);
+    _keepScreenOn(_mapVisible &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
     _refreshClock();
     final controlsInsets =
         MediaQuery.orientationOf(context) == Orientation.landscape
@@ -93,6 +106,21 @@ class _MapFeedViewState extends State<MapFeedView> {
       _onPositionChanged();
     }
   }
+
+  void _keepScreenOn(bool value) {
+    if (_screenAwake == value ||
+        kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS)) {
+      return;
+    }
+    _screenAwake = value;
+    unawaited(_display
+        .invokeMethod<void>('keepScreenOn', value)
+        .onError<MissingPluginException>((error, stackTrace) {}));
+  }
+
+  bool get _reduceMotion => MediaQuery.disableAnimationsOf(context);
 
   Position? get _position => _location?.position.value;
   bool get _followLocked => _following && (_location?.enabled ?? false);
@@ -120,7 +148,12 @@ class _MapFeedViewState extends State<MapFeedView> {
             longitude: position?.longitude,
             following: _followLocked,
           ));
-      if (!mounted || !_styleReady || request != _positionRequest) return;
+      if (!mounted ||
+          !_styleReady ||
+          request != _positionRequest ||
+          _changingDimension) {
+        return;
+      }
       final insets = position != null && _followLocked
           ? mapFeedFollowInsets(
                   showProfile: _showProfile, showSpeed: _showSpeed) +
@@ -128,32 +161,50 @@ class _MapFeedViewState extends State<MapFeedView> {
           : EdgeInsets.zero;
       if (insets != _cameraInsets) {
         _cameraInsets = insets;
+        final animation = map.updateContentInsets(insets, !_reduceMotion);
+        _insetAnimation = animation;
         try {
-          await map.updateContentInsets(insets);
+          await animation;
         } on PlatformException {
           if (_cameraInsets == insets) _cameraInsets = null;
           rethrow;
+        } finally {
+          if (_insetAnimation == animation) _insetAnimation = null;
         }
-        if (!mounted || !_styleReady || request != _positionRequest) return;
+      } else {
+        await _insetAnimation;
       }
-      if (position != null && _followLocked && !_changingDimension) {
+      if (!mounted ||
+          !_styleReady ||
+          request != _positionRequest ||
+          _changingDimension) {
+        return;
+      }
+      if (position != null && _followLocked) {
         final heading = position.heading;
         final bearing = position.hasHeading && heading.isFinite && heading >= 0
             ? heading % 360
             : map.cameraPosition?.bearing ?? 0;
-        await map.animateCamera(
-          CameraUpdate.newCameraPosition(CameraPosition(
-            target: LatLng(position.latitude, position.longitude),
-            zoom: mapFeedFollowZoom(_locationSpeed(position)),
-            bearing: bearing,
-            tilt: _is3D ? _default3DTilt : 0,
-          )),
-          duration: const Duration(milliseconds: 450),
-        );
+        final camera = CameraUpdate.newCameraPosition(CameraPosition(
+          target: LatLng(position.latitude, position.longitude),
+          zoom: mapFeedFollowZoom(_locationSpeed(position)),
+          bearing: bearing,
+          tilt: _is3D ? _default3DTilt : 0,
+        ));
+        await _moveCamera(map, camera);
       }
       if (mounted) _projectPosition();
     } on PlatformException {
       // The platform view can be closing or replacing its current style.
+    }
+  }
+
+  Future<void> _moveCamera(
+      MapLibreMapController map, CameraUpdate update) async {
+    if (_reduceMotion) {
+      await map.moveCamera(update);
+    } else {
+      await map.animateCamera(update, duration: _cameraDuration);
     }
   }
 
@@ -177,10 +228,7 @@ class _MapFeedViewState extends State<MapFeedView> {
   Future<void> _readMapPosition() async {
     final map = _map;
     final position = _position;
-    if (map == null ||
-        position == null ||
-        !_styleReady ||
-        !(_showProfile || _showSpeed)) {
+    if (map == null || position == null || !_styleReady) {
       _locationOnScreen.value = null;
       return;
     }
@@ -256,7 +304,10 @@ class _MapFeedViewState extends State<MapFeedView> {
     final map = _map;
     if (!mounted || map == null || style != _style) return;
     try {
-      if (_is3D) await map.setLayerVisibility(mapFeedBuildingsLayer, true);
+      if (_is3D) {
+        await map.setLayerProperties(mapFeedBuildingsLayer,
+            const FillExtrusionLayerProperties(fillExtrusionOpacity: 1.0));
+      }
       if (mounted && style == _style) {
         setState(() => _styleReady = true);
         if (_position != null || _cameraInsets != EdgeInsets.zero) {
@@ -272,21 +323,31 @@ class _MapFeedViewState extends State<MapFeedView> {
     final map = _map;
     if (map == null || !_styleReady || _changingDimension) return;
     final enable = !_is3D;
-    setState(() => _changingDimension = true);
+    setState(() {
+      _changingDimension = true;
+      _is3D = enable;
+    });
     try {
-      await map.moveCamera(CameraUpdate.tiltTo(enable ? _default3DTilt : 0));
+      final camera = CameraUpdate.tiltTo(enable ? _default3DTilt : 0);
+      final movement = _moveCamera(map, camera);
+      await Future.wait<void>([
+        movement,
+        map.setLayerProperties(
+            mapFeedBuildingsLayer,
+            FillExtrusionLayerProperties(
+                fillExtrusionOpacity: enable ? 1.0 : 0.0)),
+      ]);
       if (!mounted) return;
-      await map.setLayerVisibility(mapFeedBuildingsLayer, enable);
-      if (!mounted) return;
-      setState(() => _is3D = enable);
       if (enable) _show3DGestureHint();
     } on PlatformException {
-      // A native map update can fail while the view is closing.
+      if (mounted) setState(() => _is3D = !enable);
     } finally {
       if (mounted) {
         setState(() => _changingDimension = false);
         _applyRequestedStyle();
-        if (_followLocked) _onPositionChanged();
+        if (_position != null || _cameraInsets != EdgeInsets.zero) {
+          _onPositionChanged();
+        }
       }
     }
   }
@@ -303,10 +364,11 @@ class _MapFeedViewState extends State<MapFeedView> {
 
   @override
   void dispose() {
+    _keepScreenOn(false);
     _location?.position.removeListener(_onPositionChanged);
     _locationOnScreen.dispose();
     _clockTimer?.cancel();
-    _clockLifecycle?.dispose();
+    _lifecycle.dispose();
     super.dispose();
   }
 
@@ -349,12 +411,12 @@ class _MapFeedViewState extends State<MapFeedView> {
               onStyleLoadedCallback: () => unawaited(_onStyleLoaded(style)),
               myLocationEnabled: false,
               compassEnabled: false,
-              tiltGesturesEnabled: _is3D && !followLocked,
-              rotateGesturesEnabled: !followLocked,
-              scrollGesturesEnabled: !followLocked,
-              zoomGesturesEnabled: !followLocked,
-              trackCameraPosition: followLocked ||
-                  (position != null && (_showProfile || _showSpeed)),
+              tiltGesturesEnabled:
+                  _is3D && !followLocked && !_changingDimension,
+              rotateGesturesEnabled: !followLocked && !_changingDimension,
+              scrollGesturesEnabled: !followLocked && !_changingDimension,
+              zoomGesturesEnabled: !followLocked && !_changingDimension,
+              trackCameraPosition: position != null,
               onCameraMove: (_) => _projectPosition(),
               onCameraIdle: _projectPosition,
               attributionButtonMargins:
@@ -499,6 +561,8 @@ class _MapFeedViewState extends State<MapFeedView> {
       CLPalette palette, String label, VoidCallback? onTap, Widget child,
       {required bool active, GlobalKey<TooltipState>? tooltipKey}) {
     final color = active ? palette.green : palette.gold;
+    final duration =
+        _reduceMotion ? Duration.zero : const Duration(milliseconds: 180);
     return Material(
       color: palette.surface,
       elevation: 2,
@@ -513,11 +577,26 @@ class _MapFeedViewState extends State<MapFeedView> {
           child: SizedBox.square(
             dimension: _controlSize,
             child: Center(
-              child: IconTheme.merge(
-                data: IconThemeData(color: color),
-                child: DefaultTextStyle.merge(
-                  style: TextStyle(color: color, fontWeight: FontWeight.w700),
-                  child: child,
+              child: TweenAnimationBuilder<Color?>(
+                tween: ColorTween(end: color),
+                duration: duration,
+                builder: (context, tint, content) => IconTheme.merge(
+                  data: IconThemeData(color: tint),
+                  child: DefaultTextStyle.merge(
+                    style: TextStyle(color: tint, fontWeight: FontWeight.w700),
+                    child: content!,
+                  ),
+                ),
+                child: AnimatedSwitcher(
+                  duration: duration,
+                  child: KeyedSubtree(
+                    key: ValueKey(switch (child) {
+                      Icon icon => icon.icon,
+                      Text text => text.data,
+                      _ => child.runtimeType,
+                    }),
+                    child: child,
+                  ),
                 ),
               ),
             ),

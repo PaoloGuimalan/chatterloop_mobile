@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:chatterloop_app/core/ui/cl_alerts.dart';
 import 'package:chatterloop_app/core/utils/map_feed_prefs.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:geolocator/geolocator.dart';
 
 enum _LocationBlock { servicesOff, denied, deniedForever, unavailable }
 
-/// Owns the authenticated app's foreground location stream. The saved value
+/// Owns the authenticated app's location stream. The saved value
 /// records consent. The native permission and service state determine access.
 class DeviceLocationController extends ChangeNotifier {
   DeviceLocationController() {
@@ -17,7 +19,11 @@ class DeviceLocationController extends ChangeNotifier {
     _foreground = state != AppLifecycleState.hidden &&
         state != AppLifecycleState.paused &&
         state != AppLifecycleState.detached;
-    _lifecycle = AppLifecycleListener(onResume: _resume, onHide: _pause);
+    _lifecycle = AppLifecycleListener(
+      onResume: _resume,
+      onHide: _pause,
+      onDetach: _detach,
+    );
     _serviceChanges = Geolocator.getServiceStatusStream().listen(
       (status) {
         if (status == ServiceStatus.disabled && _wanted) {
@@ -28,6 +34,12 @@ class DeviceLocationController extends ChangeNotifier {
     );
   }
 
+  static const notificationId = 54731;
+  static const notificationCategory = 'background_location';
+  static const stopNotificationAction = 'stop_location';
+  static const _androidBackground =
+      EventChannel('chatterloop/background_location');
+
   final bool supported = !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
@@ -37,6 +49,7 @@ class DeviceLocationController extends ChangeNotifier {
   AppLifecycleListener? _lifecycle;
   StreamSubscription<ServiceStatus>? _serviceChanges;
   StreamSubscription<Position>? _locationUpdates;
+  StreamSubscription<dynamic>? _androidBackgroundUpdates;
   Future<void> _stoppingUpdates = Future<void>.value();
   String? _account;
   _LocationBlock? _returningFromSettings;
@@ -45,9 +58,11 @@ class DeviceLocationController extends ChangeNotifier {
   bool _wanted = false;
   bool _enabled = false;
   bool _busy = false;
+  bool _backgroundEnabled = false;
 
   bool get enabled => _enabled;
   bool get busy => _busy;
+  bool get backgroundEnabled => _backgroundEnabled;
 
   void setAccount(String? account) {
     if (!supported || _account == account) return;
@@ -85,6 +100,20 @@ class DeviceLocationController extends ChangeNotifier {
     } else {
       await _disable(account);
     }
+  }
+
+  Future<void> setBackgroundEnabled(bool value) async {
+    if (!_foreground || !_enabled || _busy || value == _backgroundEnabled) {
+      return;
+    }
+    final request = ++_request;
+    _stopUpdates(clearPosition: false);
+    _setState(enabled: true, busy: true);
+    await _stoppingUpdates;
+    if (request != _request) return;
+    if (_foreground) _startUpdates(request, background: value);
+    _setState(
+        enabled: _foreground, busy: false, background: _foreground && value);
   }
 
   Future<void> _enable(String account, int request,
@@ -127,20 +156,72 @@ class DeviceLocationController extends ChangeNotifier {
     if (showFeedback && request == _request) _showBlocked(block);
   }
 
-  void _startUpdates(int request) {
+  void _startUpdates(int request, {bool background = false}) {
+    final android = defaultTargetPlatform == TargetPlatform.android;
+    if (background && android) {
+      _androidBackgroundUpdates =
+          _androidBackground.receiveBroadcastStream().listen(
+        (running) {
+          if (request != _request) return;
+          if (running == true && _locationUpdates == null) {
+            _watchPositions(request, android: true, background: true);
+          } else if (running == false) {
+            unawaited(setEnabled(false));
+          }
+        },
+        onError: (Object _) => _locationFailed(request),
+      );
+      return;
+    }
+    if (background) unawaited(_setBackgroundNotification(visible: true));
+    _watchPositions(request, android: android, background: background);
+  }
+
+  void _watchPositions(int request,
+      {required bool android, required bool background}) {
     _locationUpdates = Geolocator.getPositionStream(
-      locationSettings: defaultTargetPlatform == TargetPlatform.android
+      locationSettings: android
           ? AndroidSettings(intervalDuration: const Duration(seconds: 2))
-          : const LocationSettings(),
+          : AppleSettings(
+              allowBackgroundLocationUpdates: background,
+              showBackgroundLocationIndicator: background,
+            ),
     ).listen((position) {
-      if (request == _request && _foreground && _enabled) {
+      if (request == _request && _enabled) {
         _position.value = position;
       }
-    }, onError: (Object _) {
-      if (request == _request && _foreground) {
-        unawaited(setEnabled(false));
+    }, onError: (Object _) => _locationFailed(request));
+  }
+
+  void _locationFailed(int request) {
+    if (request != _request) return;
+    unawaited(setEnabled(false));
+    if (_foreground) _showBlocked(_LocationBlock.unavailable);
+  }
+
+  Future<void> _setBackgroundNotification({required bool visible}) async {
+    try {
+      final notifications = FlutterLocalNotificationsPlugin();
+      if (!visible) {
+        await notifications.cancel(id: notificationId);
+        return;
       }
-    });
+      await notifications.show(
+        id: notificationId,
+        title: 'Location is enabled',
+        body: 'Chatterloop is updating your location in the background.',
+        notificationDetails: const NotificationDetails(
+          iOS: DarwinNotificationDetails(
+            categoryIdentifier: notificationCategory,
+            presentBanner: false,
+            presentList: true,
+            presentSound: false,
+          ),
+        ),
+      );
+    } on Exception {
+      // iOS still shows its system location indicator.
+    }
   }
 
   Future<void> _disable(String account) async {
@@ -154,14 +235,30 @@ class DeviceLocationController extends ChangeNotifier {
     }
   }
 
-  void _stopUpdates() {
+  void _stopUpdates({bool clearPosition = true}) {
     final updates = _locationUpdates;
+    final androidBackground = _androidBackgroundUpdates;
     _locationUpdates = null;
-    if (updates != null) _stoppingUpdates = updates.cancel();
-    _position.value = null;
+    _androidBackgroundUpdates = null;
+    if (updates != null || androidBackground != null) {
+      _stoppingUpdates = Future.wait<void>([
+        if (updates != null) updates.cancel(),
+        if (androidBackground != null) androidBackground.cancel(),
+        if (_backgroundEnabled && defaultTargetPlatform == TargetPlatform.iOS)
+          _setBackgroundNotification(visible: false),
+      ]);
+    }
+    if (clearPosition) _position.value = null;
   }
 
   void _pause() {
+    _foreground = false;
+    if (_backgroundEnabled) return;
+    _stopUpdates();
+    _setState(enabled: false, busy: _busy);
+  }
+
+  void _detach() {
     _foreground = false;
     _stopUpdates();
     _setState(enabled: false, busy: _busy);
@@ -171,6 +268,10 @@ class DeviceLocationController extends ChangeNotifier {
     _foreground = true;
     final account = _account;
     if (account == null || _busy) return;
+    if (_backgroundEnabled) {
+      unawaited(_recheckAccess(_request));
+      return;
+    }
     final returningFrom = _returningFromSettings;
     _returningFromSettings = null;
     if (_wanted || returningFrom != null) {
@@ -180,10 +281,31 @@ class DeviceLocationController extends ChangeNotifier {
     }
   }
 
-  void _setState({required bool enabled, required bool busy}) {
-    if (_enabled == enabled && _busy == busy) return;
+  Future<void> _recheckAccess(int request) async {
+    try {
+      final service = await Geolocator.isLocationServiceEnabled();
+      final permission = await Geolocator.checkPermission();
+      if (service &&
+          (permission == LocationPermission.whileInUse ||
+              permission == LocationPermission.always)) {
+        return;
+      }
+    } on Exception {
+      // Stop the session if access can no longer be verified.
+    }
+    if (request == _request) await setEnabled(false);
+  }
+
+  void _setState(
+      {required bool enabled, required bool busy, bool background = false}) {
+    if (_enabled == enabled &&
+        _busy == busy &&
+        _backgroundEnabled == background) {
+      return;
+    }
     _enabled = enabled;
     _busy = busy;
+    _backgroundEnabled = background;
     notifyListeners();
   }
 

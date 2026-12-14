@@ -4,12 +4,14 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import com.chatterloop.callnative.CallEngineKeeper
 import com.chatterloop.callnative.CallPip
 import com.chatterloop.callnative.CallScreenShare
 import com.cloudwebrtc.webrtc.ScreenCaptureHooks
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     /** Saves downloaded attachments into the shared Downloads collection. */
@@ -60,6 +62,20 @@ class MainActivity : FlutterActivity() {
         // download needs WRITE_EXTERNAL_STORAGE, and a runtime permission can
         // only be requested from an Activity.
         mediaSaver.register(this, flutterEngine.dartExecutor.binaryMessenger)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        LocationForegroundService.register(applicationContext, messenger)
+        MethodChannel(messenger, "chatterloop/map_display").setMethodCallHandler { call, result ->
+            if (call.method != "keepScreenOn") {
+                result.notImplemented()
+            } else {
+                if (call.arguments == true) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+                result.success(null)
+            }
+        }
     }
 
     // ── Calls ───────────────────────────────────────────────────────────────

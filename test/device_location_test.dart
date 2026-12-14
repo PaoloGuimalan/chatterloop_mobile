@@ -126,6 +126,78 @@ void main() {
         [17.0, 18.0, 17.0, 16.0, 15.0, 14.0]);
   });
 
+  test('background session survives Home and the notification stops it',
+      () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    SharedPreferences.setMockInitialValues({'map_feed_enable_tester': true});
+    final previous = GeolocatorPlatform.instance;
+    final platform = _LocationPlatform()
+      ..permission = LocationPermission.whileInUse;
+    GeolocatorPlatform.instance = platform;
+    final messenger = binding.defaultBinaryMessenger;
+    const channel = MethodChannel('chatterloop/background_location');
+    final serviceCalls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      serviceCalls.add(call.method);
+      return null;
+    });
+    Future<void> lifecycle(AppLifecycleState state) =>
+        messenger.handlePlatformMessage('flutter/lifecycle',
+            const StringCodec().encodeMessage('$state'), (_) {});
+    await lifecycle(AppLifecycleState.resumed);
+    final location = DeviceLocationController()..setAccount('tester');
+    addTearDown(() async {
+      location.dispose();
+      await platform.positions.close();
+      await platform.services.close();
+      GeolocatorPlatform.instance = previous;
+      debugDefaultTargetPlatformOverride = null;
+      await lifecycle(AppLifecycleState.resumed);
+    });
+
+    await Future<void>.delayed(Duration.zero);
+    expect(location.enabled, isTrue);
+    expect(location.backgroundEnabled, isFalse);
+    expect(serviceCalls, isEmpty);
+
+    await location.setBackgroundEnabled(true);
+    await messenger.handlePlatformMessage(channel.name,
+        const StandardMethodCodec().encodeSuccessEnvelope(true), (_) {});
+    await lifecycle(AppLifecycleState.paused);
+    final fix = Position(
+      latitude: 14.6,
+      longitude: 121,
+      timestamp: DateTime.now(),
+      accuracy: 8,
+      altitude: 0,
+      altitudeAccuracy: 0,
+      heading: 0,
+      headingAccuracy: 0,
+      speed: 0,
+      speedAccuracy: 0,
+    );
+    platform.positions.add(fix);
+    await Future<void>.delayed(Duration.zero);
+    expect(location.position.value, fix);
+
+    await lifecycle(AppLifecycleState.resumed);
+    await Future<void>.delayed(Duration.zero);
+    expect(serviceCalls, ['listen']);
+    expect(location.position.value, fix);
+
+    await lifecycle(AppLifecycleState.paused);
+    await messenger.handlePlatformMessage(channel.name,
+        const StandardMethodCodec().encodeSuccessEnvelope(false), (_) {});
+    await Future<void>.delayed(Duration.zero);
+    expect(location.enabled, isFalse);
+    expect(location.backgroundEnabled, isFalse);
+    expect(location.position.value, isNull);
+    expect(serviceCalls, ['listen', 'cancel']);
+    expect(await MapFeedPrefs.readEnable('tester'), isFalse);
+    expect(platform.positions.hasListener, isFalse);
+    messenger.setMockMethodCallHandler(channel, null);
+  });
+
   test('follow framing reserves space for the visible location cards', () {
     expect(mapFeedFollowInsets(showProfile: false, showSpeed: false),
         EdgeInsets.zero);
@@ -150,9 +222,18 @@ void main() {
       ..permission = LocationPermission.whileInUse;
     GeolocatorPlatform.instance = platform;
     MapLibrePlatform.createInstance = _MapPlatform.new;
+    final mapCalls = <MethodCall>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/maplibre_gl_0'),
-      (_) async => null,
+      (call) async {
+        mapCalls.add(call);
+        return null;
+      },
+    );
+    final screenWakeCalls = <bool>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('chatterloop/map_display'),
+      (call) async => screenWakeCalls.add(call.arguments as bool),
     );
     final location = DeviceLocationController()..setAccount('tester');
     final theme = ThemeController();
@@ -182,10 +263,23 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
+      expect(screenWakeCalls, [true]);
       tester
           .widget<MapLibreMap>(find.byType(MapLibreMap))
           .onStyleLoadedCallback!();
       await tester.pumpAndSettle();
+      await tester.tap(find.text('2D'));
+      await tester.pumpAndSettle();
+      expect(find.text('3D'), findsOneWidget);
+      expect(
+          mapCalls
+              .where((call) => call.method == 'camera#animate')
+              .single
+              .arguments['duration'],
+          450);
+      await tester.tap(find.text('3D'));
+      await tester.pumpAndSettle();
+      expect(find.text('2D'), findsOneWidget);
 
       final rail = find.byType(SingleChildScrollView);
       final scroller =
@@ -228,6 +322,7 @@ void main() {
       expect(theme.mode, ThemeMode.dark);
       expect(find.byTooltip('Switch to light theme'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
+      expect(screenWakeCalls, [true, false]);
     },
         () => MockClient((_) async =>
             http.Response('{"version":8,"sources":{},"layers":[]}', 200)));
@@ -264,7 +359,7 @@ void main() {
     expect(profile, findsNothing);
 
     point.value = start;
-    await tester.pump();
+    await tester.pumpAndSettle();
     final profileElement = tester.element(profile);
     final bounds = tester.getRect(profileCard);
     final viewport = tester.getRect(find.byType(MapFeedLocationOverlays));
@@ -283,8 +378,10 @@ void main() {
     expect(tester.element(profile), same(profileElement));
 
     await pumpMap(showProfile: false);
+    await tester.pumpAndSettle();
     expect(find.text('Maya Santos'), findsNothing);
     await pumpMap();
+    await tester.pumpAndSettle();
     expect(tester.element(profile), same(profileElement));
 
     point.value = const Offset(410, 300);

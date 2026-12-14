@@ -90,44 +90,86 @@ class _MapFeedLocationOverlaysState extends State<MapFeedLocationOverlays> {
           final viewport = Offset.zero & constraints.biggest;
           return ValueListenableBuilder<Offset?>(
             valueListenable: widget.point,
-            child: widget.showSpeed ? _speed(context) : null,
+            child: _speed(context),
             builder: (context, point, speedCard) {
               // These offsets are relative to the native map's projected point.
               // The viewport clips the cards as they pan past its edges.
-              final profile = widget.showProfile && point != null
-                  ? _profileBounds.shift(point)
-                  : null;
-              final speed = speedCard != null && point != null
-                  ? _speedBounds.shift(point)
-                  : null;
-              if (profile != null && viewport.overlaps(profile)) {
+              final profile = _profileBounds.shift(point ?? Offset.zero);
+              if (widget.showProfile &&
+                  point != null &&
+                  viewport.overlaps(profile)) {
                 _profileCard ??= RepaintBoundary(
                   child: _LocationProfileCard(user: widget.user),
                 );
               }
               return Stack(clipBehavior: Clip.none, children: [
-                if (point != null)
-                  Positioned.fill(
-                    child: CustomPaint(
-                      painter: _LocationPointers(point, profile, speed,
-                          palette.surface, palette.surface3),
-                    ),
-                  ),
                 if (_profileCard != null)
-                  Positioned.fromRect(
-                    key: const ValueKey('location-profile'),
-                    rect: profile ?? _profileBounds,
-                    child: Offstage(
-                      offstage: profile == null || !viewport.overlaps(profile),
-                      child: _profileCard,
-                    ),
+                  _callout(
+                    context,
+                    palette,
+                    viewport,
+                    point,
+                    profile,
+                    visible: widget.showProfile,
+                    profile: true,
+                    child: _profileCard!,
                   ),
-                if (speed != null && speedCard != null)
-                  Positioned.fromRect(rect: speed, child: speedCard),
+                if (speedCard != null)
+                  _callout(
+                    context,
+                    palette,
+                    viewport,
+                    point,
+                    _speedBounds.shift(point ?? Offset.zero),
+                    visible: widget.showSpeed,
+                    profile: false,
+                    child: speedCard,
+                  ),
               ]);
             },
           );
         }),
+      ),
+    );
+  }
+
+  Widget _callout(BuildContext context, CLPalette palette, Rect viewport,
+      Offset? point, Rect bounds,
+      {required bool visible, required bool profile, required Widget child}) {
+    return Positioned.fill(
+      key: ValueKey(profile),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: visible && point != null ? 1 : 0),
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 240),
+        curve: Curves.easeInOut,
+        child: child,
+        builder: (context, opacity, card) => Offstage(
+          offstage: point == null || opacity == 0,
+          child: Opacity(
+            opacity: opacity,
+            child: Stack(clipBehavior: Clip.none, children: [
+              if (point != null)
+                Positioned.fill(
+                  child: CustomPaint(
+                    painter: _LocationPointers(
+                        point,
+                        profile ? bounds : null,
+                        profile ? null : bounds,
+                        palette.surface,
+                        palette.surface3),
+                  ),
+                ),
+              Positioned.fromRect(
+                key: profile ? const ValueKey('location-profile') : null,
+                rect: bounds,
+                child:
+                    Offstage(offstage: !viewport.overlaps(bounds), child: card),
+              ),
+            ]),
+          ),
+        ),
       ),
     );
   }
