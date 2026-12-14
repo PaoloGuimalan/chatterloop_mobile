@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:chatterloop_app/core/design/theme_provider.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
@@ -6,6 +7,7 @@ import 'package:chatterloop_app/core/location/device_location.dart';
 import 'package:chatterloop_app/core/utils/map_feed_prefs.dart';
 import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_location_overlays.dart';
+import 'package:chatterloop_app/views/map_feed/map_feed_style.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_view.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -227,6 +229,19 @@ void main() {
       const MethodChannel('plugins.flutter.io/maplibre_gl_0'),
       (call) async {
         mapCalls.add(call);
+        if (call.method == 'layer#setProperties' &&
+            call.arguments['layerId'] == mapFeedBuildingsLayer) {
+          throw PlatformException(code: 'UNSUPPORTED_LAYER_TYPE');
+        }
+        return null;
+      },
+    );
+    const backgroundChannel = MethodChannel('chatterloop/background_location');
+    final backgroundCalls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      backgroundChannel,
+      (call) async {
+        backgroundCalls.add(call.method);
         return null;
       },
     );
@@ -264,6 +279,11 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(screenWakeCalls, [true]);
+      final mapView = tester.widget<MapLibreMap>(find.byType(MapLibreMap));
+      final building = (jsonDecode(mapView.styleString)['layers'] as List)
+          .singleWhere((layer) => layer['id'] == mapFeedBuildingsLayer);
+      expect(building['layout']['visibility'], 'none');
+      expect(building['paint']['fill-extrusion-opacity'], isNot(0));
       tester
           .widget<MapLibreMap>(find.byType(MapLibreMap))
           .onStyleLoadedCallback!();
@@ -271,6 +291,12 @@ void main() {
       await tester.tap(find.text('2D'));
       await tester.pumpAndSettle();
       expect(find.text('3D'), findsOneWidget);
+      final visibility =
+          mapCalls.where((call) => call.method == 'layer#setVisibility');
+      expect(visibility.single.arguments, {
+        'layerId': mapFeedBuildingsLayer,
+        'visible': true,
+      });
       expect(
           mapCalls
               .where((call) => call.method == 'camera#animate')
@@ -280,6 +306,40 @@ void main() {
       await tester.tap(find.text('3D'));
       await tester.pumpAndSettle();
       expect(find.text('2D'), findsOneWidget);
+      expect(
+          visibility.map((call) => call.arguments['visible']), [true, false]);
+      expect(
+          mapCalls
+              .where((call) => call.method == 'camera#animate')
+              .map((call) => call.arguments['cameraUpdate']),
+          [
+            ['tiltTo', 45.0],
+            ['tiltTo', 0.0],
+          ]);
+
+      // The same map button cycles through both location modes and off.
+      Future<void> tapLocation(IconData icon) async {
+        await tester.runAsync(() async {
+          await tester.tap(find.byIcon(icon));
+          await Future<void>.delayed(Duration.zero);
+        });
+        await tester.pumpAndSettle();
+      }
+
+      await tapLocation(Icons.location_on);
+      expect(location.backgroundEnabled, isTrue);
+      expect(find.byIcon(Icons.pin_drop), findsOneWidget);
+      expect(backgroundCalls, ['listen']);
+
+      await tapLocation(Icons.pin_drop);
+      expect(location.enabled, isFalse);
+      expect(find.byIcon(Icons.location_off), findsOneWidget);
+      expect(backgroundCalls, ['listen', 'cancel']);
+
+      await tapLocation(Icons.location_off);
+      expect(location.enabled, isTrue);
+      expect(location.backgroundEnabled, isFalse);
+      expect(find.byIcon(Icons.location_on), findsOneWidget);
 
       final rail = find.byType(SingleChildScrollView);
       final scroller =
@@ -317,10 +377,23 @@ void main() {
       expect(tester.getCenter(portraitTheme).dx, lessThan(landscapeTheme.dx));
       expect(tester.getCenter(portraitTheme).dy, landscapeTheme.dy);
 
+      tester.state<ScrollableState>(scroller).position.jumpTo(0);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('2D'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(portraitTheme);
+      await tester.pumpAndSettle();
       await tester.tap(portraitTheme);
       await tester.pumpAndSettle();
       expect(theme.mode, ThemeMode.dark);
       expect(find.byTooltip('Switch to light theme'), findsOneWidget);
+      tester
+          .widget<MapLibreMap>(find.byType(MapLibreMap))
+          .onStyleLoadedCallback!();
+      await tester.pumpAndSettle();
+      expect(find.text('3D'), findsOneWidget);
+      expect(visibility.map((call) => call.arguments['visible']),
+          [true, false, true, true]);
       await tester.pumpWidget(const SizedBox.shrink());
       expect(screenWakeCalls, [true, false]);
     },

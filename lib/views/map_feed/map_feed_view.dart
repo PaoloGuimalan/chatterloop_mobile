@@ -199,12 +199,16 @@ class _MapFeedViewState extends State<MapFeedView> {
     }
   }
 
-  Future<void> _moveCamera(
-      MapLibreMapController map, CameraUpdate update) async {
+  Future<void> _moveCamera(MapLibreMapController map, CameraUpdate update,
+      {bool finishIfInterrupted = false}) async {
     if (_reduceMotion) {
       await map.moveCamera(update);
     } else {
-      await map.animateCamera(update, duration: _cameraDuration);
+      final completed =
+          await map.animateCamera(update, duration: _cameraDuration);
+      if (finishIfInterrupted && completed == false && mounted) {
+        await map.moveCamera(update);
+      }
     }
   }
 
@@ -305,8 +309,7 @@ class _MapFeedViewState extends State<MapFeedView> {
     if (!mounted || map == null || style != _style) return;
     try {
       if (_is3D) {
-        await map.setLayerProperties(mapFeedBuildingsLayer,
-            const FillExtrusionLayerProperties(fillExtrusionOpacity: 1.0));
+        await map.setLayerVisibility(mapFeedBuildingsLayer, true);
       }
       if (mounted && style == _style) {
         setState(() => _styleReady = true);
@@ -323,24 +326,26 @@ class _MapFeedViewState extends State<MapFeedView> {
     final map = _map;
     if (map == null || !_styleReady || _changingDimension) return;
     final enable = !_is3D;
-    setState(() {
-      _changingDimension = true;
-      _is3D = enable;
-    });
+    setState(() => _changingDimension = true);
     try {
+      if (enable) {
+        // MapLibre's runtime paint updates don't support extrusion layers.
+        // Show buildings before tilting up and hide them once back overhead.
+        await map.setLayerVisibility(mapFeedBuildingsLayer, true);
+        if (!mounted) return;
+        setState(() => _is3D = true);
+      }
       final camera = CameraUpdate.tiltTo(enable ? _default3DTilt : 0);
-      final movement = _moveCamera(map, camera);
-      await Future.wait<void>([
-        movement,
-        map.setLayerProperties(
-            mapFeedBuildingsLayer,
-            FillExtrusionLayerProperties(
-                fillExtrusionOpacity: enable ? 1.0 : 0.0)),
-      ]);
+      await _moveCamera(map, camera, finishIfInterrupted: true);
       if (!mounted) return;
-      if (enable) _show3DGestureHint();
+      if (enable) {
+        _show3DGestureHint();
+      } else {
+        await map.setLayerVisibility(mapFeedBuildingsLayer, false);
+        if (mounted) setState(() => _is3D = false);
+      }
     } on PlatformException {
-      if (mounted) setState(() => _is3D = !enable);
+      // The style or map can be replaced while a camera operation is pending.
     } finally {
       if (mounted) {
         setState(() => _changingDimension = false);
@@ -392,6 +397,17 @@ class _MapFeedViewState extends State<MapFeedView> {
     );
     final location = _location;
     final locationEnabled = location?.enabled ?? false;
+    final (locationLabel, locationIcon) = switch (location) {
+      DeviceLocationController(backgroundEnabled: true) => (
+          'Background location on. Tap to turn off location.',
+          Icons.pin_drop,
+        ),
+      DeviceLocationController(enabled: true) => (
+          'Location on. Tap to enable background location.',
+          Icons.location_on,
+        ),
+      _ => ('Enable location', Icons.location_off),
+    };
     final position = _position;
     final followLocked = _followLocked;
     final showLocationCards = _styleReady && position != null;
@@ -492,22 +508,25 @@ class _MapFeedViewState extends State<MapFeedView> {
                       if (location != null && location.supported)
                         _control(
                           palette,
-                          locationEnabled
-                              ? 'Disable location'
-                              : 'Enable location',
+                          locationLabel,
                           location.busy
                               ? null
-                              : () => location.setEnabled(!locationEnabled),
+                              : () {
+                                  if (location.enabled &&
+                                      !location.backgroundEnabled) {
+                                    unawaited(
+                                        location.setBackgroundEnabled(true));
+                                  } else {
+                                    unawaited(
+                                        location.setEnabled(!location.enabled));
+                                  }
+                                },
                           location.busy
                               ? const SizedBox.square(
                                   dimension: 18,
                                   child:
                                       CircularProgressIndicator(strokeWidth: 2))
-                              : Icon(
-                                  locationEnabled
-                                      ? Icons.location_on
-                                      : Icons.location_off,
-                                  size: 21),
+                              : Icon(locationIcon, size: 21),
                           active: locationEnabled,
                         ),
                       if (locationEnabled && _styleReady) ...[

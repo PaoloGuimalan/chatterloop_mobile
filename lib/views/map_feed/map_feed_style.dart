@@ -66,9 +66,8 @@ Future<String> loadMapFeedStyle(Brightness brightness) async {
     'source': buildingSource,
     'source-layer': 'building',
     'minzoom': 15,
+    'layout': {'visibility': 'none'},
     'paint': {
-      'fill-extrusion-opacity': 0,
-      'fill-extrusion-opacity-transition': {'duration': 360, 'delay': 0},
       'fill-extrusion-color': [
         'interpolate',
         ['linear'],
