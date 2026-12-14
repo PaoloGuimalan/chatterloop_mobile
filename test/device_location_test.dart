@@ -9,6 +9,7 @@ import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_location_overlays.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_style.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_view.dart';
+import 'package:chatterloop_app/views/shell/map_feed_tab_bar.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -215,7 +216,7 @@ void main() {
   });
 
   testWidgets(
-      'theme is above the info button in portrait and in the landscape row',
+      'map tab bar slides over a fixed viewport and theme stays reachable',
       (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(280, 300);
@@ -255,6 +256,7 @@ void main() {
     );
     final location = DeviceLocationController()..setAccount('tester');
     final theme = ThemeController();
+    var homeTaps = 0;
     addTearDown(() {
       location.dispose();
       theme.dispose();
@@ -275,14 +277,50 @@ void main() {
               theme: buildCLTheme(Brightness.light),
               darkTheme: buildCLTheme(Brightness.dark),
               themeMode: theme.mode,
-              home: const MapFeedView(),
+              home: Stack(
+                fit: StackFit.expand,
+                children: [
+                  const MapFeedView(),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: MapFeedTabBar(
+                      bar: Material(
+                        child: SizedBox(
+                          height: MapFeedTabBar.barHeight,
+                          child: IconButton(
+                            icon: const Icon(Icons.home),
+                            onPressed: () => homeTaps++,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
       ));
       await tester.pumpAndSettle();
       expect(screenWakeCalls, [true]);
-      final mapView = tester.widget<MapLibreMap>(find.byType(MapLibreMap));
+      final map = find.byType(MapLibreMap);
+      final mapView = tester.widget<MapLibreMap>(map);
+      final viewport = tester.getRect(map);
+      final home = find.byIcon(Icons.home).hitTestable();
+      expect(home, findsNothing);
+      await tester.tap(find.byTooltip('Show tabs'));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(map), viewport);
+      expect(tester.widget<MapLibreMap>(map), same(mapView));
+      await tester.tap(home);
+      expect(homeTaps, 1);
+      await tester.tap(find.byTooltip('Hide tabs'));
+      await tester.pumpAndSettle();
+      expect(home, findsNothing);
+      expect(tester.getRect(map), viewport);
+      expect(tester.widget<MapLibreMap>(map), same(mapView));
       final building = (jsonDecode(mapView.styleString)['layers'] as List)
           .singleWhere((layer) => layer['id'] == mapFeedBuildingsLayer);
       expect(building['layout']['visibility'], 'none');
@@ -358,12 +396,13 @@ void main() {
       expect(tester.state<ScrollableState>(scroller).position.pixels,
           greaterThan(0));
       expect(tester.getCenter(portraitTheme), themePosition);
-      expect(tester.getRect(portraitTheme).bottom, 260);
+      expect(
+          tester.getRect(portraitTheme).bottom, 260 - MapFeedTabBar.barHeight);
       final margins = tester
           .widget<MapLibreMap>(find.byType(MapLibreMap))
           .attributionButtonMargins!;
       expect(margins.x, 8);
-      expect(margins.y, 8);
+      expect(margins.y, 8 + MapFeedTabBar.barHeight);
 
       tester.view.physicalSize = const Size(270, 240);
       await tester.pumpAndSettle();

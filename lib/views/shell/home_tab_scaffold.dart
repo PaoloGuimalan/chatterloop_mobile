@@ -26,6 +26,7 @@ import 'package:chatterloop_app/models/notifications_models/notifications_item_m
 import 'package:chatterloop_app/models/notifications_models/notifications_state_model.dart';
 import 'package:chatterloop_app/models/redux_models/dispatch_model.dart';
 import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
+import 'package:chatterloop_app/views/shell/map_feed_tab_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_redux/flutter_redux.dart';
 import 'package:go_router/go_router.dart';
@@ -264,6 +265,7 @@ class _HomeTabScaffoldState extends State<HomeTabScaffold> {
           if (!isNotificationsInitialized) getNotificationsListProcess(context);
           if (!isActiveUsersInitialized) getActiveUsersProcess(context);
 
+          final bottomBar = _bottomTabBar(p, state.userAuth.user, unreadTotal);
           return Scaffold(
             backgroundColor: p.bg,
             body: Column(
@@ -346,78 +348,34 @@ class _HomeTabScaffoldState extends State<HomeTabScaffold> {
                     ),
                   ),
                 Expanded(
-                  child: AnimatedSlide(
-                    offset: _tabSlide,
-                    duration: _tabSlideDur,
-                    curve: Curves.easeOutCubic,
-                    // The map draws under the system bars and cutout. Other
-                    // tabs keep clear of the sides in landscape.
-                    child: SafeArea(
-                      top: false,
-                      left: !isMapTab,
-                      right: !isMapTab,
-                      bottom: false,
-                      child: widget.navigationShell,
-                    ),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      AnimatedSlide(
+                        offset: _tabSlide,
+                        duration: _tabSlideDur,
+                        curve: Curves.easeOutCubic,
+                        // The map draws under the system bars and cutout. Other
+                        // tabs keep clear of the sides in landscape.
+                        child: SafeArea(
+                          top: false,
+                          left: !isMapTab,
+                          right: !isMapTab,
+                          bottom: false,
+                          child: widget.navigationShell,
+                        ),
+                      ),
+                      if (isMapTab)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: MapFeedTabBar(bar: bottomBar),
+                        ),
+                    ],
                   ),
                 ),
-                Container(
-                  decoration: BoxDecoration(
-                      color: p.surface,
-                      border: Border(top: BorderSide(color: p.border))),
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: SafeArea(
-                    top: false,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        // Leftmost, and the app's landing tab. Icons.home to
-                        // match web, whose rail renders `icon: "home"` as the
-                        // Material Icons ligature of the same name.
-                        _navButton(Icons.home,
-                            widget.navigationShell.currentIndex == 0, () {
-                          // Already home? Then this is a refresh, which is what
-                          // tapping the current tab means everywhere else too.
-                          // goBranch alone would be a no-op and feel broken.
-                          if (widget.navigationShell.currentIndex == 0) {
-                            newsfeedRefreshRequests.value++;
-                          } else {
-                            widget.navigationShell.goBranch(0);
-                          }
-                        }),
-                        _badgeNavButton(
-                            Icons.forum,
-                            widget.navigationShell.currentIndex == 1,
-                            unreadTotal,
-                            () => widget.navigationShell.goBranch(1)),
-                        _navButton(
-                            Icons.contacts,
-                            widget.navigationShell.currentIndex == 2,
-                            () => widget.navigationShell.goBranch(2)),
-                        if (supportsMobileMapFeed &&
-                            state.userAuth.user.canAccessMobileMap)
-                          Tooltip(
-                            message: 'Map',
-                            child: _navButton(
-                              Icons.map,
-                              widget.navigationShell.currentIndex ==
-                                  mobileMapBranchIndex,
-                              () => widget.navigationShell
-                                  .goBranch(mobileMapBranchIndex),
-                            ),
-                          ),
-                        _navButton(
-                            Icons.dns,
-                            widget.navigationShell.currentIndex == 3,
-                            () => widget.navigationShell.goBranch(3)),
-                        _navButton(
-                            Icons.menu,
-                            widget.navigationShell.currentIndex == 5,
-                            () => widget.navigationShell.goBranch(5)),
-                      ],
-                    ),
-                  ),
-                ),
+                if (!isMapTab) bottomBar,
               ],
             ),
           );
@@ -429,6 +387,49 @@ class _HomeTabScaffoldState extends State<HomeTabScaffold> {
             ));
   }
 
+  Widget _bottomTabBar(CLPalette palette, UserAccount user, int unreadTotal) {
+    final shell = widget.navigationShell;
+    final current = shell.currentIndex;
+    return Container(
+      decoration: BoxDecoration(
+        color: palette.surface,
+        border: Border(top: BorderSide(color: palette.border)),
+      ),
+      padding:
+          const EdgeInsets.symmetric(vertical: MapFeedTabBar.verticalPadding),
+      child: SafeArea(
+        top: false,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            _navButton(Icons.home, current == 0, () {
+              // Tapping the current Home tab refreshes the feed.
+              if (current == 0) {
+                newsfeedRefreshRequests.value++;
+              } else {
+                shell.goBranch(0);
+              }
+            }),
+            _badgeNavButton(Icons.forum, current == 1, unreadTotal,
+                () => shell.goBranch(1)),
+            _navButton(Icons.contacts, current == 2, () => shell.goBranch(2)),
+            if (supportsMobileMapFeed && user.canAccessMobileMap)
+              Tooltip(
+                message: 'Map',
+                child: _navButton(
+                  Icons.map,
+                  current == mobileMapBranchIndex,
+                  () => shell.goBranch(mobileMapBranchIndex),
+                ),
+              ),
+            _navButton(Icons.dns, current == 3, () => shell.goBranch(3)),
+            _navButton(Icons.menu, current == 5, () => shell.goBranch(5)),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _navButton(IconData icon, bool active, VoidCallback onPressed,
       {Key? buttonKey}) {
     final p = cl(context);
@@ -437,8 +438,8 @@ class _HomeTabScaffoldState extends State<HomeTabScaffold> {
       onTap: onPressed,
       borderRadius: BorderRadius.circular(CLRadii.pill),
       child: Container(
-        width: 46,
-        height: 46,
+        width: MapFeedTabBar.tabSize,
+        height: MapFeedTabBar.tabSize,
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: active ? p.brandSoft : Colors.transparent,
@@ -492,8 +493,8 @@ class _HomeTabScaffoldState extends State<HomeTabScaffold> {
       onTap: onPressed,
       borderRadius: BorderRadius.circular(CLRadii.pill),
       child: Container(
-        width: 46,
-        height: 46,
+        width: MapFeedTabBar.tabSize,
+        height: MapFeedTabBar.tabSize,
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: active ? p.brandSoft : Colors.transparent,

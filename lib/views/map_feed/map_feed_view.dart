@@ -6,6 +6,7 @@ import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/location/device_location.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
+import 'package:chatterloop_app/views/shell/map_feed_tab_bar.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -522,7 +523,9 @@ class _MapFeedViewState extends State<MapFeedView>
     final style = _style;
     final safeInsets = MediaQuery.paddingOf(context);
     final rightInset = safeInsets.right + _controlsMargin;
-    const themeButtonBottom = 40.0;
+    // Keep bottom controls accessible above the bar in either toggle state.
+    final bottomControlInset = safeInsets.bottom + MapFeedTabBar.barHeight;
+    final themeButtonBottom = bottomControlInset + 40;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
@@ -573,9 +576,7 @@ class _MapFeedViewState extends State<MapFeedView>
               onCameraMove: (_) => _projectPosition(),
               onCameraIdle: _projectPosition,
               attributionButtonMargins:
-                  defaultTargetPlatform == TargetPlatform.android
-                      ? Point(8 + safeInsets.right, 8)
-                      : null,
+                  Point(8 + safeInsets.right, 8 + bottomControlInset),
             ),
           if (location != null)
             Positioned.fill(
