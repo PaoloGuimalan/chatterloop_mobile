@@ -382,8 +382,10 @@ class _MapFeedViewState extends State<MapFeedView>
         }
         if (mounted && _map == map && _styleReady && _style == style) {
           _renderedMarker = _markerTarget == null ? null : marker;
-          _renderedFollowCamera =
-              _following && _markerTarget != null ? camera : null;
+          if (!_changingDimension) {
+            _renderedFollowCamera =
+                _following && _markerTarget != null ? camera : null;
+          }
           _projectPosition();
         }
       } while (mounted && _locationFramePending);
@@ -603,6 +605,10 @@ class _MapFeedViewState extends State<MapFeedView>
     if (map == null || !_styleReady || _changingDimension) return;
     final enable = !_is3D;
     setState(() => _changingDimension = true);
+    if (_following) {
+      _locationMotion.stop();
+      _followTarget = null;
+    }
     try {
       if (enable) {
         // MapLibre's runtime paint updates don't support extrusion layers.
@@ -611,13 +617,26 @@ class _MapFeedViewState extends State<MapFeedView>
         if (!mounted) return;
         setState(() => _is3D = true);
       }
-      final camera = CameraUpdate.tiltTo(enable
+      final tilt = enable
           ? (_following
               ? mapFeedFollowTilt(_locationSpeed(_position))
               : mapFeedDefault3DTilt)
-          : 0);
-      await _moveCamera(map, camera, finishIfInterrupted: true);
+          : 0.0;
+      await _moveCamera(map, CameraUpdate.tiltTo(tilt),
+          finishIfInterrupted: true);
       if (!mounted) return;
+      if (_following) {
+        // The native transition already changed pitch. Resume Follow from
+        // that pitch so its first frame cannot restore the old angle.
+        final previous =
+            _renderedFollowCamera ?? map.cameraPosition ?? _initialCamera;
+        _renderedFollowCamera = CameraPosition(
+          target: previous.target,
+          zoom: previous.zoom,
+          bearing: previous.bearing,
+          tilt: tilt,
+        );
+      }
       if (enable) {
         _show3DGestureHint();
       } else {

@@ -704,6 +704,29 @@ void main() {
           expect(calls.where((call) => call.method.startsWith('camera#')),
               isEmpty);
         }
+        if (speed == 25 && following) {
+          // Once the native tilt finishes, Follow must continue from that
+          // pitch instead of replaying the transition from its previous pose.
+          for (final (button, pitch) in [('3D', 0.0), ('2D', tilt)]) {
+            calls.clear();
+            await tester.tap(find.text(button));
+            await tester.pumpAndSettle();
+            expect(
+              calls
+                  .where((call) => call.method == 'camera#animate')
+                  .map((call) => call.arguments['cameraUpdate']),
+              [
+                ['tiltTo', pitch]
+              ],
+            );
+            expect(
+              calls
+                  .where((call) => call.method == 'camera#move')
+                  .map((call) => call.arguments['cameraUpdate'][1]['tilt']),
+              everyElement(closeTo(pitch, .000001)),
+            );
+          }
+        }
         previousTarget = target;
         previousCamera = (zoom: zoom, heading: heading, tilt: tilt);
       }
