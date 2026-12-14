@@ -7,6 +7,7 @@ import 'package:chatterloop_app/core/location/device_location.dart';
 import 'package:chatterloop_app/core/utils/map_feed_prefs.dart';
 import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_location_overlays.dart';
+import 'package:chatterloop_app/views/map_feed/map_feed_road_snap.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_style.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_view.dart';
 import 'package:chatterloop_app/views/shell/map_feed_tab_bar.dart';
@@ -132,6 +133,53 @@ void main() {
         mapFeedFollowZoom(24) - mapFeedFollowZoom(26), closeTo(0.025, 0.001));
   });
 
+  test('3D follow rests at a nonzero tilt and caps at highway speed', () {
+    expect(mapFeedFollowTilt(0), 30);
+    expect(mapFeedFollowTilt(null), 30);
+    expect(mapFeedFollowTilt(25), closeTo(35.6, .000001));
+    expect(mapFeedFollowTilt(105), 58);
+    expect(mapFeedFollowTilt(200), 58);
+  });
+
+  test('driving snaps only to nearby roads compatible with the GPS heading',
+      () {
+    final fix = Position(
+      latitude: 14.5995,
+      longitude: 120.9842,
+      timestamp: DateTime(2026),
+      accuracy: 8,
+      altitude: 0,
+      altitudeAccuracy: 0,
+      heading: 90,
+      headingAccuracy: 2,
+      speed: 12,
+      speedAccuracy: 1,
+      hasHeading: true,
+      hasSpeed: true,
+    );
+    Map<String, Object> road(double latitude, String kind, {int oneWay = 0}) =>
+        {
+          'geometry': {
+            'type': 'LineString',
+            'coordinates': [
+              [120.98, latitude],
+              [120.99, latitude]
+            ],
+          },
+          'properties': {'class': kind, 'oneway': oneWay},
+        };
+    final footpath = road(14.5995, 'path');
+    final opposite = road(14.59952, 'primary', oneWay: -1);
+    final distant = road(14.6005, 'primary');
+    expect(matchMapFeedRoad(fix, [footpath, opposite, distant]), isNull);
+    final selected = matchMapFeedRoad(
+      fix,
+      [footpath, opposite, distant, road(14.59958, 'primary', oneWay: 1)],
+    );
+    expect(selected?.latitude, closeTo(14.59958, .0000001));
+    expect(selected?.longitude, closeTo(120.9842, .0000001));
+  });
+
   test('background session survives Home and the notification stops it',
       () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -255,6 +303,7 @@ void main() {
     );
     final location = DeviceLocationController()..setAccount('tester');
     final theme = ThemeController();
+    var localTime = DateTime(2026, 12, 14, 17, 59, 58);
     var homeTaps = 0;
     addTearDown(() {
       location.dispose();
@@ -277,7 +326,7 @@ void main() {
               darkTheme: buildCLTheme(Brightness.dark),
               themeMode: theme.mode,
               home: MapFeedTabBar(
-                content: const MapFeedView(),
+                content: MapFeedView(now: () => localTime),
                 bar: Material(
                   child: SizedBox(
                     height: MapFeedTabBar.barHeight,
@@ -305,6 +354,7 @@ void main() {
           tester.widget<MapLibreMap>(map).attributionButtonMargins!.y;
       final home = find.byIcon(Icons.home).hitTestable();
       expect(home, findsOneWidget);
+      expect(find.byIcon(Icons.speed), findsNothing);
       await tester.tap(home);
       expect(homeTaps, 1);
       await tester.tap(find.byTooltip('Hide tabs'));
@@ -362,7 +412,7 @@ void main() {
               .where((call) => call.method == 'camera#animate')
               .map((call) => call.arguments['cameraUpdate']),
           [
-            ['tiltTo', 45.0],
+            ['tiltTo', 30.0],
             ['tiltTo', 0.0],
           ]);
 
@@ -404,12 +454,14 @@ void main() {
           greaterThan(0));
       expect(tester.getCenter(portraitTheme), themePosition);
       expect(
-          tester.getRect(portraitTheme).bottom, 260 - MapFeedTabBar.barHeight);
+          tester.getRect(portraitTheme).bottom, 292 - MapFeedTabBar.barHeight);
       final margins = tester
           .widget<MapLibreMap>(find.byType(MapLibreMap))
           .attributionButtonMargins!;
       expect(margins.x, 8);
       expect(margins.y, 8 + MapFeedTabBar.barHeight);
+      expect(tester.widget<MapLibreMap>(map).attributionButtonPosition,
+          AttributionButtonPosition.bottomLeft);
 
       tester.view.physicalSize = const Size(270, 240);
       await tester.pumpAndSettle();
@@ -469,6 +521,28 @@ void main() {
       expect(find.text('3D'), findsOneWidget);
       expect(visibility.map((call) => call.arguments['visible']),
           [true, false, true, true, true]);
+
+      await theme.setMapDayNightCycle(true);
+      await tester.pumpAndSettle();
+      expect(jsonDecode(tester.widget<MapLibreMap>(map).styleString)['name'],
+          'Vice City Day');
+      final disabledTheme = find.byTooltip('Day and Night cycle is on');
+      expect(disabledTheme, findsOneWidget);
+      expect(
+          Theme.of(tester.element(disabledTheme)).brightness, Brightness.light);
+      expect(Theme.of(tester.element(find.byType(MapFeedTabBar))).brightness,
+          Brightness.dark);
+      await tester.tap(disabledTheme);
+      await tester.pumpAndSettle();
+      expect(theme.mode, ThemeMode.dark);
+      localTime = DateTime(2026, 12, 14, 18);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(jsonDecode(tester.widget<MapLibreMap>(map).styleString)['name'],
+          'Vice City Night');
+      await theme.setMapDayNightCycle(false);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Switch to light theme'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       expect(screenWakeCalls, [true, false]);
     },
@@ -491,13 +565,16 @@ void main() {
     GeolocatorPlatform.instance = platform;
     MapLibrePlatform.createInstance = _MapPlatform.new;
     final calls = <MethodCall>[];
+    var roads = <String>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/maplibre_gl_0'),
       (call) async {
         calls.add(call);
-        return call.method == 'map#toScreenLocation'
-            ? {'x': 180, 'y': 200}
-            : null;
+        return switch (call.method) {
+          'map#toScreenLocation' => {'x': 180, 'y': 200},
+          'map#queryRenderedFeatures' => {'features': roads},
+          _ => null,
+        };
       },
     );
     final location = DeviceLocationController()..setAccount('tester');
@@ -528,22 +605,33 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('2D'));
       await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.speed), findsNothing);
+      await tester.tap(find.byTooltip('Map mode. Casual'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Driving'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Show speed'));
       await tester.pumpAndSettle();
       LatLng? previousTarget;
+      ({double zoom, double heading, double tilt})? previousCamera;
 
       Map<String, dynamic> markerData() => jsonDecode(calls
           .lastWhere((call) => call.method == 'source#setGeoJson')
           .arguments['geojson']);
 
-      for (final (speed, longitude, heading, zoom, following) in [
-        (25, 120.9842, 42.0, 17.75, true),
-        (110, 120.9852, 51.0, 16.75, true),
-        (25, 120.9862, 54.0, 17.75, false),
+      for (final (speed, longitude, heading, zoom, tilt, following) in [
+        (25, 120.9842, 42.0, 17.75, 35.6, true),
+        (110, 120.9852, 51.0, 16.75, 58.0, true),
+        (0, 120.9857, 53.0, 18.0, 30.0, true),
+        (25, 120.9862, 54.0, 17.75, 35.6, false),
       ]) {
         if (!following) {
-          await tester.tap(find.byTooltip('Stop following'));
+          await tester.tap(find.byTooltip('Follow. Tap for Auto Focus.'));
           await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('Auto Focus. Tap for Free Roam.'));
+          await tester.pumpAndSettle();
+          expect(tester.widget<MapLibreMap>(mapFinder).tiltGesturesEnabled,
+              isTrue);
         }
         final mapBeforeFix = tester.widget<MapLibreMap>(mapFinder);
         const latitude = 14.5995;
@@ -581,9 +669,14 @@ void main() {
             final camera =
                 calls.lastWhere((call) => call.method == 'camera#move');
             final frame = camera.arguments['cameraUpdate'][1];
+            final previous = previousCamera!;
             expect(frame['target'][1], closeTo(halfway, 0.000001));
-            expect(frame['zoom'], closeTo(17.25, 0.000001));
-            expect(frame['bearing'], closeTo(46.5, 0.000001));
+            expect(
+                frame['zoom'], closeTo((previous.zoom + zoom) / 2, 0.000001));
+            expect(frame['bearing'],
+                closeTo((previous.heading + heading) / 2, 0.000001));
+            expect(
+                frame['tilt'], closeTo((previous.tilt + tilt) / 2, 0.000001));
           }
         }
         await tester.pumpAndSettle();
@@ -603,7 +696,7 @@ void main() {
             {
               'target': target.toJson(),
               'bearing': heading,
-              'tilt': 45.0,
+              'tilt': tilt,
               'zoom': zoom,
             }
           ]);
@@ -612,7 +705,84 @@ void main() {
               isEmpty);
         }
         previousTarget = target;
+        previousCamera = (zoom: zoom, heading: heading, tilt: tilt);
       }
+
+      // Auto Focus leaves map gestures enabled. The timer alone never moves
+      // the camera, and a new gesture restarts the countdown.
+      await tester.tap(find.byTooltip('Free Roam. Tap to follow.'));
+      await tester.pumpAndSettle();
+      expect(
+          tester.widget<MapLibreMap>(mapFinder).scrollGesturesEnabled, isFalse);
+      await tester.tap(find.byTooltip('Follow. Tap for Auto Focus.'));
+      await tester.pumpAndSettle();
+      expect(
+          tester.widget<MapLibreMap>(mapFinder).scrollGesturesEnabled, isTrue);
+      final mapCenter = tester.getCenter(mapFinder);
+      await tester.dragFrom(mapCenter, const Offset(0, -60));
+      await tester.pump(const Duration(seconds: 3));
+      await tester.dragFrom(mapCenter, const Offset(0, 60));
+      calls.clear();
+
+      Future<void> fix(double longitude) async {
+        platform.positions.add(Position(
+          latitude: 14.5995,
+          longitude: longitude,
+          timestamp: DateTime.now(),
+          accuracy: 6,
+          altitude: 0,
+          altitudeAccuracy: 0,
+          heading: 54,
+          headingAccuracy: 2,
+          speed: 6,
+          speedAccuracy: 1,
+          hasSpeed: true,
+        ));
+        await tester.pumpAndSettle();
+      }
+
+      await tester.pump(const Duration(seconds: 3));
+      await fix(120.9872);
+      expect(calls.where((call) => call.method == 'camera#move'), isEmpty);
+      await tester.pump(const Duration(seconds: 2));
+      expect(calls.where((call) => call.method == 'camera#move'), isEmpty);
+      await fix(120.9882);
+      final lastFrame = calls.lastWhere((call) => call.method == 'camera#move');
+      expect(lastFrame.arguments['cameraUpdate'][1]['target'],
+          [14.5995, 120.9882]);
+      expect(
+          tester.widget<MapLibreMap>(mapFinder).scrollGesturesEnabled, isTrue);
+
+      roads = [
+        jsonEncode({
+          'properties': {'class': 'minor'},
+          'geometry': {
+            'type': 'LineString',
+            'coordinates': [
+              [120.98, 14.59954],
+              [121, 14.59954]
+            ],
+          },
+        })
+      ];
+      await fix(120.98825);
+      expect(markerData()['features'].single['geometry']['coordinates'][1],
+          closeTo(14.59954, .0000001));
+      expect(
+          calls
+              .lastWhere((call) => call.method == 'camera#move')
+              .arguments['cameraUpdate'][1]['target'][0],
+          closeTo(14.59954, .0000001));
+      calls.clear();
+      await tester.tap(find.byTooltip('Map mode. Driving'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Casual'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.speed), findsNothing);
+      expect(markerData()['features'].single['geometry']['coordinates'][1],
+          14.5995);
+      expect(calls.where((call) => call.method == 'map#queryRenderedFeatures'),
+          isEmpty);
 
       await tester.pumpWidget(const SizedBox.shrink());
     },

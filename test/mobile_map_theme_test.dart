@@ -64,12 +64,20 @@ void main() {
     expect(selectedName('Default'), findsOneWidget);
     expect(find.textContaining('original street map'), findsOneWidget);
     expect(find.textContaining('high-contrast roads'), findsOneWidget);
+    final switchTile = find.byType(SwitchListTile);
+    expect(tester.getBottomLeft(switchTile).dy,
+        lessThan(tester.getTopLeft(find.text('Default')).dy));
+    expect(tester.widget<SwitchListTile>(switchTile).value, isFalse);
+    await tester.tap(find.text('Day and Night cycle'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(switchTile).value, isTrue);
     await tester.tap(find.text('Vice City'));
     await tester.pumpAndSettle();
     expect(selectedName('Vice City'), findsOneWidget);
     await restored.load();
     expect(restored.mapFeedTheme, MapFeedTheme.viceCity);
     expect(restored.mode, ThemeMode.dark);
+    expect(restored.mapDayNightCycle, isTrue);
     await tester.tap(find.text('Default'));
     await tester.pumpAndSettle();
     await restored.load();

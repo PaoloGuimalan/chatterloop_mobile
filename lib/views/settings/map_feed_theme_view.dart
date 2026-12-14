@@ -13,15 +13,15 @@ class MapFeedThemeScreen extends StatefulWidget {
 class _MapFeedThemeScreenState extends State<MapFeedThemeScreen> {
   bool _saving = false;
 
-  Future<void> _select(ThemeController controller, MapFeedTheme theme) async {
-    if (theme == controller.mapFeedTheme || _saving) return;
+  Future<void> _save(Future<void> Function() save) async {
+    if (_saving) return;
     setState(() => _saving = true);
     try {
-      await controller.setMapFeedTheme(theme);
+      await save();
     } on Exception {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Couldn’t save the map theme.')),
+          const SnackBar(content: Text('Couldn’t save the map theme setting.')),
         );
       }
     } finally {
@@ -40,6 +40,40 @@ class _MapFeedThemeScreenState extends State<MapFeedThemeScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           CLCard(
+            padding: EdgeInsets.zero,
+            child: Material(
+              type: MaterialType.transparency,
+              borderRadius: BorderRadius.circular(CLRadii.md),
+              clipBehavior: Clip.antiAlias,
+              child: SwitchListTile(
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                title: Text(
+                  'Day and Night cycle',
+                  style: TextStyle(
+                    fontSize: CLType.title,
+                    fontWeight: FontWeight.w600,
+                    color: palette.text,
+                  ),
+                ),
+                subtitle: Text(
+                  'Light from 6 AM to 6 PM local time, dark overnight.',
+                  style: TextStyle(
+                    fontSize: CLType.caption,
+                    color: palette.text2,
+                    height: 1.4,
+                  ),
+                ),
+                value: controller.mapDayNightCycle,
+                onChanged: _saving
+                    ? null
+                    : (value) =>
+                        _save(() => controller.setMapDayNightCycle(value)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          CLCard(
             padding: const EdgeInsets.all(4),
             child: Material(
               type: MaterialType.transparency,
@@ -56,7 +90,10 @@ class _MapFeedThemeScreenState extends State<MapFeedThemeScreen> {
                     _ThemeOption(
                       theme: theme,
                       selected: theme == controller.mapFeedTheme,
-                      onTap: _saving ? null : () => _select(controller, theme),
+                      onTap: _saving
+                          ? null
+                          : () =>
+                              _save(() => controller.setMapFeedTheme(theme)),
                     ),
                   ],
                 ],
@@ -66,7 +103,9 @@ class _MapFeedThemeScreenState extends State<MapFeedThemeScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
             child: Text(
-              'Both themes follow the app’s Light or Dark mode.',
+              controller.mapDayNightCycle
+                  ? 'Map Feed’s theme button is disabled while the cycle is on.'
+                  : 'Map Feed follows the app’s Light or Dark mode.',
               style: TextStyle(fontSize: CLType.caption, color: palette.text2),
             ),
           ),

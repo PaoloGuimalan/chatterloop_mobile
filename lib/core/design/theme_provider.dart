@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 const _kThemeKey = 'cl_theme';
 const _mapFeedThemeKey = 'cl_map_feed_theme';
+const _mapDayNightCycleKey = 'cl_map_feed_day_night_cycle';
 
 enum MapFeedTheme {
   standard('Default'),
@@ -21,6 +22,8 @@ class ThemeController extends ChangeNotifier {
   ThemeMode get mode => _mode;
   MapFeedTheme _mapFeedTheme = MapFeedTheme.standard;
   MapFeedTheme get mapFeedTheme => _mapFeedTheme;
+  bool _mapDayNightCycle = false;
+  bool get mapDayNightCycle => _mapDayNightCycle;
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -31,6 +34,7 @@ class ThemeController extends ChangeNotifier {
       (theme) => theme.name == mapTheme,
       orElse: () => MapFeedTheme.standard,
     );
+    _mapDayNightCycle = prefs.getBool(_mapDayNightCycleKey) ?? false;
     notifyListeners();
   }
 
@@ -51,6 +55,17 @@ class ThemeController extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
         _kThemeKey, mode == ThemeMode.dark ? 'dark' : 'light');
+  }
+
+  Future<void> setMapDayNightCycle(bool enabled) async {
+    if (_mapDayNightCycle == enabled) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setBool(_mapDayNightCycleKey, enabled)) {
+      await prefs.reload();
+      throw Exception('Couldn’t save the day and night cycle.');
+    }
+    _mapDayNightCycle = enabled;
+    notifyListeners();
   }
 
   Future<void> toggle() async {

@@ -8,19 +8,26 @@ import 'package:chatterloop_app/core/location/device_location.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/views/shell/map_feed_tab_bar.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart' show Position;
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 import 'map_feed_location_overlays.dart';
+import 'map_feed_mode_picker.dart';
+import 'map_feed_road_snap.dart';
 import 'map_feed_style.dart';
 import 'map_feed_theme.dart';
 
 typedef _StyleVariant = ({MapFeedTheme theme, Brightness brightness});
 
+enum _FocusMode { freeRoam, follow, autoFocus }
+
 class MapFeedView extends StatefulWidget {
-  const MapFeedView({super.key});
+  const MapFeedView({super.key, this.now = DateTime.now});
+
+  final DateTime Function() now;
 
   @override
   State<MapFeedView> createState() => _MapFeedViewState();
@@ -28,11 +35,13 @@ class MapFeedView extends StatefulWidget {
 
 class _MapFeedViewState extends State<MapFeedView>
     with SingleTickerProviderStateMixin {
-  static const _default3DTilt = 45.0;
   static const _controlSize = 44.0;
   static const _controlSpacing = 8.0;
   static const _controlsMargin = 12.0;
   static const _cameraDuration = Duration(milliseconds: 450);
+  static const _autoFocusDelay = Duration(seconds: 5);
+  static final _lightMapTheme = buildCLTheme(Brightness.light);
+  static final _darkMapTheme = buildCLTheme(Brightness.dark);
   static const _display = MethodChannel('chatterloop/map_display');
   static const _initialCamera = CameraPosition(
     target: LatLng(14.5995, 120.9842),
@@ -54,9 +63,17 @@ class _MapFeedViewState extends State<MapFeedView>
   bool _locationFramePending = false;
   bool _projectingLocation = false;
   bool _projectAgain = false;
-  bool _following = true;
+  MapFeedMode _mode = MapFeedMode.casual;
+  _FocusMode _focusMode = _FocusMode.follow;
+  bool _autoFocusPaused = false;
+  bool _autoFocusReady = false;
+  bool _mapGestureActive = false;
+  Timer? _autoFocusTimer;
+  final _mapPointers = <int, Offset>{};
+  ({Offset point, Duration time})? _lastMapTap;
   bool _showProfile = true;
-  bool _showSpeed = false;
+  bool _speedEnabled = false;
+  Position? _roadMatchRetried;
   MapLibreMapController? _map;
   EdgeInsets? _cameraInsets = EdgeInsets.zero;
   Future<void>? _insetAnimation;
@@ -65,6 +82,7 @@ class _MapFeedViewState extends State<MapFeedView>
   _StyleVariant? _requestedStyle;
   String? _style;
   Timer? _clockTimer;
+  bool _dayNightCycle = false;
   late final AppLifecycleListener _lifecycle;
   bool _mapVisible = false;
   bool _screenAwake = false;
@@ -85,9 +103,10 @@ class _MapFeedViewState extends State<MapFeedView>
           });
     _lifecycle = AppLifecycleListener(onStateChange: (state) {
       _keepScreenOn(_mapVisible && state == AppLifecycleState.resumed);
-      if (state == AppLifecycleState.resumed &&
-          mapFeedThemeSource == MapFeedThemeSource.localTime) {
+      if (state == AppLifecycleState.resumed && _dayNightCycle) {
         _refreshClock();
+      } else if (state == AppLifecycleState.paused) {
+        _clockTimer?.cancel();
       }
     });
   }
@@ -110,7 +129,7 @@ class _MapFeedViewState extends State<MapFeedView>
             : EdgeInsets.zero;
     if (_followControlsInsets != controlsInsets) {
       _followControlsInsets = controlsInsets;
-      if (_styleReady && _followLocked) {
+      if (_styleReady && _following) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) unawaited(_updatePosition());
         });
@@ -141,13 +160,29 @@ class _MapFeedViewState extends State<MapFeedView>
   bool get _reduceMotion => MediaQuery.disableAnimationsOf(context);
 
   Position? get _position => _location?.position.value;
-  bool get _followLocked => _following && (_location?.enabled ?? false);
+  bool get _locationEnabled => _location?.enabled ?? false;
+  bool get _driving => _mode == MapFeedMode.driving;
+  bool get _showSpeed => _driving && _speedEnabled;
+  bool get _following =>
+      _locationEnabled &&
+      switch (_focusMode) {
+        _FocusMode.freeRoam => false,
+        _FocusMode.follow => true,
+        _FocusMode.autoFocus => !_autoFocusPaused,
+      };
+  bool get _lockGestures => _focusMode == _FocusMode.follow && _locationEnabled;
 
   double? _locationSpeed(Position? position) =>
       position?.hasSpeed == true ? mapFeedSpeedKmh(position!.speed) : null;
 
   void _onPositionChanged() {
     if (!mounted) return;
+    if (_focusMode == _FocusMode.autoFocus &&
+        _autoFocusReady &&
+        _mapPointers.isEmpty &&
+        _position != null) {
+      setState(_resetAutoFocus);
+    }
     if (_position == null) {
       _locationMotion.stop();
       _markerStart = null;
@@ -162,6 +197,73 @@ class _MapFeedViewState extends State<MapFeedView>
     unawaited(_updatePosition());
   }
 
+  void _resetAutoFocus() {
+    _autoFocusTimer?.cancel();
+    _autoFocusPaused = false;
+    _autoFocusReady = false;
+    _mapGestureActive = false;
+    _lastMapTap = null;
+    _mapPointers.clear();
+  }
+
+  void _cycleFocus() {
+    setState(() {
+      _resetAutoFocus();
+      _focusMode =
+          _FocusMode.values[(_focusMode.index + 1) % _FocusMode.values.length];
+    });
+    unawaited(_updatePosition());
+    if (!_lockGestures) _show3DGestureHint();
+  }
+
+  void _pauseAutoFocus() {
+    if (_focusMode != _FocusMode.autoFocus || !_locationEnabled) return;
+    if (!_autoFocusPaused) {
+      setState(() => _autoFocusPaused = true);
+      _renderedFollowCamera = null;
+      unawaited(_renderLocationFrame());
+    }
+    _scheduleAutoFocus();
+  }
+
+  void _scheduleAutoFocus() {
+    _autoFocusTimer?.cancel();
+    _autoFocusReady = false;
+    if (_mapPointers.isEmpty) {
+      _autoFocusTimer = Timer(_autoFocusDelay, () => _autoFocusReady = true);
+    }
+  }
+
+  void _mapPointerDown(PointerDownEvent event) {
+    if (_focusMode != _FocusMode.autoFocus) return;
+    _mapPointers[event.pointer] = event.position;
+    final previousTap = _lastMapTap;
+    _lastMapTap = null;
+    if (previousTap != null &&
+        event.timeStamp - previousTap.time <= kDoubleTapTimeout &&
+        (event.position - previousTap.point).distance <= kDoubleTapSlop) {
+      _mapGestureActive = true;
+      _pauseAutoFocus();
+    }
+  }
+
+  void _mapPointerMove(PointerMoveEvent event) {
+    final start = _mapPointers[event.pointer];
+    if (start == null || (event.position - start).distance < 4) return;
+    _mapGestureActive = true;
+    _pauseAutoFocus();
+  }
+
+  void _mapPointerEnd(PointerEvent event) {
+    final start = _mapPointers.remove(event.pointer);
+    if (start == null || _mapPointers.isNotEmpty) return;
+    if (!_mapGestureActive && event is PointerUpEvent) {
+      _lastMapTap = (point: event.position, time: event.timeStamp);
+    }
+    if (_autoFocusPaused && _mapGestureActive) _scheduleAutoFocus();
+    _mapGestureActive = false;
+  }
+
   double _angleDelta(double from, double to) => (to - from + 540) % 360 - 180;
 
   LatLng _interpolatePoint(LatLng from, LatLng to, double progress) {
@@ -172,18 +274,18 @@ class _MapFeedViewState extends State<MapFeedView>
     );
   }
 
-  void _animateLocation(MapLibreMapController map, Position position) {
-    final target = LatLng(position.latitude, position.longitude);
+  void _animateLocation(
+      MapLibreMapController map, Position position, LatLng target) {
     final heading = position.heading;
     final bearing = position.hasHeading && heading.isFinite && heading >= 0
         ? heading % 360
         : _renderedFollowCamera?.bearing ?? map.cameraPosition?.bearing ?? 0;
-    final follow = _followLocked
+    final follow = _following
         ? CameraPosition(
             target: target,
             zoom: mapFeedFollowZoom(_locationSpeed(position)),
             bearing: bearing,
-            tilt: _is3D ? _default3DTilt : 0,
+            tilt: _is3D ? mapFeedFollowTilt(_locationSpeed(position)) : 0,
           )
         : null;
     if (_markerTarget != target || _followTarget != follow) {
@@ -214,7 +316,7 @@ class _MapFeedViewState extends State<MapFeedView>
 
   CameraPosition? _followCameraFrame(LatLng? marker, double progress) {
     final end = _followTarget;
-    if (!_followLocked || marker == null || end == null) return null;
+    if (!_following || marker == null || end == null) return null;
     final start = _followStart;
     if (start == null || progress == 1) return end;
     // When acquiring Follow, the camera may need to catch up to an already
@@ -228,7 +330,7 @@ class _MapFeedViewState extends State<MapFeedView>
       bearing:
           (start.bearing + _angleDelta(start.bearing, end.bearing) * progress) %
               360,
-      tilt: end.tilt,
+      tilt: _is3D ? start.tilt + (end.tilt - start.tilt) * progress : 0,
     );
   }
 
@@ -245,7 +347,7 @@ class _MapFeedViewState extends State<MapFeedView>
         final style = _style;
         if (map == null || !_styleReady) return;
         if (_markerTarget != null &&
-            _followLocked &&
+            _following &&
             (_changingDimension || _insetAnimation != null)) {
           return;
         }
@@ -265,7 +367,7 @@ class _MapFeedViewState extends State<MapFeedView>
               mapFeedLocationData(
                 latitude: marker?.latitude,
                 longitude: marker?.longitude,
-                following: _followLocked,
+                following: _following,
               ),
             ),
             if (camera != null)
@@ -281,7 +383,7 @@ class _MapFeedViewState extends State<MapFeedView>
         if (mounted && _map == map && _styleReady && _style == style) {
           _renderedMarker = _markerTarget == null ? null : marker;
           _renderedFollowCamera =
-              _followLocked && _markerTarget != null ? camera : null;
+              _following && _markerTarget != null ? camera : null;
           _projectPosition();
         }
       } while (mounted && _locationFramePending);
@@ -295,13 +397,16 @@ class _MapFeedViewState extends State<MapFeedView>
     if (map == null || !_styleReady) return;
     final request = ++_positionRequest;
     final position = _position;
+    final style = _style;
     if (_changingDimension) return;
     try {
-      final insets = position != null && _followLocked
+      final insets = position != null && _following
           ? mapFeedFollowInsets(
                   showProfile: _showProfile, showSpeed: _showSpeed) +
               _followControlsInsets
-          : EdgeInsets.zero;
+          : _autoFocusPaused && position != null
+              ? _cameraInsets ?? EdgeInsets.zero
+              : EdgeInsets.zero;
       if (insets != _cameraInsets) {
         _cameraInsets = insets;
         final animation = map.updateContentInsets(insets, !_reduceMotion);
@@ -317,20 +422,48 @@ class _MapFeedViewState extends State<MapFeedView>
       } else {
         await _insetAnimation;
       }
-      if (!mounted ||
-          !_styleReady ||
-          request != _positionRequest ||
-          _changingDimension) {
-        return;
-      }
+      bool isCurrent() =>
+          mounted &&
+          _map == map &&
+          _styleReady &&
+          _style == style &&
+          request == _positionRequest &&
+          !_changingDimension &&
+          _position == position;
+      if (!isCurrent()) return;
       if (position != null) {
-        _animateLocation(map, position);
+        final raw = LatLng(position.latitude, position.longitude);
+        final snapped = _driving && _mapVisible
+            ? await findMapFeedRoad(
+                map,
+                position,
+                screenScale: _mapScreenScale,
+              )
+            : null;
+        if (isCurrent()) _animateLocation(map, position, snapped ?? raw);
       } else {
         _projectPosition();
       }
     } on PlatformException {
       // The platform view can be closing or replacing its current style.
     }
+  }
+
+  double get _mapScreenScale => defaultTargetPlatform == TargetPlatform.android
+      ? MediaQuery.devicePixelRatioOf(context)
+      : 1;
+
+  void _retryRoadMatch() {
+    final position = _position;
+    if (!_driving ||
+        !_mapVisible ||
+        position == null ||
+        _roadMatchRetried == position ||
+        _markerTarget != LatLng(position.latitude, position.longitude)) {
+      return;
+    }
+    _roadMatchRetried = position;
+    unawaited(_updatePosition());
   }
 
   Future<void> _moveCamera(MapLibreMapController map, CameraUpdate update,
@@ -347,7 +480,7 @@ class _MapFeedViewState extends State<MapFeedView>
   }
 
   void _refreshLocationCards() {
-    if (_followLocked) {
+    if (_following) {
       unawaited(_updatePosition());
     } else {
       _projectPosition();
@@ -374,9 +507,7 @@ class _MapFeedViewState extends State<MapFeedView>
     }
     _projectingLocation = true;
     try {
-      final ratio = defaultTargetPlatform == TargetPlatform.android
-          ? MediaQuery.devicePixelRatioOf(context)
-          : 1.0;
+      final ratio = _mapScreenScale;
       final point = await map.toScreenLocation(marker);
       if (mounted &&
           _map == map &&
@@ -400,21 +531,21 @@ class _MapFeedViewState extends State<MapFeedView>
   }
 
   void _refreshClock() {
-    final now = DateTime.now();
-    final brightness = mapFeedBrightness(Theme.of(context).brightness, now);
-    final theme =
-        ThemeScope.maybeOf(context)?.mapFeedTheme ?? MapFeedTheme.standard;
+    final now = widget.now();
+    final preferences = ThemeScope.maybeOf(context);
+    _dayNightCycle = preferences?.mapDayNightCycle ?? false;
+    final brightness = mapFeedBrightness(Theme.of(context).brightness, now,
+        source: _dayNightCycle
+            ? MapFeedThemeSource.localTime
+            : MapFeedThemeSource.appTheme);
+    final theme = preferences?.mapFeedTheme ?? MapFeedTheme.standard;
     final variant = (theme: theme, brightness: brightness);
     if (_requestedStyle != variant) unawaited(_loadStyle(variant));
 
-    if (mapFeedThemeSource == MapFeedThemeSource.localTime) {
-      _clockTimer?.cancel();
-      final next = now.hour < 6
-          ? DateTime(now.year, now.month, now.day, 6)
-          : now.hour < 18
-              ? DateTime(now.year, now.month, now.day, 18)
-              : DateTime(now.year, now.month, now.day + 1, 6);
-      _clockTimer = Timer(next.difference(now), _refreshClock);
+    _clockTimer?.cancel();
+    if (_dayNightCycle && _mapVisible) {
+      _clockTimer =
+          Timer(nextMapFeedThemeChange(now).difference(now), _refreshClock);
     }
   }
 
@@ -480,7 +611,11 @@ class _MapFeedViewState extends State<MapFeedView>
         if (!mounted) return;
         setState(() => _is3D = true);
       }
-      final camera = CameraUpdate.tiltTo(enable ? _default3DTilt : 0);
+      final camera = CameraUpdate.tiltTo(enable
+          ? (_following
+              ? mapFeedFollowTilt(_locationSpeed(_position))
+              : mapFeedDefault3DTilt)
+          : 0);
       await _moveCamera(map, camera, finishIfInterrupted: true);
       if (!mounted) return;
       if (enable) {
@@ -496,17 +631,17 @@ class _MapFeedViewState extends State<MapFeedView>
         setState(() => _changingDimension = false);
         _applyRequestedStyle();
         if (_position != null || _cameraInsets != EdgeInsets.zero) {
-          _onPositionChanged();
+          unawaited(_updatePosition());
         }
       }
     }
   }
 
   void _show3DGestureHint() {
-    if (!_is3D || _followLocked || _hasShown3DGestureHint) return;
+    if (!_is3D || _lockGestures || _hasShown3DGestureHint) return;
     _hasShown3DGestureHint = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _is3D && !_followLocked) {
+      if (mounted && _is3D && !_lockGestures) {
         _dimensionTooltip.currentState?.ensureTooltipVisible();
       }
     });
@@ -519,6 +654,7 @@ class _MapFeedViewState extends State<MapFeedView>
     _locationMotion.dispose();
     _locationOnScreen.dispose();
     _clockTimer?.cancel();
+    _autoFocusTimer?.cancel();
     _lifecycle.dispose();
     super.dispose();
   }
@@ -526,9 +662,18 @@ class _MapFeedViewState extends State<MapFeedView>
   @override
   Widget build(BuildContext context) {
     final tabBarProgress = MapFeedTabBar.progressOf(context);
-    return AnimatedBuilder(
-      animation: tabBarProgress,
-      builder: (context, _) => _buildMap(context, tabBarProgress.value),
+    final appTheme = Theme.of(context);
+    final brightness = _requestedStyle?.brightness ?? appTheme.brightness;
+    return Theme(
+      data: brightness == appTheme.brightness
+          ? appTheme
+          : brightness == Brightness.light
+              ? _lightMapTheme
+              : _darkMapTheme,
+      child: AnimatedBuilder(
+        animation: tabBarProgress,
+        builder: (context, _) => _buildMap(context, tabBarProgress.value),
+      ),
     );
   }
 
@@ -540,15 +685,19 @@ class _MapFeedViewState extends State<MapFeedView>
     // Keep bottom controls accessible above the bar in either toggle state.
     final bottomControlInset =
         safeInsets.bottom + MapFeedTabBar.barHeight * tabBarProgress;
-    final themeButtonBottom = bottomControlInset + 40;
+    final themeButtonBottom = bottomControlInset + 8;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
     final controlsAxis = landscape ? Axis.horizontal : Axis.vertical;
     final themeButton = _control(
       palette,
-      isDark ? 'Switch to light theme' : 'Switch to dark theme',
-      () => ThemeScope.of(context).toggle(),
+      _dayNightCycle
+          ? 'Day and Night cycle is on'
+          : isDark
+              ? 'Switch to light theme'
+              : 'Switch to dark theme',
+      _dayNightCycle ? null : () => ThemeScope.of(context).toggle(),
       Icon(isDark ? Icons.light_mode : Icons.dark_mode, size: 21),
       active: isDark,
     );
@@ -565,33 +714,61 @@ class _MapFeedViewState extends State<MapFeedView>
         ),
       _ => ('Enable location', Icons.location_off),
     };
-    final followLocked = _followLocked;
+    final canUseLocation = locationEnabled && _styleReady;
+    final (focusLabel, focusIcon) = switch (_focusMode) {
+      _FocusMode.freeRoam => (
+          'Free Roam. Tap to follow.',
+          Icons.location_searching
+        ),
+      _FocusMode.follow => ('Follow. Tap for Auto Focus.', Icons.my_location),
+      _FocusMode.autoFocus => (
+          'Auto Focus. Tap for Free Roam.',
+          Icons.center_focus_strong
+        ),
+    };
     return ColoredBox(
       color: palette.bg,
       child: Stack(
         fit: StackFit.expand,
         children: [
           if (style != null)
-            MapLibreMap(
-              initialCameraPosition: _initialCamera,
-              styleString: style,
-              onMapCreated: (map) {
-                _map = map;
-                _cameraInsets = EdgeInsets.zero;
+            Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: _mapPointerDown,
+              onPointerMove: _mapPointerMove,
+              onPointerUp: _mapPointerEnd,
+              onPointerCancel: _mapPointerEnd,
+              onPointerSignal: (event) {
+                if (event is PointerScrollEvent) _pauseAutoFocus();
               },
-              onStyleLoadedCallback: () => unawaited(_onStyleLoaded(style)),
-              myLocationEnabled: false,
-              compassEnabled: false,
-              tiltGesturesEnabled:
-                  _is3D && !followLocked && !_changingDimension,
-              rotateGesturesEnabled: !followLocked && !_changingDimension,
-              scrollGesturesEnabled: !followLocked && !_changingDimension,
-              zoomGesturesEnabled: !followLocked && !_changingDimension,
-              trackCameraPosition: locationEnabled,
-              onCameraMove: (_) => _projectPosition(),
-              onCameraIdle: _projectPosition,
-              attributionButtonMargins:
-                  Point(8 + safeInsets.right, 8 + bottomControlInset),
+              child: MapLibreMap(
+                initialCameraPosition: _initialCamera,
+                styleString: style,
+                onMapCreated: (map) {
+                  _map = map;
+                  _cameraInsets = EdgeInsets.zero;
+                },
+                onStyleLoadedCallback: () => unawaited(_onStyleLoaded(style)),
+                myLocationEnabled: false,
+                compassEnabled: false,
+                tiltGesturesEnabled:
+                    _is3D && !_lockGestures && !_changingDimension,
+                rotateGesturesEnabled: !_lockGestures && !_changingDimension,
+                scrollGesturesEnabled: !_lockGestures && !_changingDimension,
+                zoomGesturesEnabled: !_lockGestures && !_changingDimension,
+                trackCameraPosition: locationEnabled,
+                onCameraMove: (_) {
+                  if (_autoFocusPaused && _mapPointers.isEmpty) {
+                    _scheduleAutoFocus();
+                  }
+                  _projectPosition();
+                },
+                onCameraIdle: _projectPosition,
+                onMapIdle: _retryRoadMatch,
+                attributionButtonPosition: AttributionButtonPosition.bottomLeft,
+                attributionButtonMargins:
+                    Point(8 + safeInsets.left, 8 + bottomControlInset),
+              ),
             ),
           if (location != null)
             Positioned.fill(
@@ -633,98 +810,115 @@ class _MapFeedViewState extends State<MapFeedView>
             )
           else if (style == null)
             const Center(child: CircularProgressIndicator.adaptive()),
-          if (style != null || location?.supported == true || landscape)
-            Positioned(
-              top: safeInsets.top + _controlsMargin,
-              left: landscape ? safeInsets.left + _controlsMargin : null,
-              right: rightInset,
-              bottom: landscape
-                  ? null
-                  : themeButtonBottom + _controlSize + _controlSpacing,
-              child: Align(
-                alignment: Alignment.topRight,
-                child: SingleChildScrollView(
-                  scrollDirection: controlsAxis,
-                  child: Flex(
-                    direction: controlsAxis,
-                    mainAxisSize: MainAxisSize.min,
-                    spacing: _controlSpacing,
-                    children: [
-                      if (style != null)
-                        _control(
+          Positioned(
+            top: safeInsets.top + _controlsMargin,
+            left: landscape
+                ? safeInsets.left +
+                    _controlsMargin +
+                    _controlSize +
+                    _controlSpacing
+                : null,
+            right: rightInset,
+            bottom: landscape
+                ? null
+                : themeButtonBottom + _controlSize + _controlSpacing,
+            child: Align(
+              alignment: Alignment.topRight,
+              child: SingleChildScrollView(
+                scrollDirection: controlsAxis,
+                child: Flex(
+                  direction: controlsAxis,
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: _controlSpacing,
+                  children: [
+                    _control(
+                      palette,
+                      _is3D && !_lockGestures
+                          ? 'Switch to 2D map\nDrag up or down with two fingers to tilt. Twist to rotate.'
+                          : _is3D
+                              ? 'Switch to 2D map'
+                              : 'Switch to 3D map',
+                      _styleReady && !_changingDimension && !_styleFailed
+                          ? _toggleDimension
+                          : null,
+                      Text(_is3D ? '3D' : '2D'),
+                      active: _is3D,
+                      tooltipKey: _dimensionTooltip,
+                    ),
+                    _control(
+                      palette,
+                      locationLabel,
+                      location == null || !location.supported || location.busy
+                          ? null
+                          : () {
+                              if (location.enabled &&
+                                  !location.backgroundEnabled) {
+                                unawaited(location.setBackgroundEnabled(true));
+                              } else {
+                                unawaited(
+                                    location.setEnabled(!location.enabled));
+                              }
+                            },
+                      location?.busy == true
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2))
+                          : Icon(locationIcon, size: 21),
+                      active: locationEnabled,
+                    ),
+                    _control(
+                        palette,
+                        focusLabel,
+                        canUseLocation ? _cycleFocus : null,
+                        Icon(focusIcon, size: 21),
+                        active: _following),
+                    _control(
+                        palette,
+                        _showProfile ? 'Hide profile' : 'Show profile',
+                        canUseLocation
+                            ? () {
+                                setState(() => _showProfile = !_showProfile);
+                                _refreshLocationCards();
+                              }
+                            : null,
+                        Icon(
+                            _showProfile
+                                ? Icons.account_circle
+                                : Icons.account_circle_outlined,
+                            size: 21),
+                        active: _showProfile),
+                    if (_driving)
+                      _control(
                           palette,
-                          _is3D && !followLocked
-                              ? 'Switch to 2D map\nDrag up or down with two fingers to tilt. Twist to rotate.'
-                              : _is3D
-                                  ? 'Switch to 2D map'
-                                  : 'Switch to 3D map',
-                          _styleReady && !_changingDimension && !_styleFailed
-                              ? _toggleDimension
+                          _showSpeed ? 'Hide speed' : 'Show speed',
+                          canUseLocation
+                              ? () {
+                                  setState(
+                                      () => _speedEnabled = !_speedEnabled);
+                                  _refreshLocationCards();
+                                }
                               : null,
-                          Text(_is3D ? '3D' : '2D'),
-                          active: _is3D,
-                          tooltipKey: _dimensionTooltip,
-                        ),
-                      if (location != null && location.supported)
-                        _control(
-                          palette,
-                          locationLabel,
-                          location.busy
-                              ? null
-                              : () {
-                                  if (location.enabled &&
-                                      !location.backgroundEnabled) {
-                                    unawaited(
-                                        location.setBackgroundEnabled(true));
-                                  } else {
-                                    unawaited(
-                                        location.setEnabled(!location.enabled));
-                                  }
-                                },
-                          location.busy
-                              ? const SizedBox.square(
-                                  dimension: 18,
-                                  child:
-                                      CircularProgressIndicator(strokeWidth: 2))
-                              : Icon(locationIcon, size: 21),
-                          active: locationEnabled,
-                        ),
-                      if (locationEnabled && _styleReady) ...[
-                        _control(
-                            palette,
-                            _following
-                                ? 'Stop following'
-                                : 'Follow my location', () {
-                          setState(() => _following = !_following);
-                          unawaited(_updatePosition());
-                          if (!_following) _show3DGestureHint();
-                        }, const Icon(Icons.my_location, size: 21),
-                            active: _following),
-                        _control(palette,
-                            _showProfile ? 'Hide profile' : 'Show profile', () {
-                          setState(() => _showProfile = !_showProfile);
-                          _refreshLocationCards();
-                        },
-                            Icon(
-                                _showProfile
-                                    ? Icons.account_circle
-                                    : Icons.account_circle_outlined,
-                                size: 21),
-                            active: _showProfile),
-                        _control(
-                            palette, _showSpeed ? 'Hide speed' : 'Show speed',
-                            () {
-                          setState(() => _showSpeed = !_showSpeed);
-                          _refreshLocationCards();
-                        }, const Icon(Icons.speed, size: 21),
-                            active: _showSpeed),
-                      ],
-                      if (landscape) themeButton,
-                    ],
-                  ),
+                          const Icon(Icons.speed, size: 21),
+                          active: _showSpeed),
+                    if (landscape) themeButton,
+                  ],
                 ),
               ),
             ),
+          ),
+          Positioned(
+            top: safeInsets.top + _controlsMargin,
+            left: safeInsets.left + _controlsMargin,
+            child: MapFeedModePicker(
+              mode: _mode,
+              onChanged: (mode) {
+                if (mode == _mode) return;
+                setState(() => _mode = mode);
+                _roadMatchRetried = null;
+                unawaited(_updatePosition());
+              },
+            ),
+          ),
           if (!landscape)
             Positioned(
               right: rightInset,
@@ -739,7 +933,11 @@ class _MapFeedViewState extends State<MapFeedView>
   Widget _control(
       CLPalette palette, String label, VoidCallback? onTap, Widget child,
       {required bool active, GlobalKey<TooltipState>? tooltipKey}) {
-    final color = active ? palette.green : palette.gold;
+    final color = onTap == null
+        ? palette.text3
+        : active
+            ? palette.green
+            : palette.gold;
     final duration =
         _reduceMotion ? Duration.zero : const Duration(milliseconds: 180);
     return Material(

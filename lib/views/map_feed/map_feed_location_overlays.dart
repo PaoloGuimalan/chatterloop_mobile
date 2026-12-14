@@ -35,13 +35,26 @@ double? mapFeedSpeedKmh(double metersPerSecond) =>
 
 double mapFeedFollowZoom(double? speedKmh) {
   if (speedKmh == null || !speedKmh.isFinite) return 17;
-  const walkingSpeed = 5.0;
-  const highwaySpeed = 105.0;
   const closestZoom = 18.0;
   const farthestZoom = 16.75;
-  final progress = ((speedKmh - walkingSpeed) / (highwaySpeed - walkingSpeed))
+  return closestZoom + (farthestZoom - closestZoom) * _speedProgress(speedKmh);
+}
+
+const mapFeedDefault3DTilt = 45.0;
+
+double mapFeedFollowTilt(double? speedKmh) {
+  const stationaryTilt = 30.0;
+  const highwayTilt = 58.0;
+  return stationaryTilt +
+      (highwayTilt - stationaryTilt) * _speedProgress(speedKmh);
+}
+
+double _speedProgress(double? speedKmh) {
+  const walkingSpeed = 5.0;
+  const highwaySpeed = 105.0;
+  if (speedKmh == null || !speedKmh.isFinite) return 0;
+  return ((speedKmh - walkingSpeed) / (highwaySpeed - walkingSpeed))
       .clamp(0.0, 1.0);
-  return closestZoom + (farthestZoom - closestZoom) * progress;
 }
 
 class MapFeedLocationOverlays extends StatefulWidget {
