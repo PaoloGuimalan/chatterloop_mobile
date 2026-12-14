@@ -62,6 +62,7 @@ PostPreviewAuthor _tag(String name, {bool realm = false}) => PostPreviewAuthor(
     );
 
 PostPreview _post({
+  PostPreviewAuthor author = _author,
   List<PostReference> references = const [],
   List<PostReactionCount> reactions = const [],
   String? entityReaction,
@@ -79,7 +80,7 @@ PostPreview _post({
       datePosted: DateTime.now().subtract(const Duration(hours: 2)),
       references: references,
       reactions: reactions,
-      author: _author,
+      author: author,
       likesCount: 0,
       commentsCount: comments,
       isShared: isShared,
@@ -100,6 +101,40 @@ void main() {
   // fails on it. Zero makes the detector report inline instead - and it's
   // what the telemetry tests below need in order to observe anything at all.
   VisibilityDetectorController.instance.updateInterval = Duration.zero;
+
+  testWidgets('post authors show their verification and page or bot markers',
+      (tester) async {
+    for (final (type, icon) in [
+      ('realm', Icons.flag_outlined),
+      ('bot', Icons.smart_toy),
+    ]) {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: PostCard(
+            post: _post(
+              author: PostPreviewAuthor(
+                entityId: 'author-$type',
+                type: type,
+                displayName: 'Trail Reporter',
+                handle: 'trail-reporter',
+                isVerified: true,
+              ),
+            ),
+          ),
+        ),
+      ));
+      final authorName = find.byWidgetPredicate((widget) {
+        if (widget is! Text || widget.textSpan == null) return false;
+        final name =
+            widget.textSpan!.toPlainText(includeSemanticsLabels: false);
+        return name.startsWith('Trail Reporter') &&
+            name.contains(String.fromCharCode(Icons.verified.codePoint)) &&
+            name.contains(String.fromCharCode(icon.codePoint));
+      });
+      expect(authorName, findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
 
   group('reaction verb', () {
     test('no reaction yet -> add', () {

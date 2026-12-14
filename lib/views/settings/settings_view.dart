@@ -92,14 +92,19 @@ class SettingsScreen extends StatelessWidget {
         ],
       ),
       _SettingsCategory(
-        "Location",
-        "View and/or modify how the app displays your location",
+        "Map",
+        "Manage Map Feed appearance and location",
         [
           _SettingsItem(
-              Icons.map_outlined,
-              "Map Feed Access",
+              Icons.location_on_outlined,
+              "Location",
               "Change how Map Feed uses or displays your location",
               () => context.push('/settings/map')),
+          _SettingsItem(
+              Icons.palette_outlined,
+              "Theme",
+              "Choose how Map Feed looks",
+              () => context.push('/settings/map/theme')),
         ],
       ),
       _SettingsCategory('Realms', 'Manage realms you can restore', [

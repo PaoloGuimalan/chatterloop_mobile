@@ -112,6 +112,7 @@ class PostPreviewAuthor {
 
   bool get isRealm => type == "realm";
   bool get isCommunity => isRealm && realmType == 'community';
+  bool get isBot => type == 'bot';
   bool get isAnonymous => type == 'anonymous';
   bool get canOpenProfile =>
       !isAnonymous && entityId.isNotEmpty && handle.isNotEmpty;

@@ -46,7 +46,7 @@ class _MapFeedSettingsScreenState extends State<MapFeedSettingsScreen> {
     final checking = location?.busy ?? false;
     return CLScreen(
       backgroundColor: p.bg,
-      appBar: AppBar(title: const Text('Map Feed Access')),
+      appBar: AppBar(title: const Text('Location')),
       body: !_loaded
           ? Center(child: CircularProgressIndicator(color: p.brand))
           : SingleChildScrollView(

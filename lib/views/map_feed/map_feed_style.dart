@@ -1,7 +1,10 @@
 import 'dart:convert';
 
+import 'package:chatterloop_app/core/design/theme_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+
+import 'map_feed_vice_city_style.dart';
 
 // MapTiler's public client key also serves the web Map Feed. Builds can
 // supply a platform-specific public key using --dart-define.
@@ -32,9 +35,13 @@ Map<String, dynamic> mapFeedLocationData({
       ],
     };
 
-Future<String> loadMapFeedStyle(Brightness brightness) async {
+Future<String> loadMapFeedStyle(
+  Brightness brightness, {
+  MapFeedTheme theme = MapFeedTheme.standard,
+}) async {
   final dark = brightness == Brightness.dark;
-  final styleName = dark ? 'basic-v2-dark' : 'basic-v2';
+  final viceCity = theme == MapFeedTheme.viceCity;
+  final styleName = dark && !viceCity ? 'basic-v2-dark' : 'basic-v2';
   final response = await http
       .get(Uri.https('api.maptiler.com', '/maps/$styleName/style.json',
           {'key': _mapTilerClientKey}))
@@ -44,7 +51,12 @@ Future<String> loadMapFeedStyle(Brightness brightness) async {
         'Map style request failed (${response.statusCode}).');
   }
 
-  final style = jsonDecode(response.body);
+  // MapTiler's basic style can supply a base with the linear interpolator.
+  final body = viceCity
+      ? response.body.replaceAll(
+          RegExp(r'\[\s*"linear"\s*,\s*2\s*\]'), '["exponential",2]')
+      : response.body;
+  final style = jsonDecode(body);
   if (style is! Map<String, dynamic> ||
       style['sources'] is! Map<String, dynamic> ||
       style['layers'] is! List<dynamic>) {
@@ -67,7 +79,7 @@ Future<String> loadMapFeedStyle(Brightness brightness) async {
     'source-layer': 'building',
     'minzoom': 15,
     'layout': {'visibility': 'none'},
-    'paint': {
+    'paint': <String, dynamic>{
       'fill-extrusion-color': [
         'interpolate',
         ['linear'],
@@ -116,5 +128,16 @@ Future<String> loadMapFeedStyle(Brightness brightness) async {
       'circle-opacity': 0.9,
     },
   });
+  if (viceCity) {
+    applyViceCityStyle(
+      style,
+      brightness: brightness,
+      satelliteUrl: Uri.https(
+          'api.maptiler.com',
+          '/tiles/satellite-v2/tiles.json',
+          {'key': _mapTilerClientKey}).toString(),
+      buildingsLayer: mapFeedBuildingsLayer,
+    );
+  }
   return jsonEncode(style);
 }

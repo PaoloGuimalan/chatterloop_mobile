@@ -348,31 +348,23 @@ class _HomeTabScaffoldState extends State<HomeTabScaffold> {
                     ),
                   ),
                 Expanded(
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      AnimatedSlide(
-                        offset: _tabSlide,
-                        duration: _tabSlideDur,
-                        curve: Curves.easeOutCubic,
-                        // The map draws under the system bars and cutout. Other
-                        // tabs keep clear of the sides in landscape.
-                        child: SafeArea(
-                          top: false,
-                          left: !isMapTab,
-                          right: !isMapTab,
-                          bottom: false,
-                          child: widget.navigationShell,
-                        ),
+                  child: MapFeedTabBar(
+                    enabled: isMapTab,
+                    bar: bottomBar,
+                    content: AnimatedSlide(
+                      offset: _tabSlide,
+                      duration: _tabSlideDur,
+                      curve: Curves.easeOutCubic,
+                      // The map draws under the system bars and cutout. Other
+                      // tabs keep clear of the sides in landscape.
+                      child: SafeArea(
+                        top: false,
+                        left: !isMapTab,
+                        right: !isMapTab,
+                        bottom: false,
+                        child: widget.navigationShell,
                       ),
-                      if (isMapTab)
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          child: MapFeedTabBar(bar: bottomBar),
-                        ),
-                    ],
+                    ),
                   ),
                 ),
                 if (!isMapTab) bottomBar,

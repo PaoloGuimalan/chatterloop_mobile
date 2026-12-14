@@ -5,15 +5,43 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _kThemeKey = 'cl_theme';
+const _mapFeedThemeKey = 'cl_map_feed_theme';
+
+enum MapFeedTheme {
+  standard('Default'),
+  viceCity('Vice City');
+
+  const MapFeedTheme(this.label);
+
+  final String label;
+}
 
 class ThemeController extends ChangeNotifier {
   ThemeMode _mode = ThemeMode.light;
   ThemeMode get mode => _mode;
+  MapFeedTheme _mapFeedTheme = MapFeedTheme.standard;
+  MapFeedTheme get mapFeedTheme => _mapFeedTheme;
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_kThemeKey);
     _mode = raw == 'dark' ? ThemeMode.dark : ThemeMode.light;
+    final mapTheme = prefs.getString(_mapFeedThemeKey);
+    _mapFeedTheme = MapFeedTheme.values.firstWhere(
+      (theme) => theme.name == mapTheme,
+      orElse: () => MapFeedTheme.standard,
+    );
+    notifyListeners();
+  }
+
+  Future<void> setMapFeedTheme(MapFeedTheme theme) async {
+    if (theme == _mapFeedTheme) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setString(_mapFeedThemeKey, theme.name)) {
+      await prefs.reload();
+      throw Exception('Couldn’t save the map theme.');
+    }
+    _mapFeedTheme = theme;
     notifyListeners();
   }
 
@@ -38,8 +66,12 @@ class ThemeScope extends InheritedNotifier<ThemeController> {
   });
 
   static ThemeController of(BuildContext context) {
-    final scope = context.dependOnInheritedWidgetOfExactType<ThemeScope>();
-    assert(scope != null, 'ThemeScope missing — wrap your app in ThemeScope.');
-    return scope!.notifier!;
+    final controller = maybeOf(context);
+    assert(controller != null,
+        'ThemeScope missing — wrap your app in ThemeScope.');
+    return controller!;
   }
+
+  static ThemeController? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ThemeScope>()?.notifier;
 }

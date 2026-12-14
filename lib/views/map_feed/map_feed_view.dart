@@ -17,6 +17,8 @@ import 'map_feed_location_overlays.dart';
 import 'map_feed_style.dart';
 import 'map_feed_theme.dart';
 
+typedef _StyleVariant = ({MapFeedTheme theme, Brightness brightness});
+
 class MapFeedView extends StatefulWidget {
   const MapFeedView({super.key});
 
@@ -37,7 +39,7 @@ class _MapFeedViewState extends State<MapFeedView>
     zoom: 16,
   );
 
-  final _styles = <Brightness, String>{};
+  final _styles = <_StyleVariant, String>{};
   final _dimensionTooltip = GlobalKey<TooltipState>();
   DeviceLocationController? _location;
   final _locationOnScreen = ValueNotifier<Offset?>(null);
@@ -60,7 +62,7 @@ class _MapFeedViewState extends State<MapFeedView>
   Future<void>? _insetAnimation;
   EdgeInsets _followControlsInsets = EdgeInsets.zero;
   int _positionRequest = 0;
-  Brightness? _requestedBrightness;
+  _StyleVariant? _requestedStyle;
   String? _style;
   Timer? _clockTimer;
   late final AppLifecycleListener _lifecycle;
@@ -400,7 +402,10 @@ class _MapFeedViewState extends State<MapFeedView>
   void _refreshClock() {
     final now = DateTime.now();
     final brightness = mapFeedBrightness(Theme.of(context).brightness, now);
-    if (_requestedBrightness != brightness) unawaited(_loadStyle(brightness));
+    final theme =
+        ThemeScope.maybeOf(context)?.mapFeedTheme ?? MapFeedTheme.standard;
+    final variant = (theme: theme, brightness: brightness);
+    if (_requestedStyle != variant) unawaited(_loadStyle(variant));
 
     if (mapFeedThemeSource == MapFeedThemeSource.localTime) {
       _clockTimer?.cancel();
@@ -413,15 +418,16 @@ class _MapFeedViewState extends State<MapFeedView>
     }
   }
 
-  Future<void> _loadStyle(Brightness brightness) async {
+  Future<void> _loadStyle(_StyleVariant variant) async {
     final request = ++_styleRequest;
-    _requestedBrightness = brightness;
+    _requestedStyle = variant;
     final retry = _styleFailed;
     if (retry) setState(() => _styleFailed = false);
     try {
-      final style = _styles[brightness] ?? await loadMapFeedStyle(brightness);
+      final style = _styles[variant] ??
+          await loadMapFeedStyle(variant.brightness, theme: variant.theme);
       if (!mounted || request != _styleRequest) return;
-      _styles[brightness] = style;
+      _styles[variant] = style;
       if (retry && style == _style && !_styleReady) {
         await _onStyleLoaded(style);
       } else {
@@ -435,7 +441,7 @@ class _MapFeedViewState extends State<MapFeedView>
   }
 
   void _applyRequestedStyle() {
-    final style = _styles[_requestedBrightness];
+    final style = _styles[_requestedStyle];
     if (style == null || style == _style || _changingDimension) return;
     setState(() {
       _style = style;
@@ -519,12 +525,21 @@ class _MapFeedViewState extends State<MapFeedView>
 
   @override
   Widget build(BuildContext context) {
+    final tabBarProgress = MapFeedTabBar.progressOf(context);
+    return AnimatedBuilder(
+      animation: tabBarProgress,
+      builder: (context, _) => _buildMap(context, tabBarProgress.value),
+    );
+  }
+
+  Widget _buildMap(BuildContext context, double tabBarProgress) {
     final palette = cl(context);
     final style = _style;
     final safeInsets = MediaQuery.paddingOf(context);
     final rightInset = safeInsets.right + _controlsMargin;
     // Keep bottom controls accessible above the bar in either toggle state.
-    final bottomControlInset = safeInsets.bottom + MapFeedTabBar.barHeight;
+    final bottomControlInset =
+        safeInsets.bottom + MapFeedTabBar.barHeight * tabBarProgress;
     final themeButtonBottom = bottomControlInset + 40;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final landscape =
@@ -609,7 +624,7 @@ class _MapFeedViewState extends State<MapFeedView>
                       CLBtn(
                         label: 'Retry',
                         onPressed: () =>
-                            unawaited(_loadStyle(_requestedBrightness!)),
+                            unawaited(_loadStyle(_requestedStyle!)),
                       ),
                     ],
                   ),
@@ -622,7 +637,9 @@ class _MapFeedViewState extends State<MapFeedView>
             Positioned(
               top: safeInsets.top + _controlsMargin,
               left: landscape ? safeInsets.left + _controlsMargin : null,
-              right: rightInset,
+              right: landscape
+                  ? rightInset + _controlSize + _controlSpacing
+                  : rightInset,
               bottom: landscape
                   ? null
                   : themeButtonBottom + _controlSize + _controlSpacing,
@@ -704,18 +721,22 @@ class _MapFeedViewState extends State<MapFeedView>
                         }, const Icon(Icons.speed, size: 21),
                             active: _showSpeed),
                       ],
-                      if (landscape) themeButton,
                     ],
                   ),
                 ),
               ),
             ),
-          if (!landscape)
-            Positioned(
-              right: rightInset,
-              bottom: themeButtonBottom,
-              child: themeButton,
-            ),
+          Positioned(
+            right: rightInset,
+            top: landscape ? safeInsets.top + _controlsMargin : null,
+            bottom: landscape ? safeInsets.bottom + 40 : themeButtonBottom,
+            child: landscape
+                ? Align(
+                    alignment: Alignment(1, 1 - 2 * tabBarProgress),
+                    child: themeButton,
+                  )
+                : themeButton,
+          ),
         ],
       ),
     );

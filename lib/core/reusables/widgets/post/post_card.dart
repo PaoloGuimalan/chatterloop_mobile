@@ -539,11 +539,13 @@ class _PostCardState extends State<PostCard> {
   void _openAuthor() {
     final author = _post.author;
     if (!author.canOpenProfile) return;
-    context.push(author.isCommunity
-        ? '/communities/${Uri.encodeComponent(author.realmId ?? author.handle)}'
-        : author.isRealm
-            ? '/realm/${author.handle}'
-            : '/user/${author.handle}');
+    context.push(switch (author) {
+      PostPreviewAuthor(isCommunity: true) =>
+        '/communities/${Uri.encodeComponent(author.realmId ?? author.handle)}',
+      PostPreviewAuthor(isRealm: true) => '/realm/${author.handle}',
+      PostPreviewAuthor(isBot: true) => '/bot/${author.handle}',
+      _ => '/user/${author.handle}',
+    });
   }
 
   @override
@@ -787,17 +789,12 @@ class _PostCardState extends State<PostCard> {
                             ? (TapGestureRecognizer()..onTap = _openAuthor)
                             : null,
                       ),
-                    if (post.author.isVerified && !post.author.isCommunity)
-                      const TextSpan(text: "\u00A0\u2060"),
-                    if (post.author.isVerified && !post.author.isCommunity)
-                      TextSpan(
-                        text: String.fromCharCode(Icons.verified.codePoint),
-                        style: TextStyle(
-                          fontFamily: Icons.verified.fontFamily,
-                          package: Icons.verified.fontPackage,
-                          fontSize: 14,
-                          color: p.brand,
-                        ),
+                    if (!post.author.isCommunity)
+                      ...postEntityMarkerSpans(
+                        post.author,
+                        verifiedColor: p.brand,
+                        kindColor: text3,
+                        verifiedSize: 14,
                       ),
                     // "Marisse changed profile picture" - web puts this
                     // right after the name, before any tagging summary.

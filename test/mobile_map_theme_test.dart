@@ -1,6 +1,14 @@
+import 'dart:convert';
+
+import 'package:chatterloop_app/core/design/theme_provider.dart';
+import 'package:chatterloop_app/views/map_feed/map_feed_style.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_theme.dart';
+import 'package:chatterloop_app/views/settings/map_feed_theme_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   test('map follows app theme by default regardless of local time', () {
@@ -28,5 +36,78 @@ void main() {
         expected,
       );
     }
+  });
+
+  testWidgets('map theme selection persists separately from app brightness',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'cl_theme': 'dark'});
+    final theme = ThemeController();
+    final restored = ThemeController();
+    addTearDown(theme.dispose);
+    addTearDown(restored.dispose);
+    await theme.load();
+    await tester.pumpWidget(ThemeScope(
+      notifier: theme,
+      child: const MaterialApp(home: MapFeedThemeScreen()),
+    ));
+
+    final group = find.byType(RadioGroup<MapFeedTheme>);
+    expect(tester.widget<RadioGroup<MapFeedTheme>>(group).groupValue,
+        MapFeedTheme.standard);
+    await tester.tap(find.text('Vice City'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<RadioGroup<MapFeedTheme>>(group).groupValue,
+        MapFeedTheme.viceCity);
+    await restored.load();
+    expect(restored.mapFeedTheme, MapFeedTheme.viceCity);
+    expect(restored.mode, ThemeMode.dark);
+    await tester.tap(find.text('Default'));
+    await tester.pumpAndSettle();
+    await restored.load();
+    expect(restored.mapFeedTheme, MapFeedTheme.standard);
+  });
+
+  test('Vice City applies day and night styling while preserving map layers',
+      () async {
+    final requestedPaths = <String>[];
+    await http.runWithClient(() async {
+      for (final brightness in Brightness.values) {
+        final dark = brightness == Brightness.dark;
+        final standard = jsonDecode(await loadMapFeedStyle(brightness));
+        final vice = jsonDecode(
+            await loadMapFeedStyle(brightness, theme: MapFeedTheme.viceCity));
+        final layers = {
+          for (final layer in vice['layers'] as List) layer['id']: layer,
+        };
+        expect(standard['name'], 'Original');
+        expect(standard['sources']['chatterloop-vice-city-satellite'], isNull);
+        expect(vice['name'], dark ? 'Vice City Night' : 'Vice City Day');
+        expect(layers['Background']['paint']['background-color'],
+            dark ? '#283142' : '#a8b0ae');
+        expect(layers['Satellite detail']['type'], 'raster');
+        expect(layers['Road casing']['paint']['line-width'][1],
+            ['exponential', 2]);
+        expect(layers[mapFeedBuildingsLayer]['layout']['visibility'], 'none');
+        expect(
+            layers[mapFeedBuildingsLayer]['paint']['fill-extrusion-color'][4],
+            dark ? '#445b74' : '#7f94a4');
+        expect(layers[mapFeedLocationSource]['type'], 'circle');
+      }
+    },
+        () => MockClient((request) async {
+              requestedPaths.add(request.url.path);
+              return http.Response('''{
+        "version": 8, "name": "Original", "sources": {}, "layers": [
+          {"id": "Background", "type": "background"},
+          {"id": "Road network", "type": "line", "paint": {
+            "line-width": ["interpolate", ["linear", 2], ["zoom"], 12, 1, 16, 4]
+          }},
+          {"id": "Building", "type": "fill", "source-layer": "building"}
+        ]
+      }''', 200);
+            }));
+    expect(requestedPaths, contains('/maps/basic-v2-dark/style.json'));
+    expect(requestedPaths.where((path) => path == '/maps/basic-v2/style.json'),
+        hasLength(3));
   });
 }

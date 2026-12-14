@@ -276,27 +276,17 @@ void main() {
               theme: buildCLTheme(Brightness.light),
               darkTheme: buildCLTheme(Brightness.dark),
               themeMode: theme.mode,
-              home: Stack(
-                fit: StackFit.expand,
-                children: [
-                  const MapFeedView(),
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: MapFeedTabBar(
-                      bar: Material(
-                        child: SizedBox(
-                          height: MapFeedTabBar.barHeight,
-                          child: IconButton(
-                            icon: const Icon(Icons.home),
-                            onPressed: () => homeTaps++,
-                          ),
-                        ),
-                      ),
+              home: MapFeedTabBar(
+                content: const MapFeedView(),
+                bar: Material(
+                  child: SizedBox(
+                    height: MapFeedTabBar.barHeight,
+                    child: IconButton(
+                      icon: const Icon(Icons.home),
+                      onPressed: () => homeTaps++,
                     ),
                   ),
-                ],
+                ),
               ),
             ),
           ),
@@ -306,21 +296,39 @@ void main() {
       expect(screenWakeCalls, [true]);
       final map = find.byType(MapLibreMap);
       final mapView = tester.widget<MapLibreMap>(map);
+      final mapState = tester.state(map);
       final viewport = tester.getRect(map);
+      final portraitTheme = find.byTooltip('Switch to dark theme');
+      final expandedTheme = tester.getCenter(portraitTheme);
+      final expandedInfo = mapView.attributionButtonMargins!.y;
+      num infoInset() =>
+          tester.widget<MapLibreMap>(map).attributionButtonMargins!.y;
       final home = find.byIcon(Icons.home).hitTestable();
       expect(home, findsOneWidget);
       await tester.tap(home);
       expect(homeTaps, 1);
       await tester.tap(find.byTooltip('Hide tabs'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.getCenter(portraitTheme).dy,
+          closeTo(expandedTheme.dy + MapFeedTabBar.barHeight / 2, .01));
+      expect(infoInset(),
+          closeTo(expandedInfo - MapFeedTabBar.barHeight / 2, .01));
       await tester.pumpAndSettle();
       expect(home, findsNothing);
       expect(tester.getRect(map), viewport);
-      expect(tester.widget<MapLibreMap>(map), same(mapView));
+      expect(tester.state(map), same(mapState));
+      expect(tester.widget<MapLibreMap>(map).styleString, mapView.styleString);
+      expect(tester.getCenter(portraitTheme).dy,
+          expandedTheme.dy + MapFeedTabBar.barHeight);
+      expect(infoInset(), expandedInfo - MapFeedTabBar.barHeight);
       await tester.tap(find.byTooltip('Show tabs'));
       await tester.pumpAndSettle();
       expect(home, findsOneWidget);
       expect(tester.getRect(map), viewport);
-      expect(tester.widget<MapLibreMap>(map), same(mapView));
+      expect(tester.state(map), same(mapState));
+      expect(tester.getCenter(portraitTheme), expandedTheme);
+      expect(infoInset(), expandedInfo);
       final building = (jsonDecode(mapView.styleString)['layers'] as List)
           .singleWhere((layer) => layer['id'] == mapFeedBuildingsLayer);
       expect(building['layout']['visibility'], 'none');
@@ -385,7 +393,6 @@ void main() {
       final rail = find.byType(SingleChildScrollView);
       final scroller =
           find.descendant(of: rail, matching: find.byType(Scrollable));
-      final portraitTheme = find.byTooltip('Switch to dark theme');
       final themePosition = tester.getCenter(portraitTheme);
       expect(tester.widget<SingleChildScrollView>(rail).scrollDirection,
           Axis.vertical);
@@ -416,8 +423,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.state<ScrollableState>(scroller).position.pixels,
           greaterThan(0));
-      expect(tester.getCenter(portraitTheme).dx, lessThan(landscapeTheme.dx));
-      expect(tester.getCenter(portraitTheme).dy, landscapeTheme.dy);
+      expect(tester.getCenter(portraitTheme), landscapeTheme);
+      final landscapeViewport = tester.getRect(map);
+      await tester.tap(find.byTooltip('Hide tabs'));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(portraitTheme).bottom, 240 - 40);
+      expect(tester.getCenter(portraitTheme).dx, landscapeTheme.dx);
+      expect(infoInset(), 8);
+      expect(tester.getRect(map), landscapeViewport);
+      expect(tester.state(map), same(mapState));
+      await tester.tap(find.byTooltip('Show tabs'));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(portraitTheme), landscapeTheme);
 
       tester.state<ScrollableState>(scroller).position.jumpTo(0);
       await tester.pumpAndSettle();
@@ -436,6 +453,16 @@ void main() {
       expect(find.text('3D'), findsOneWidget);
       expect(visibility.map((call) => call.arguments['visible']),
           [true, false, true, true]);
+      await theme.setMapFeedTheme(MapFeedTheme.viceCity);
+      await tester.pumpAndSettle();
+      final viceCity = tester.widget<MapLibreMap>(map);
+      expect(jsonDecode(viceCity.styleString)['name'], 'Vice City Night');
+      expect(tester.state(map), same(mapState));
+      viceCity.onStyleLoadedCallback!();
+      await tester.pumpAndSettle();
+      expect(find.text('3D'), findsOneWidget);
+      expect(visibility.map((call) => call.arguments['visible']),
+          [true, false, true, true, true]);
       await tester.pumpWidget(const SizedBox.shrink());
       expect(screenWakeCalls, [true, false]);
     },

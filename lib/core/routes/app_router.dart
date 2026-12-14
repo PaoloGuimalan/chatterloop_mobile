@@ -65,6 +65,7 @@ import 'package:chatterloop_app/views/settings/blocked_accounts_view.dart';
 import 'package:chatterloop_app/views/settings/credentials_view.dart';
 import 'package:chatterloop_app/views/settings/data_privacy_view.dart';
 import 'package:chatterloop_app/views/settings/map_feed_view.dart';
+import 'package:chatterloop_app/views/settings/map_feed_theme_view.dart';
 import 'package:chatterloop_app/views/settings/device_sessions_view.dart';
 import 'package:chatterloop_app/views/settings/personal_information_view.dart';
 import 'package:chatterloop_app/views/settings/settings_view.dart';
@@ -496,6 +497,9 @@ GoRouter buildAppRouter(
           GoRoute(
               path: '/settings/map',
               pageBuilder: (c, s) => _clPage(s, const MapFeedSettingsScreen())),
+          GoRoute(
+              path: '/settings/map/theme',
+              pageBuilder: (c, s) => _clPage(s, const MapFeedThemeScreen())),
           GoRoute(
               path: '/notifications',
               pageBuilder: (c, s) => _clPage(s, const NotificationsView())),

@@ -106,13 +106,32 @@ void main() {
 
   testWidgets('a feed Scene opens its fullscreen viewer and stock comments',
       (tester) async {
+    final botScene = {
+      ..._scene,
+      'entity': {
+        'id': 'author',
+        'type': 'bot',
+        'details': {
+          'first_name': 'Anya',
+          'last_name': 'Reyes',
+          'username': 'anya'
+        },
+      },
+    };
+    final sceneAuthor = find.byWidgetPredicate((widget) {
+      if (widget is! Text || widget.textSpan == null) return false;
+      final byline =
+          widget.textSpan!.toPlainText(includeSemanticsLabels: false);
+      return byline.startsWith('Anya Reyes') &&
+          byline.contains(String.fromCharCode(Icons.smart_toy.codePoint));
+    });
     await tester.binding.setSurfaceSize(const Size(390, 760));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     FlutterSecureStorage.setMockInitialValues({});
     _serve(ApiClient.userService.dio, InterceptorsWrapper(
       onRequest: (options, handler) {
         final body = options.path.contains('/preview/trail/')
-            ? _scene
+            ? botScene
             : {'results': [], 'count': 0};
         handler.resolve(Response(requestOptions: options, data: body));
       },
@@ -121,7 +140,7 @@ void main() {
       GoRoute(
         path: '/',
         builder: (_, state) =>
-            Scaffold(body: PostCard(post: PostPreview.fromJson(_scene))),
+            Scaffold(body: PostCard(post: PostPreview.fromJson(botScene))),
       ),
       GoRoute(
         path: '/scenes/:id',
@@ -146,17 +165,15 @@ void main() {
     expect(find.byTooltip('Unmute Scene'), findsOneWidget);
     expect(find.byTooltip('Back'), findsNothing);
     void expectAuthorAboveCaption() {
-      final author = find.text('Anya Reyes', findRichText: true);
       final caption = find.text('A morning on the trail', findRichText: true);
-      expect(tester.getBottomLeft(author).dy,
+      expect(tester.getBottomLeft(sceneAuthor).dy,
           lessThan(tester.getTopLeft(caption).dy));
       expect(tester.getTopLeft(find.byTooltip('Post options')).dy,
-          lessThan(tester.getTopLeft(author).dy));
+          lessThan(tester.getTopLeft(sceneAuthor).dy));
     }
 
-    final feedAuthor = find.text('Anya Reyes', findRichText: true);
     final cardTop = tester.getTopLeft(find.byType(SceneItem)).dy;
-    expect(tester.getTopLeft(feedAuthor).dy, lessThan(cardTop + 35));
+    expect(tester.getTopLeft(sceneAuthor).dy, lessThan(cardTop + 35));
     await tester.tapAt(const Offset(160, 155));
     await tester.pumpAndSettle();
     final screen =

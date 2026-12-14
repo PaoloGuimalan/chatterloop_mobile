@@ -108,47 +108,8 @@ List<InlineSpan> taggingSummarySpans(
           });
         },
     ));
-    if (entity.isVerified) {
-      spans.add(const TextSpan(text: "\u00A0\u2060"));
-      spans.add(TextSpan(
-        text: String.fromCharCode(Icons.verified.codePoint),
-        style: TextStyle(
-          fontFamily: Icons.verified.fontFamily,
-          package: Icons.verified.fontPackage,
-          fontSize: 13,
-          color: linkColor,
-        ),
-      ));
-    }
-    // A tagged PAGE, marked the same way the member lists and inbox rows
-    // mark one. Muted, like the bot glyph below: it is a fact about the
-    // entity, not part of the link.
-    if (entity.isRealm) {
-      spans.add(const TextSpan(text: " ⁠"));
-      spans.add(TextSpan(
-        text: String.fromCharCode(Icons.flag_outlined.codePoint),
-        style: TextStyle(
-          fontFamily: Icons.flag_outlined.fontFamily,
-          package: Icons.flag_outlined.fontPackage,
-          fontSize: 13,
-          color: baseStyle.color,
-        ),
-      ));
-    }
-    // Says "software", never the verified glyph above - and in the muted
-    // colour, since it is a fact about the entity rather than a link.
-    if (entity.type == 'bot') {
-      spans.add(const TextSpan(text: "\u00A0\u2060"));
-      spans.add(TextSpan(
-        text: String.fromCharCode(Icons.smart_toy.codePoint),
-        style: TextStyle(
-          fontFamily: Icons.smart_toy.fontFamily,
-          package: Icons.smart_toy.fontPackage,
-          fontSize: 13,
-          color: baseStyle.color,
-        ),
-      ));
-    }
+    spans.addAll(postEntityMarkerSpans(entity,
+        verifiedColor: linkColor, kindColor: baseStyle.color));
   }
 
   if (remaining > 0) {
@@ -158,6 +119,38 @@ List<InlineSpan> taggingSummarySpans(
     ));
   }
   return spans;
+}
+
+/// Markers for author and tagged-entity names that wrap within the byline.
+List<InlineSpan> postEntityMarkerSpans(
+  PostPreviewAuthor entity, {
+  required Color verifiedColor,
+  required Color? kindColor,
+  double verifiedSize = 13,
+}) {
+  final markers = <InlineSpan>[];
+  void add(IconData icon, Color? color, double size, String label) {
+    markers.add(const TextSpan(text: '\u00A0\u2060'));
+    markers.add(TextSpan(
+      text: String.fromCharCode(icon.codePoint),
+      semanticsLabel: label,
+      style: TextStyle(
+        fontFamily: icon.fontFamily,
+        package: icon.fontPackage,
+        fontSize: size,
+        color: color,
+      ),
+    ));
+  }
+
+  if (entity.isVerified) {
+    add(Icons.verified, verifiedColor, verifiedSize, 'Verified');
+  }
+  if (entity.isRealm && !entity.isCommunity) {
+    add(Icons.flag_outlined, kindColor, 13, 'Page');
+  }
+  if (entity.isBot) add(Icons.smart_toy, kindColor, 13, 'Bot');
+  return markers;
 }
 
 class PostTagChips extends StatelessWidget {
