@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:chatterloop_app/core/design/theme_provider.dart';
+import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_style.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_theme.dart';
 import 'package:chatterloop_app/views/settings/map_feed_theme_view.dart';
@@ -48,16 +49,24 @@ void main() {
     await theme.load();
     await tester.pumpWidget(ThemeScope(
       notifier: theme,
-      child: const MaterialApp(home: MapFeedThemeScreen()),
+      child: MaterialApp(
+        theme: buildCLTheme(Brightness.dark),
+        home: const MapFeedThemeScreen(),
+      ),
     ));
 
-    final group = find.byType(RadioGroup<MapFeedTheme>);
-    expect(tester.widget<RadioGroup<MapFeedTheme>>(group).groupValue,
-        MapFeedTheme.standard);
+    final selected = find.ancestor(
+      of: find.byIcon(Icons.check_circle),
+      matching: find.byType(InkWell),
+    );
+    Finder selectedName(String name) =>
+        find.descendant(of: selected, matching: find.text(name));
+    expect(selectedName('Default'), findsOneWidget);
+    expect(find.textContaining('original street map'), findsOneWidget);
+    expect(find.textContaining('satellite detail'), findsOneWidget);
     await tester.tap(find.text('Vice City'));
     await tester.pumpAndSettle();
-    expect(tester.widget<RadioGroup<MapFeedTheme>>(group).groupValue,
-        MapFeedTheme.viceCity);
+    expect(selectedName('Vice City'), findsOneWidget);
     await restored.load();
     expect(restored.mapFeedTheme, MapFeedTheme.viceCity);
     expect(restored.mode, ThemeMode.dark);

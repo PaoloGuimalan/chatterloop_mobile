@@ -13,8 +13,8 @@ class MapFeedThemeScreen extends StatefulWidget {
 class _MapFeedThemeScreenState extends State<MapFeedThemeScreen> {
   bool _saving = false;
 
-  Future<void> _select(ThemeController controller, MapFeedTheme? theme) async {
-    if (theme == null || theme == controller.mapFeedTheme || _saving) return;
+  Future<void> _select(ThemeController controller, MapFeedTheme theme) async {
+    if (theme == controller.mapFeedTheme || _saving) return;
     setState(() => _saving = true);
     try {
       await controller.setMapFeedTheme(theme);
@@ -40,29 +40,124 @@ class _MapFeedThemeScreenState extends State<MapFeedThemeScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           CLCard(
-            padding: EdgeInsets.zero,
+            padding: const EdgeInsets.all(4),
             child: Material(
               type: MaterialType.transparency,
-              borderRadius: BorderRadius.circular(CLRadii.md),
-              clipBehavior: Clip.antiAlias,
-              child: RadioGroup<MapFeedTheme>(
-                groupValue: controller.mapFeedTheme,
-                onChanged: (theme) => _select(controller, theme),
-                child: Column(
-                  children: [
-                    for (final theme in MapFeedTheme.values)
-                      RadioListTile<MapFeedTheme>(
-                        title: Text(theme.label),
-                        value: theme,
-                        enabled: !_saving,
-                        activeColor: palette.brand,
+              child: Column(
+                children: [
+                  for (final theme in MapFeedTheme.values) ...[
+                    if (theme != MapFeedTheme.values.first)
+                      Divider(
+                        height: 9,
+                        indent: 12,
+                        endIndent: 12,
+                        color: palette.border,
                       ),
+                    _ThemeOption(
+                      theme: theme,
+                      selected: theme == controller.mapFeedTheme,
+                      onTap: _saving ? null : () => _select(controller, theme),
+                    ),
                   ],
-                ),
+                ],
               ),
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+            child: Text(
+              'Both themes follow the app’s Light or Dark mode.',
+              style: TextStyle(fontSize: CLType.caption, color: palette.text2),
+            ),
+          ),
         ],
+      ),
+    );
+  }
+}
+
+class _ThemeOption extends StatelessWidget {
+  const _ThemeOption({
+    required this.theme,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final MapFeedTheme theme;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = cl(context);
+    final (icon, description) = switch (theme) {
+      MapFeedTheme.standard => (
+          Icons.map_outlined,
+          'The original street map with simple colors and clear labels.',
+        ),
+      MapFeedTheme.viceCity => (
+          Icons.location_city_outlined,
+          'A coastal palette with satellite detail and high-contrast roads.',
+        ),
+    };
+    final radius = BorderRadius.circular(CLRadii.sm);
+    return MergeSemantics(
+      child: Semantics(
+        checked: selected,
+        inMutuallyExclusiveGroup: true,
+        enabled: onTap != null,
+        child: Ink(
+          decoration: BoxDecoration(
+            color: selected ? palette.brandSoft : Colors.transparent,
+            borderRadius: radius,
+          ),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: radius,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+              child: Row(
+                children: [
+                  Icon(icon,
+                      size: 20,
+                      color: selected ? palette.brand : palette.text2),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          theme.label,
+                          style: TextStyle(
+                            fontSize: CLType.title,
+                            fontWeight: FontWeight.w600,
+                            color: palette.text,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          description,
+                          style: TextStyle(
+                            fontSize: CLType.caption,
+                            color: palette.text2,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Icon(
+                    selected
+                        ? Icons.check_circle
+                        : Icons.radio_button_unchecked,
+                    size: 20,
+                    color: selected ? palette.brand : palette.text3,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

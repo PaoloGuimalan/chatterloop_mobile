@@ -102,7 +102,7 @@ class SettingsScreen extends StatelessWidget {
               () => context.push('/settings/map')),
           _SettingsItem(
               Icons.palette_outlined,
-              "Theme",
+              "Themes",
               "Choose how Map Feed looks",
               () => context.push('/settings/map/theme')),
         ],
