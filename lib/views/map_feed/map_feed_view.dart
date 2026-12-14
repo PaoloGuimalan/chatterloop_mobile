@@ -23,7 +23,8 @@ class MapFeedView extends StatefulWidget {
   State<MapFeedView> createState() => _MapFeedViewState();
 }
 
-class _MapFeedViewState extends State<MapFeedView> {
+class _MapFeedViewState extends State<MapFeedView>
+    with SingleTickerProviderStateMixin {
   static const _default3DTilt = 45.0;
   static const _controlSize = 44.0;
   static const _controlSpacing = 8.0;
@@ -39,6 +40,15 @@ class _MapFeedViewState extends State<MapFeedView> {
   final _dimensionTooltip = GlobalKey<TooltipState>();
   DeviceLocationController? _location;
   final _locationOnScreen = ValueNotifier<Offset?>(null);
+  late final AnimationController _locationMotion;
+  LatLng? _markerStart;
+  LatLng? _markerTarget;
+  LatLng? _renderedMarker;
+  CameraPosition? _followStart;
+  CameraPosition? _followTarget;
+  CameraPosition? _renderedFollowCamera;
+  bool _renderingLocationFrame = false;
+  bool _locationFramePending = false;
   bool _projectingLocation = false;
   bool _projectAgain = false;
   bool _following = true;
@@ -65,6 +75,11 @@ class _MapFeedViewState extends State<MapFeedView> {
   @override
   void initState() {
     super.initState();
+    _locationMotion =
+        AnimationController(vsync: this, duration: _cameraDuration)
+          ..addListener(() {
+            if (_locationMotion.value > 0) unawaited(_renderLocationFrame());
+          });
     _lifecycle = AppLifecycleListener(onStateChange: (state) {
       _keepScreenOn(_mapVisible && state == AppLifecycleState.resumed);
       if (state == AppLifecycleState.resumed &&
@@ -130,8 +145,146 @@ class _MapFeedViewState extends State<MapFeedView> {
 
   void _onPositionChanged() {
     if (!mounted) return;
-    if (_position == null) _locationOnScreen.value = null;
+    if (_position == null) {
+      _locationMotion.stop();
+      _markerStart = null;
+      _markerTarget = null;
+      _renderedMarker = null;
+      _followStart = null;
+      _followTarget = null;
+      _renderedFollowCamera = null;
+      _locationOnScreen.value = null;
+      unawaited(_renderLocationFrame());
+    }
     unawaited(_updatePosition());
+  }
+
+  double _angleDelta(double from, double to) => (to - from + 540) % 360 - 180;
+
+  LatLng _interpolatePoint(LatLng from, LatLng to, double progress) {
+    // Cross the date line along the short path.
+    return LatLng(
+      from.latitude + (to.latitude - from.latitude) * progress,
+      from.longitude + _angleDelta(from.longitude, to.longitude) * progress,
+    );
+  }
+
+  void _animateLocation(MapLibreMapController map, Position position) {
+    final target = LatLng(position.latitude, position.longitude);
+    final heading = position.heading;
+    final bearing = position.hasHeading && heading.isFinite && heading >= 0
+        ? heading % 360
+        : _renderedFollowCamera?.bearing ?? map.cameraPosition?.bearing ?? 0;
+    final follow = _followLocked
+        ? CameraPosition(
+            target: target,
+            zoom: mapFeedFollowZoom(_locationSpeed(position)),
+            bearing: bearing,
+            tilt: _is3D ? _default3DTilt : 0,
+          )
+        : null;
+    if (_markerTarget != target || _followTarget != follow) {
+      _locationMotion.stop();
+      _markerTarget = target;
+      _followTarget = follow;
+      _markerStart = null;
+      _followStart = null;
+      if (_mapVisible &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+          !_reduceMotion) {
+        _markerStart = _renderedMarker;
+        if (follow != null) {
+          _followStart = _renderedFollowCamera ?? map.cameraPosition;
+        }
+        if ((_markerStart != null && _markerStart != target) ||
+            (_followStart != null && _followStart != follow)) {
+          _locationMotion.forward(from: 0);
+        } else {
+          _markerStart = null;
+          _followStart = null;
+        }
+      }
+    }
+    if (follow == null) _renderedFollowCamera = null;
+    unawaited(_renderLocationFrame());
+  }
+
+  CameraPosition? _followCameraFrame(LatLng? marker, double progress) {
+    final end = _followTarget;
+    if (!_followLocked || marker == null || end == null) return null;
+    final start = _followStart;
+    if (start == null || progress == 1) return end;
+    // When acquiring Follow, the camera may need to catch up to an already
+    // visible pin. Once acquired, both use exactly the same point each frame.
+    final target = start.target == _markerStart
+        ? marker
+        : _interpolatePoint(start.target, end.target, progress);
+    return CameraPosition(
+      target: target,
+      zoom: start.zoom + (end.zoom - start.zoom) * progress,
+      bearing:
+          (start.bearing + _angleDelta(start.bearing, end.bearing) * progress) %
+              360,
+      tilt: end.tilt,
+    );
+  }
+
+  Future<void> _renderLocationFrame() async {
+    if (_renderingLocationFrame) {
+      _locationFramePending = true;
+      return;
+    }
+    _renderingLocationFrame = true;
+    try {
+      do {
+        _locationFramePending = false;
+        final map = _map;
+        final style = _style;
+        if (map == null || !_styleReady) return;
+        if (_markerTarget != null &&
+            _followLocked &&
+            (_changingDimension || _insetAnimation != null)) {
+          return;
+        }
+        final progress = _locationMotion.isCompleted
+            ? 1.0
+            : Curves.easeInOut.transform(_locationMotion.value);
+        final start = _markerStart;
+        final target = _markerTarget;
+        final marker = start != null && target != null && progress < 1
+            ? _interpolatePoint(start, target, progress)
+            : target;
+        final camera = _followCameraFrame(marker, progress);
+        try {
+          await Future.wait<void>([
+            map.setGeoJsonSource(
+              mapFeedLocationSource,
+              mapFeedLocationData(
+                latitude: marker?.latitude,
+                longitude: marker?.longitude,
+                following: _followLocked,
+              ),
+            ),
+            if (camera != null)
+              map.moveCamera(CameraUpdate.newCameraPosition(camera)),
+          ]);
+        } on PlatformException {
+          // The native map can replace its style while a frame is pending.
+          continue;
+        } on MissingPluginException {
+          // The native view may have already detached during navigation.
+          continue;
+        }
+        if (mounted && _map == map && _styleReady && _style == style) {
+          _renderedMarker = _markerTarget == null ? null : marker;
+          _renderedFollowCamera =
+              _followLocked && _markerTarget != null ? camera : null;
+          _projectPosition();
+        }
+      } while (mounted && _locationFramePending);
+    } finally {
+      _renderingLocationFrame = false;
+    }
   }
 
   Future<void> _updatePosition() async {
@@ -139,20 +292,8 @@ class _MapFeedViewState extends State<MapFeedView> {
     if (map == null || !_styleReady) return;
     final request = ++_positionRequest;
     final position = _position;
+    if (_changingDimension) return;
     try {
-      await map.setGeoJsonSource(
-          mapFeedLocationSource,
-          mapFeedLocationData(
-            latitude: position?.latitude,
-            longitude: position?.longitude,
-            following: _followLocked,
-          ));
-      if (!mounted ||
-          !_styleReady ||
-          request != _positionRequest ||
-          _changingDimension) {
-        return;
-      }
       final insets = position != null && _followLocked
           ? mapFeedFollowInsets(
                   showProfile: _showProfile, showSpeed: _showSpeed) +
@@ -179,20 +320,11 @@ class _MapFeedViewState extends State<MapFeedView> {
           _changingDimension) {
         return;
       }
-      if (position != null && _followLocked) {
-        final heading = position.heading;
-        final bearing = position.hasHeading && heading.isFinite && heading >= 0
-            ? heading % 360
-            : map.cameraPosition?.bearing ?? 0;
-        final camera = CameraUpdate.newCameraPosition(CameraPosition(
-          target: LatLng(position.latitude, position.longitude),
-          zoom: mapFeedFollowZoom(_locationSpeed(position)),
-          bearing: bearing,
-          tilt: _is3D ? _default3DTilt : 0,
-        ));
-        await _moveCamera(map, camera);
+      if (position != null) {
+        _animateLocation(map, position);
+      } else {
+        _projectPosition();
       }
-      if (mounted) _projectPosition();
     } on PlatformException {
       // The platform view can be closing or replacing its current style.
     }
@@ -231,7 +363,9 @@ class _MapFeedViewState extends State<MapFeedView> {
   Future<void> _readMapPosition() async {
     final map = _map;
     final position = _position;
-    if (map == null || position == null || !_styleReady) {
+    final marker = _renderedMarker;
+    final style = _style;
+    if (map == null || position == null || marker == null || !_styleReady) {
       _locationOnScreen.value = null;
       return;
     }
@@ -240,14 +374,19 @@ class _MapFeedViewState extends State<MapFeedView> {
       final ratio = defaultTargetPlatform == TargetPlatform.android
           ? MediaQuery.devicePixelRatioOf(context)
           : 1.0;
-      final point = await map
-          .toScreenLocation(LatLng(position.latitude, position.longitude));
-      if (mounted && _position == position) {
+      final point = await map.toScreenLocation(marker);
+      if (mounted &&
+          _map == map &&
+          _styleReady &&
+          _style == style &&
+          _position == position) {
         final offset = Offset(point.x / ratio, point.y / ratio);
         _locationOnScreen.value = offset.isFinite ? offset : null;
       }
     } on PlatformException {
       // Wait for the next camera or location event if the map is changing style.
+    } on MissingPluginException {
+      // The native view can detach with a projection request in flight.
     } finally {
       _projectingLocation = false;
       if (mounted && _projectAgain) {
@@ -370,6 +509,7 @@ class _MapFeedViewState extends State<MapFeedView> {
   void dispose() {
     _keepScreenOn(false);
     _location?.position.removeListener(_onPositionChanged);
+    _locationMotion.dispose();
     _locationOnScreen.dispose();
     _clockTimer?.cancel();
     _lifecycle.dispose();

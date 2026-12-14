@@ -405,7 +405,7 @@ void main() {
   }, variant: const TargetPlatformVariant({TargetPlatform.android}));
 
   testWidgets(
-      'GPS fixes update the cards and follow camera without rebuilding the map',
+      'GPS fixes glide the marker and follow camera together without rebuilding the map',
       (tester) async {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     tester.view.devicePixelRatio = 1;
@@ -458,14 +458,25 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Show speed'));
       await tester.pumpAndSettle();
-      final mapBeforeFixes = tester.widget<MapLibreMap>(mapFinder);
-      calls.clear();
+      LatLng? previousTarget;
 
-      for (final (speed, longitude, heading, zoom) in [
-        (25, 120.9842, 42.0, 17.75),
-        (110, 120.9852, 51.0, 16.75),
+      Map<String, dynamic> markerData() => jsonDecode(calls
+          .lastWhere((call) => call.method == 'source#setGeoJson')
+          .arguments['geojson']);
+
+      for (final (speed, longitude, heading, zoom, following) in [
+        (25, 120.9842, 42.0, 17.75, true),
+        (110, 120.9852, 51.0, 16.75, true),
+        (25, 120.9862, 54.0, 17.75, false),
       ]) {
+        if (!following) {
+          await tester.tap(find.byTooltip('Stop following'));
+          await tester.pumpAndSettle();
+        }
+        final mapBeforeFix = tester.widget<MapLibreMap>(mapFinder);
         const latitude = 14.5995;
+        final target = LatLng(latitude, longitude);
+        calls.clear();
         platform.positions.add(Position(
           latitude: latitude,
           longitude: longitude,
@@ -480,26 +491,55 @@ void main() {
           speedAccuracy: 1,
           hasSpeed: true,
         ));
-        await tester.pumpAndSettle();
-        expect(tester.widget<MapLibreMap>(mapFinder), same(mapBeforeFixes));
-        expect(find.text('$speed km/h'), findsOneWidget);
-        final marker =
-            calls.lastWhere((call) => call.method == 'source#setGeoJson');
-        expect(
-            jsonDecode(marker.arguments['geojson']),
-            mapFeedLocationData(
-                latitude: latitude, longitude: longitude, following: true));
-        final camera =
-            calls.lastWhere((call) => call.method == 'camera#animate');
-        expect(camera.arguments['cameraUpdate'], [
-          'newCameraPosition',
-          {
-            'target': LatLng(latitude, longitude).toJson(),
-            'bearing': heading,
-            'tilt': 45.0,
-            'zoom': zoom,
+        if (previousTarget != null) {
+          await tester.pump();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 225));
+
+          final halfway =
+              markerData()['features'].single['geometry']['coordinates'][0];
+          expect(
+              halfway,
+              closeTo(
+                  (previousTarget.longitude + target.longitude) / 2, 0.000001));
+          final projection =
+              calls.lastWhere((call) => call.method == 'map#toScreenLocation');
+          expect(projection.arguments['longitude'], closeTo(halfway, 0.000001));
+          if (following) {
+            final camera =
+                calls.lastWhere((call) => call.method == 'camera#move');
+            final frame = camera.arguments['cameraUpdate'][1];
+            expect(frame['target'][1], closeTo(halfway, 0.000001));
+            expect(frame['zoom'], closeTo(17.25, 0.000001));
+            expect(frame['bearing'], closeTo(46.5, 0.000001));
           }
-        ]);
+        }
+        await tester.pumpAndSettle();
+        expect(tester.widget<MapLibreMap>(mapFinder), same(mapBeforeFix));
+        expect(find.text('$speed km/h'), findsOneWidget);
+        expect(
+            markerData(),
+            mapFeedLocationData(
+                latitude: latitude,
+                longitude: target.longitude,
+                following: following));
+        if (following) {
+          final camera =
+              calls.lastWhere((call) => call.method == 'camera#move');
+          expect(camera.arguments['cameraUpdate'], [
+            'newCameraPosition',
+            {
+              'target': target.toJson(),
+              'bearing': heading,
+              'tilt': 45.0,
+              'zoom': zoom,
+            }
+          ]);
+        } else {
+          expect(calls.where((call) => call.method.startsWith('camera#')),
+              isEmpty);
+        }
+        previousTarget = target;
       }
 
       await tester.pumpWidget(const SizedBox.shrink());
