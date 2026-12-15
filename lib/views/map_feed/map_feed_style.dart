@@ -78,7 +78,10 @@ Future<String> loadMapFeedStyle(
     'data': mapFeedLocationData()
   };
   layers.removeWhere((layer) => layer['id'] == mapFeedLocationSource);
-  layers.add({
+  final buildingsIndex =
+      layers.indexWhere((layer) => layer['id'] == mapFeedBuildingsLayer);
+  // Draw buildings over the ground-level location marker when they overlap.
+  layers.insert(buildingsIndex, {
     'id': mapFeedLocationSource,
     'source': mapFeedLocationSource,
     'type': 'circle',

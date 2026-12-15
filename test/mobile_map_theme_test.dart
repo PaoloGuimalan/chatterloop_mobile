@@ -42,6 +42,7 @@ const _themeData = {
         'layout': {'visibility': 'visible'},
         'paint': {'fill-extrusion-color': '#445b74'},
       },
+      {'id': mapFeedLocationSource, 'type': 'circle'},
     ],
   },
 };
@@ -182,6 +183,10 @@ void main() {
       expect(layers[mapFeedBuildingsLayer]['paint']['fill-extrusion-color'],
           '#445b74');
       expect(layers[mapFeedLocationSource]['type'], 'circle');
+      for (final style in [light, dark]) {
+        final ids = (style['layers'] as List).map((layer) => layer['id']);
+        expect(ids, [mapFeedLocationSource, mapFeedBuildingsLayer]);
+      }
     },
         () => MockClient((_) async =>
             throw StateError('A local theme needs no style request.')));
