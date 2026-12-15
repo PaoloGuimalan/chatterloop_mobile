@@ -1,6 +1,8 @@
 // Theme provider — persists light/dark choice in shared_preferences.
 // Mirrors webapp/src/reusables/design/ThemeProvider.tsx (key: cl_theme).
 
+import 'package:chatterloop_app/core/utils/map_theme_store.dart';
+import 'package:chatterloop_app/models/map_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -8,20 +10,14 @@ const _kThemeKey = 'cl_theme';
 const _mapFeedThemeKey = 'cl_map_feed_theme';
 const _mapDayNightCycleKey = 'cl_map_feed_day_night_cycle';
 
-enum MapFeedTheme {
-  standard('Default'),
-  viceCity('Vice City');
-
-  const MapFeedTheme(this.label);
-
-  final String label;
-}
-
 class ThemeController extends ChangeNotifier {
+  ThemeController({this.mapThemeStore = const MapThemeStore()});
+
+  final MapThemeStore mapThemeStore;
   ThemeMode _mode = ThemeMode.light;
   ThemeMode get mode => _mode;
-  MapFeedTheme _mapFeedTheme = MapFeedTheme.standard;
-  MapFeedTheme get mapFeedTheme => _mapFeedTheme;
+  DownloadedMapTheme? _mapFeedTheme;
+  DownloadedMapTheme? get mapFeedTheme => _mapFeedTheme;
   bool _mapDayNightCycle = false;
   bool get mapDayNightCycle => _mapDayNightCycle;
 
@@ -29,19 +25,29 @@ class ThemeController extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_kThemeKey);
     _mode = raw == 'dark' ? ThemeMode.dark : ThemeMode.light;
-    final mapTheme = prefs.getString(_mapFeedThemeKey);
-    _mapFeedTheme = MapFeedTheme.values.firstWhere(
-      (theme) => theme.name == mapTheme,
-      orElse: () => MapFeedTheme.standard,
-    );
+    final themeId = int.tryParse(prefs.getString(_mapFeedThemeKey) ?? '');
     _mapDayNightCycle = prefs.getBool(_mapDayNightCycleKey) ?? false;
+    if (themeId != null) {
+      try {
+        _mapFeedTheme = await mapThemeStore.load(themeId);
+      } on Exception {
+        _mapFeedTheme = null;
+      }
+    } else {
+      _mapFeedTheme = null;
+    }
     notifyListeners();
   }
 
-  Future<void> setMapFeedTheme(MapFeedTheme theme) async {
-    if (theme == _mapFeedTheme) return;
+  Future<void> setMapFeedTheme(int? id) async {
+    if (id == _mapFeedTheme?.info.id) return;
+    final theme = id == null ? null : await mapThemeStore.load(id);
+    if (id != null && theme == null) {
+      throw Exception('Download the map theme first.');
+    }
     final prefs = await SharedPreferences.getInstance();
-    if (!await prefs.setString(_mapFeedThemeKey, theme.name)) {
+    if (!await prefs.setString(
+        _mapFeedThemeKey, id?.toString() ?? 'standard')) {
       await prefs.reload();
       throw Exception('Couldn’t save the map theme.');
     }

@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:chatterloop_app/core/design/theme_provider.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/location/device_location.dart';
 import 'package:chatterloop_app/core/utils/map_feed_prefs.dart';
+import 'package:chatterloop_app/core/utils/map_theme_store.dart';
+import 'package:chatterloop_app/models/map_theme.dart';
 import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_location_overlays.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_road_snap.dart';
@@ -302,7 +305,10 @@ void main() {
       (call) async => screenWakeCalls.add(call.arguments as bool),
     );
     final location = DeviceLocationController()..setAccount('tester');
-    final theme = ThemeController();
+    final themeFiles = Directory.systemTemp.createTempSync('map-theme-frame-');
+    addTearDown(() => themeFiles.deleteSync(recursive: true));
+    final theme = ThemeController(
+        mapThemeStore: MapThemeStore(supportDirectory: () async => themeFiles));
     var localTime = DateTime(2026, 12, 14, 17, 59, 58);
     var homeTaps = 0;
     addTearDown(() {
@@ -511,12 +517,31 @@ void main() {
       expect(find.text('3D'), findsOneWidget);
       expect(visibility.map((call) => call.arguments['visible']),
           [true, false, true, true]);
-      await theme.setMapFeedTheme(MapFeedTheme.viceCity);
+      await tester.runAsync(() async {
+        await theme.mapThemeStore.save(DownloadedMapTheme.fromJson({
+          'id': 1,
+          'name': 'Local Theme',
+          'description': 'A downloaded theme',
+          'light_style': {
+            'version': 8,
+            'name': 'Local Day',
+            'sources': {},
+            'layers': []
+          },
+          'dark_style': {
+            'version': 8,
+            'name': 'Local Night',
+            'sources': {},
+            'layers': []
+          },
+        }));
+        await theme.setMapFeedTheme(1);
+      });
       await tester.pumpAndSettle();
-      final viceCity = tester.widget<MapLibreMap>(map);
-      expect(jsonDecode(viceCity.styleString)['name'], 'Vice City Night');
+      final localStyle = tester.widget<MapLibreMap>(map);
+      expect(jsonDecode(localStyle.styleString)['name'], 'Local Night');
       expect(tester.state(map), same(mapState));
-      viceCity.onStyleLoadedCallback!();
+      localStyle.onStyleLoadedCallback!();
       await tester.pumpAndSettle();
       expect(find.text('3D'), findsOneWidget);
       expect(visibility.map((call) => call.arguments['visible']),
@@ -525,7 +550,7 @@ void main() {
       await theme.setMapDayNightCycle(true);
       await tester.pumpAndSettle();
       expect(jsonDecode(tester.widget<MapLibreMap>(map).styleString)['name'],
-          'Vice City Day');
+          'Local Day');
       final disabledTheme = find.byTooltip('Day and Night cycle is on');
       expect(disabledTheme, findsOneWidget);
       expect(
@@ -539,7 +564,7 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
       expect(jsonDecode(tester.widget<MapLibreMap>(map).styleString)['name'],
-          'Vice City Night');
+          'Local Night');
       await theme.setMapDayNightCycle(false);
       await tester.pumpAndSettle();
       expect(find.byTooltip('Switch to light theme'), findsOneWidget);

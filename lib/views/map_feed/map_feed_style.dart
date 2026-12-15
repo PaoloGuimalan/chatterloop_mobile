@@ -1,10 +1,8 @@
 import 'dart:convert';
 
-import 'package:chatterloop_app/core/design/theme_provider.dart';
+import 'package:chatterloop_app/models/map_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-
-import 'map_feed_vice_city_style.dart';
 
 // MapTiler's public client key also serves the web Map Feed. Builds can
 // supply a platform-specific public key using --dart-define.
@@ -35,13 +33,8 @@ Map<String, dynamic> mapFeedLocationData({
       ],
     };
 
-Future<String> loadMapFeedStyle(
-  Brightness brightness, {
-  MapFeedTheme theme = MapFeedTheme.standard,
-}) async {
-  final dark = brightness == Brightness.dark;
-  final viceCity = theme == MapFeedTheme.viceCity;
-  final styleName = dark && !viceCity ? 'basic-v2-dark' : 'basic-v2';
+Future<String> _loadDefaultStyle(bool dark) async {
+  final styleName = dark ? 'basic-v2-dark' : 'basic-v2';
   final response = await http
       .get(Uri.https('api.maptiler.com', '/maps/$styleName/style.json',
           {'key': _mapTilerClientKey}))
@@ -51,19 +44,57 @@ Future<String> loadMapFeedStyle(
         'Map style request failed (${response.statusCode}).');
   }
 
-  // MapTiler's basic style can supply a base with the linear interpolator.
-  final body = viceCity
-      ? response.body.replaceAll(
-          RegExp(r'\[\s*"linear"\s*,\s*2\s*\]'), '["exponential",2]')
-      : response.body;
-  final style = jsonDecode(body);
-  if (style is! Map<String, dynamic> ||
-      style['sources'] is! Map<String, dynamic> ||
-      style['layers'] is! List<dynamic>) {
-    throw const FormatException('Invalid MapTiler style.');
-  }
+  return response.body;
+}
+
+Future<String> loadMapFeedStyle(
+  Brightness brightness, {
+  DownloadedMapTheme? theme,
+}) async {
+  final dark = brightness == Brightness.dark;
+  final body = theme == null
+      ? await _loadDefaultStyle(dark)
+      : jsonEncode(theme.styleFor(brightness)).replaceAll(
+          '{MAPTILER_API_KEY}', Uri.encodeQueryComponent(_mapTilerClientKey));
+  final decoded = jsonDecode(body);
+  validateMapStyle(decoded);
+  final style = decoded as Map<String, dynamic>;
   final sources = style['sources'] as Map<String, dynamic>;
   final layers = style['layers'] as List<dynamic>;
+  final existingBuildings =
+      layers.indexWhere((layer) => layer['id'] == mapFeedBuildingsLayer);
+  if (existingBuildings == -1) {
+    _addBuildingLayer(sources, layers, dark);
+  } else {
+    final layer = layers[existingBuildings] as Map<String, dynamic>;
+    final layout = layer['layout'];
+    layer['layout'] = <String, dynamic>{
+      if (layout is Map<String, dynamic>) ...layout,
+      'visibility': 'none',
+    };
+  }
+  sources[mapFeedLocationSource] = {
+    'type': 'geojson',
+    'data': mapFeedLocationData()
+  };
+  layers.removeWhere((layer) => layer['id'] == mapFeedLocationSource);
+  layers.add({
+    'id': mapFeedLocationSource,
+    'source': mapFeedLocationSource,
+    'type': 'circle',
+    'paint': {
+      'circle-radius': 8,
+      'circle-color': ['get', 'color'],
+      'circle-stroke-width': 2,
+      'circle-stroke-color': dark ? '#0b0e14' : '#ffffff',
+      'circle-opacity': 0.9,
+    },
+  });
+  return jsonEncode(style);
+}
+
+void _addBuildingLayer(
+    Map<String, dynamic> sources, List<dynamic> layers, bool dark) {
   const buildingSource = 'chatterloop-building-tiles';
   sources[buildingSource] = {
     'type': 'vector',
@@ -112,28 +143,4 @@ Future<String> loadMapFeedStyle(
       'fill-extrusion-base': ['get', 'render_min_height'],
     },
   });
-  sources[mapFeedLocationSource] = {
-    'type': 'geojson',
-    'data': mapFeedLocationData()
-  };
-  layers.add({
-    'id': mapFeedLocationSource,
-    'source': mapFeedLocationSource,
-    'type': 'circle',
-    'paint': {
-      'circle-radius': 8,
-      'circle-color': ['get', 'color'],
-      'circle-stroke-width': 2,
-      'circle-stroke-color': dark ? '#0b0e14' : '#ffffff',
-      'circle-opacity': 0.9,
-    },
-  });
-  if (viceCity) {
-    applyViceCityStyle(
-      style,
-      brightness: brightness,
-      buildingsLayer: mapFeedBuildingsLayer,
-    );
-  }
-  return jsonEncode(style);
 }

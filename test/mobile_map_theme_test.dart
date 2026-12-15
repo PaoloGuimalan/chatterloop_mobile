@@ -1,15 +1,65 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:chatterloop_app/core/design/theme_provider.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
+import 'package:chatterloop_app/core/design/widgets.dart';
+import 'package:chatterloop_app/core/requests/map_themes_api.dart';
+import 'package:chatterloop_app/core/utils/map_theme_store.dart';
+import 'package:chatterloop_app/models/map_theme.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_style.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_theme.dart';
 import 'package:chatterloop_app/views/settings/map_feed_theme_view.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+const _themeSummary = {
+  'id': 9,
+  'name': 'Test theme',
+  'description': 'A downloadable style.'
+};
+const _themeData = {
+  ..._themeSummary,
+  'light_style': {
+    'version': 8,
+    'name': 'Test Day',
+    'sources': {},
+    'layers': []
+  },
+  'dark_style': {
+    'version': 8,
+    'name': 'Test Night',
+    'sources': {},
+    'layers': [
+      {
+        'id': mapFeedBuildingsLayer,
+        'type': 'fill-extrusion',
+        'layout': {'visibility': 'visible'},
+        'paint': {'fill-extrusion-color': '#445b74'},
+      },
+    ],
+  },
+};
+
+class _MemoryThemeStore extends MapThemeStore {
+  final _themes = <int, DownloadedMapTheme>{};
+
+  @override
+  Future<List<MapThemeInfo>> listSaved() async =>
+      _themes.values.map((theme) => theme.info).toList();
+
+  @override
+  Future<DownloadedMapTheme?> load(int id) async => _themes[id];
+
+  @override
+  Future<void> save(DownloadedMapTheme theme) async =>
+      _themes[theme.info.id] = theme;
+}
 
 void main() {
   test('map follows app theme by default regardless of local time', () {
@@ -39,19 +89,34 @@ void main() {
     }
   });
 
-  testWidgets('map theme selection persists separately from app brightness',
+  testWidgets(
+      'catalog download moves the theme to saved and selection persists',
       (tester) async {
-    SharedPreferences.setMockInitialValues({'cl_theme': 'dark'});
-    final theme = ThemeController();
-    final restored = ThemeController();
+    SharedPreferences.setMockInitialValues(
+        {'cl_theme': 'dark', 'cl_map_feed_theme': 'viceCity'});
+    final store = _MemoryThemeStore();
+    final theme = ThemeController(mapThemeStore: store);
+    final restored = ThemeController(mapThemeStore: store);
     addTearDown(theme.dispose);
     addTearDown(restored.dispose);
+    final catalog = Completer<void>();
+    final paths = <String>[];
+    final client = Dio()
+      ..interceptors
+          .add(InterceptorsWrapper(onRequest: (options, handler) async {
+        paths.add(options.path);
+        await catalog.future;
+        handler.resolve(Response(
+            requestOptions: options,
+            data: options.path.endsWith('/9/') ? _themeData : [_themeSummary]));
+      }));
+    addTearDown(client.close);
     await theme.load();
     await tester.pumpWidget(ThemeScope(
       notifier: theme,
       child: MaterialApp(
         theme: buildCLTheme(Brightness.dark),
-        home: const MapFeedThemeScreen(),
+        home: MapFeedThemeScreen(api: MapThemesApi(client: client)),
       ),
     ));
 
@@ -63,7 +128,11 @@ void main() {
         find.descendant(of: selected, matching: find.text(name));
     expect(selectedName('Default'), findsOneWidget);
     expect(find.textContaining('original street map'), findsOneWidget);
-    expect(find.textContaining('high-contrast roads'), findsOneWidget);
+    expect(find.byType(CLSkeleton), findsWidgets);
+    expect(find.text('Vice City'), findsNothing);
+    catalog.complete();
+    await tester.pumpAndSettle();
+    expect(paths, ['/api/maps/themes/']);
     final switchTile = find.byType(SwitchListTile);
     expect(tester.getBottomLeft(switchTile).dy,
         lessThan(tester.getTopLeft(find.text('Default')).dy));
@@ -71,62 +140,50 @@ void main() {
     await tester.tap(find.text('Day and Night cycle'));
     await tester.pumpAndSettle();
     expect(tester.widget<SwitchListTile>(switchTile).value, isTrue);
-    await tester.tap(find.text('Vice City'));
+    await tester.tap(find.byTooltip('Download Test theme'));
     await tester.pumpAndSettle();
-    expect(selectedName('Vice City'), findsOneWidget);
+    expect(find.byTooltip('Download Test theme'), findsNothing);
+    expect(find.text('All available themes are saved on this device.'),
+        findsOneWidget);
+    expect(selectedName('Default'), findsOneWidget);
+    expect(paths, ['/api/maps/themes/', '/api/maps/themes/9/']);
+    await tester.tap(find.text('Test theme'));
+    await tester.pumpAndSettle();
+    expect(selectedName('Test theme'), findsOneWidget);
     await restored.load();
-    expect(restored.mapFeedTheme, MapFeedTheme.viceCity);
+    expect(restored.mapFeedTheme?.info.id, 9);
     expect(restored.mode, ThemeMode.dark);
     expect(restored.mapDayNightCycle, isTrue);
     await tester.tap(find.text('Default'));
     await tester.pumpAndSettle();
     await restored.load();
-    expect(restored.mapFeedTheme, MapFeedTheme.standard);
+    expect(restored.mapFeedTheme, isNull);
   });
 
-  test('Vice City applies day and night styling while preserving map layers',
-      () async {
-    final requestedPaths = <String>[];
+  test('local files preserve both variants and custom 3D paint', () async {
+    final dir = await Directory.systemTemp.createTemp('map-theme-store-');
+    addTearDown(() => dir.delete(recursive: true));
+    await MapThemeStore(supportDirectory: () async => dir)
+        .save(DownloadedMapTheme.fromJson(_themeData));
+    final store = MapThemeStore(supportDirectory: () async => dir);
+    expect((await store.listSaved()).map((theme) => theme.id), [9]);
+    final theme = (await store.load(9))!;
     await http.runWithClient(() async {
-      for (final brightness in Brightness.values) {
-        final dark = brightness == Brightness.dark;
-        final standard = jsonDecode(await loadMapFeedStyle(brightness));
-        final vice = jsonDecode(
-            await loadMapFeedStyle(brightness, theme: MapFeedTheme.viceCity));
-        final layers = {
-          for (final layer in vice['layers'] as List) layer['id']: layer,
-        };
-        expect(standard['name'], 'Original');
-        expect(vice['name'], dark ? 'Vice City Night' : 'Vice City Day');
-        expect(layers['Background']['paint']['background-color'],
-            dark ? '#283142' : '#a8b0ae');
-        expect(layers.values.map((layer) => layer['type']),
-            isNot(contains('raster')));
-        expect((vice['sources'] as Map).values.map((source) => source['type']),
-            isNot(contains('raster')));
-        expect(layers['Road casing']['paint']['line-width'][1],
-            ['exponential', 2]);
-        expect(layers[mapFeedBuildingsLayer]['layout']['visibility'], 'none');
-        expect(
-            layers[mapFeedBuildingsLayer]['paint']['fill-extrusion-color'][4],
-            dark ? '#445b74' : '#7f94a4');
-        expect(layers[mapFeedLocationSource]['type'], 'circle');
-      }
+      final light =
+          jsonDecode(await loadMapFeedStyle(Brightness.light, theme: theme));
+      final dark =
+          jsonDecode(await loadMapFeedStyle(Brightness.dark, theme: theme));
+      expect(light['name'], 'Test Day');
+      expect(dark['name'], 'Test Night');
+      final layers = {
+        for (final layer in dark['layers'] as List) layer['id']: layer
+      };
+      expect(layers[mapFeedBuildingsLayer]['layout']['visibility'], 'none');
+      expect(layers[mapFeedBuildingsLayer]['paint']['fill-extrusion-color'],
+          '#445b74');
+      expect(layers[mapFeedLocationSource]['type'], 'circle');
     },
-        () => MockClient((request) async {
-              requestedPaths.add(request.url.path);
-              return http.Response('''{
-        "version": 8, "name": "Original", "sources": {}, "layers": [
-          {"id": "Background", "type": "background"},
-          {"id": "Road network", "type": "line", "paint": {
-            "line-width": ["interpolate", ["linear", 2], ["zoom"], 12, 1, 16, 4]
-          }},
-          {"id": "Building", "type": "fill", "source-layer": "building"}
-        ]
-      }''', 200);
-            }));
-    expect(requestedPaths, contains('/maps/basic-v2-dark/style.json'));
-    expect(requestedPaths.where((path) => path == '/maps/basic-v2/style.json'),
-        hasLength(3));
+        () => MockClient((_) async =>
+            throw StateError('A local theme needs no style request.')));
   });
 }

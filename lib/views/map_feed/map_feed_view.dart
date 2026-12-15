@@ -20,7 +20,7 @@ import 'map_feed_road_snap.dart';
 import 'map_feed_style.dart';
 import 'map_feed_theme.dart';
 
-typedef _StyleVariant = ({MapFeedTheme theme, Brightness brightness});
+typedef _StyleVariant = ({int? themeId, Brightness brightness});
 
 enum _FocusMode { freeRoam, follow, autoFocus }
 
@@ -540,8 +540,8 @@ class _MapFeedViewState extends State<MapFeedView>
         source: _dayNightCycle
             ? MapFeedThemeSource.localTime
             : MapFeedThemeSource.appTheme);
-    final theme = preferences?.mapFeedTheme ?? MapFeedTheme.standard;
-    final variant = (theme: theme, brightness: brightness);
+    final variant =
+        (themeId: preferences?.mapFeedTheme?.info.id, brightness: brightness);
     if (_requestedStyle != variant) unawaited(_loadStyle(variant));
 
     _clockTimer?.cancel();
@@ -557,8 +557,9 @@ class _MapFeedViewState extends State<MapFeedView>
     final retry = _styleFailed;
     if (retry) setState(() => _styleFailed = false);
     try {
+      final theme = ThemeScope.maybeOf(context)?.mapFeedTheme;
       final style = _styles[variant] ??
-          await loadMapFeedStyle(variant.brightness, theme: variant.theme);
+          await loadMapFeedStyle(variant.brightness, theme: theme);
       if (!mounted || request != _styleRequest) return;
       _styles[variant] = style;
       if (retry && style == _style && !_styleReady) {
