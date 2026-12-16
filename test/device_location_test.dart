@@ -349,6 +349,17 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(screenWakeCalls, [true]);
+      await tester.tap(find.text('Search for a place'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Alabang');
+      tester.view.physicalSize = const Size(360, 280);
+      await tester.pump();
+      final rotatedSearch = tester.widget<TextField>(find.byType(TextField));
+      expect(rotatedSearch.controller?.text, 'Alabang');
+      expect(rotatedSearch.focusNode?.hasFocus, isTrue);
+      await tester.tap(find.byTooltip('Close search'));
+      tester.view.physicalSize = const Size(280, 300);
+      await tester.pumpAndSettle();
       final map = find.byType(MapLibreMap);
       final mapView = tester.widget<MapLibreMap>(map);
       final mapState = tester.state(map);

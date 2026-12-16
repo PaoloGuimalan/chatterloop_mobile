@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:math' show Point;
 
 import 'package:chatterloop_app/core/design/theme_provider.dart';
@@ -6,6 +7,7 @@ import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/location/device_location.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
+import 'package:chatterloop_app/core/requests/map_directions_api.dart';
 import 'package:chatterloop_app/views/shell/map_feed_tab_bar.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -14,6 +16,8 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart' show Position;
 import 'package:maplibre_gl/maplibre_gl.dart';
 
+import 'map_feed_directions_controller.dart';
+import 'map_feed_directions_view.dart';
 import 'map_feed_location_overlays.dart';
 import 'map_feed_mode_picker.dart';
 import 'map_feed_road_snap.dart';
@@ -25,9 +29,10 @@ typedef _StyleVariant = ({int? themeId, Brightness brightness});
 enum _FocusMode { freeRoam, follow, autoFocus }
 
 class MapFeedView extends StatefulWidget {
-  const MapFeedView({super.key, this.now = DateTime.now});
+  const MapFeedView({super.key, this.now = DateTime.now, this.directionsApi});
 
   final DateTime Function() now;
+  final MapDirectionsApi? directionsApi;
 
   @override
   State<MapFeedView> createState() => _MapFeedViewState();
@@ -92,10 +97,25 @@ class _MapFeedViewState extends State<MapFeedView>
   bool _is3D = false;
   bool _changingDimension = false;
   bool _hasShown3DGestureHint = false;
+  late final MapFeedDirectionsController _directions;
+  MapFeedPanelLayout _directionsLayout =
+      (height: 0, landscape: false, searching: false);
+  ValueNotifier<MapFeedPanelLayout>? _shellPanelLayout;
+  bool _lastPreviewing = false;
+  bool _lastGuiding = false;
+  int _directionsVersion = 0;
+  List<MapRoute>? _lastRoutes;
+  bool _drawingDirections = false;
+  bool _directionsPending = false;
+  Size? _routeViewport;
 
   @override
   void initState() {
     super.initState();
+    _directions = MapFeedDirectionsController(
+        widget.directionsApi ?? MapDirectionsApi(),
+        now: widget.now)
+      ..addListener(_onDirectionsChanged);
     _locationMotion =
         AnimationController(vsync: this, duration: _cameraDuration)
           ..addListener(() {
@@ -114,6 +134,14 @@ class _MapFeedViewState extends State<MapFeedView>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _shellPanelLayout = MapFeedTabBar.panelLayoutOf(context);
+    final size = MediaQuery.sizeOf(context);
+    if (size != _routeViewport) {
+      _routeViewport = size;
+      if (_directions.previewing && _directions.routes.isNotEmpty) {
+        _scheduleRouteFit();
+      }
+    }
     _mapVisible = TickerMode.valuesOf(context).enabled &&
         (ModalRoute.isCurrentOf(context) ?? true);
     _keepScreenOn(_mapVisible &&
@@ -165,18 +193,26 @@ class _MapFeedViewState extends State<MapFeedView>
   bool get _showSpeed => _driving && _speedEnabled;
   bool get _following =>
       _locationEnabled &&
+      !_directions.previewing &&
       switch (_focusMode) {
         _FocusMode.freeRoam => false,
         _FocusMode.follow => true,
         _FocusMode.autoFocus => !_autoFocusPaused,
       };
-  bool get _lockGestures => _focusMode == _FocusMode.follow && _locationEnabled;
+  bool get _lockGestures =>
+      _focusMode == _FocusMode.follow &&
+      _locationEnabled &&
+      !_directions.previewing;
 
   double? _locationSpeed(Position? position) =>
       position?.hasSpeed == true ? mapFeedSpeedKmh(position!.speed) : null;
 
   void _onPositionChanged() {
     if (!mounted) return;
+    _directions.updatePosition(_position,
+        foreground: _mapVisible &&
+            WidgetsBinding.instance.lifecycleState ==
+                AppLifecycleState.resumed);
     if (_focusMode == _FocusMode.autoFocus &&
         _autoFocusReady &&
         _mapPointers.isEmpty &&
@@ -195,6 +231,181 @@ class _MapFeedViewState extends State<MapFeedView>
       unawaited(_renderLocationFrame());
     }
     unawaited(_updatePosition());
+  }
+
+  void _onDirectionsChanged() {
+    if (!mounted) return;
+    final previewing = _directions.previewing;
+    final guiding = _directions.guiding;
+    if (previewing != _lastPreviewing || guiding != _lastGuiding) {
+      _lastPreviewing = previewing;
+      _lastGuiding = guiding;
+      setState(() {});
+      unawaited(_updatePosition());
+    }
+    if (_directions.geometryVersion != _directionsVersion) {
+      _directionsVersion = _directions.geometryVersion;
+      unawaited(_drawDirections());
+    }
+    if (_lastRoutes != _directions.routes) {
+      _lastRoutes = _directions.routes;
+      if (previewing && _directions.routes.isNotEmpty) _scheduleRouteFit();
+    }
+  }
+
+  void _onDirectionsLayout(MapFeedPanelLayout layout) {
+    if (!mounted || layout == _directionsLayout) return;
+    final firstPanel = _directionsLayout.height == 0 && layout.height > 0;
+    setState(() => _directionsLayout = layout);
+    _shellPanelLayout?.value = layout;
+    if (firstPanel && _directions.previewing && _directions.routes.isNotEmpty) {
+      _scheduleRouteFit();
+    }
+  }
+
+  void _setMapMode(MapFeedMode mode) {
+    if (mode == _mode) return;
+    setState(() => _mode = mode);
+    _directions.setDriving(_driving);
+    _roadMatchRetried = null;
+    unawaited(_updatePosition());
+  }
+
+  void _startGuidance() {
+    if (!_directions.canStart) return;
+    _resetAutoFocus();
+    _focusMode = _FocusMode.follow;
+    _directions.startGuidance();
+  }
+
+  Future<void> _drawDirections() async {
+    if (_drawingDirections) {
+      _directionsPending = true;
+      return;
+    }
+    _drawingDirections = true;
+    try {
+      do {
+        _directionsPending = false;
+        final map = _map;
+        if (map == null || !_styleReady) return;
+        try {
+          await map.setGeoJsonSource(
+            mapFeedRouteSource,
+            mapFeedRouteData(_directions.routes, _directions.selected,
+                guiding: _directions.guiding || _directions.arrived),
+          );
+        } on PlatformException {
+          // A new native style can replace the source during this frame.
+        } on MissingPluginException {
+          // The view can detach while a source update is pending.
+        }
+      } while (mounted && _directionsPending);
+    } finally {
+      _drawingDirections = false;
+    }
+  }
+
+  Future<void> _selectMapRoute(Point<num> point) async {
+    final map = _map;
+    if (map == null ||
+        !_styleReady ||
+        !_directions.previewing ||
+        _directions.searching ||
+        _directions.routes.length < 2) {
+      return;
+    }
+    final version = _directions.geometryVersion;
+    try {
+      final features = await map.queryRenderedFeatures(
+          Point(point.x.toDouble(), point.y.toDouble()),
+          const [mapFeedRouteSelectedLayer, mapFeedRouteAlternativesLayer],
+          null);
+      if (!mounted ||
+          _map != map ||
+          !_directions.previewing ||
+          _directions.geometryVersion != version) {
+        return;
+      }
+      for (final feature in features.whereType<Map<dynamic, dynamic>>()) {
+        final properties = feature['properties'];
+        final index = properties is Map ? properties['route'] : null;
+        if (index is num && index.isFinite) {
+          _directions.selectRoute(index.toInt());
+          return;
+        }
+      }
+    } on PlatformException {
+      // The map can switch styles during the hit test.
+    } on MissingPluginException {
+      // The platform view is no longer attached.
+    }
+  }
+
+  void _scheduleRouteFit() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_fitRoutes());
+    });
+  }
+
+  Future<void> _fitRoutes() async {
+    final map = _map;
+    final routes = _directions.routes;
+    if (map == null ||
+        !_styleReady ||
+        !_directions.previewing ||
+        routes.isEmpty) {
+      return;
+    }
+    await _insetAnimation;
+    if (!mounted ||
+        _map != map ||
+        !_styleReady ||
+        !_directions.previewing ||
+        _directions.routes != routes) {
+      return;
+    }
+    final points = routes.expand((route) => route.points);
+    var south = points.first.latitude;
+    var north = south;
+    var west = points.first.longitude;
+    var east = west;
+    for (final point in points) {
+      south = math.min(south, point.latitude);
+      north = math.max(north, point.latitude);
+      west = math.min(west, point.longitude);
+      east = math.max(east, point.longitude);
+    }
+    final viewport = context.size ?? MediaQuery.sizeOf(context);
+    final safe = MediaQuery.viewPaddingOf(context);
+    final landscape = viewport.width > viewport.height;
+    final progress = MapFeedTabBar.progressOf(context).value;
+    final tabs = (MapFeedTabBar.barHeight + safe.bottom) * progress;
+    final leading = landscape
+        ? MapFeedDirectionsView.landscapeWidth(
+                viewport.width - safe.horizontal - 24) +
+            32
+        : 24.0;
+    final bottom = (tabs + (landscape ? 18 : _directionsLayout.height + 28))
+        .clamp(0.0, math.max(0.0, viewport.height - safe.top - 135));
+    try {
+      await _moveCamera(
+          map,
+          CameraUpdate.newLatLngBounds(
+            LatLngBounds(
+              southwest: LatLng(south - .00015, west - .00015),
+              northeast: LatLng(north + .00015, east + .00015),
+            ),
+            left: leading + safe.left,
+            right: safe.right + (landscape ? 24 : 66),
+            top: safe.top + 62,
+            bottom: bottom.toDouble(),
+          ));
+    } on PlatformException {
+      // A style change can interrupt a native camera update.
+    } on MissingPluginException {
+      // The native view has detached.
+    }
   }
 
   void _resetAutoFocus() {
@@ -592,6 +803,10 @@ class _MapFeedViewState extends State<MapFeedView>
       }
       if (mounted && style == _style) {
         setState(() => _styleReady = true);
+        if (_directions.routes.isNotEmpty) {
+          unawaited(_drawDirections());
+          if (_directions.previewing) _scheduleRouteFit();
+        }
         if (_position != null || _cameraInsets != EdgeInsets.zero) {
           unawaited(_updatePosition());
         }
@@ -671,6 +886,7 @@ class _MapFeedViewState extends State<MapFeedView>
   void dispose() {
     _keepScreenOn(false);
     _location?.position.removeListener(_onPositionChanged);
+    _directions.dispose();
     _locationMotion.dispose();
     _locationOnScreen.dispose();
     _clockTimer?.cancel();
@@ -705,7 +921,11 @@ class _MapFeedViewState extends State<MapFeedView>
     // Keep bottom controls accessible above the bar in either toggle state.
     final bottomControlInset =
         safeInsets.bottom + MapFeedTabBar.barHeight * tabBarProgress;
-    final themeButtonBottom = bottomControlInset + 8;
+    final portraitPanel =
+        _directionsLayout.landscape ? 0.0 : _directionsLayout.height;
+    final panelLift =
+        math.max(0.0, portraitPanel - safeInsets.bottom * (1 - tabBarProgress));
+    final themeButtonBottom = bottomControlInset + panelLift + 8;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
@@ -768,6 +988,7 @@ class _MapFeedViewState extends State<MapFeedView>
                   _map = map;
                   _cameraInsets = EdgeInsets.zero;
                 },
+                onMapClick: (point, _) => unawaited(_selectMapRoute(point)),
                 onStyleLoadedCallback: () => unawaited(_onStyleLoaded(style)),
                 myLocationEnabled: false,
                 compassEnabled: false,
@@ -786,8 +1007,17 @@ class _MapFeedViewState extends State<MapFeedView>
                 onCameraIdle: _projectPosition,
                 onMapIdle: _retryRoadMatch,
                 attributionButtonPosition: AttributionButtonPosition.bottomLeft,
-                attributionButtonMargins:
-                    Point(8 + safeInsets.left, 8 + bottomControlInset),
+                attributionButtonMargins: Point(
+                    8 +
+                        safeInsets.left +
+                        (_directionsLayout.landscape
+                            ? MapFeedDirectionsView.landscapeWidth(
+                                    MediaQuery.sizeOf(context).width -
+                                        safeInsets.horizontal -
+                                        24) +
+                                12
+                            : 0),
+                    8 + bottomControlInset + panelLift),
               ),
             ),
           if (location != null)
@@ -830,121 +1060,138 @@ class _MapFeedViewState extends State<MapFeedView>
             )
           else if (style == null)
             const Center(child: CircularProgressIndicator.adaptive()),
-          Positioned(
-            top: safeInsets.top + _controlsMargin,
-            left: landscape
-                ? safeInsets.left +
-                    _controlsMargin +
-                    _controlSize +
-                    _controlSpacing
-                : null,
-            right: rightInset,
-            bottom: landscape
-                ? null
-                : themeButtonBottom + _controlSize + _controlSpacing,
-            child: Align(
-              alignment: Alignment.topRight,
-              child: SingleChildScrollView(
-                scrollDirection: controlsAxis,
-                child: Flex(
-                  direction: controlsAxis,
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: _controlSpacing,
-                  children: [
-                    _control(
-                      palette,
-                      _is3D && !_lockGestures
-                          ? 'Switch to 2D map\nDrag up or down with two fingers to tilt. Twist to rotate.'
-                          : _is3D
-                              ? 'Switch to 2D map'
-                              : 'Switch to 3D map',
-                      _styleReady && !_changingDimension && !_styleFailed
-                          ? _toggleDimension
-                          : null,
-                      Text(_is3D ? '3D' : '2D'),
-                      active: _is3D,
-                      tooltipKey: _dimensionTooltip,
-                    ),
-                    _control(
-                      palette,
-                      locationLabel,
-                      location == null || !location.supported || location.busy
-                          ? null
-                          : () {
-                              if (location.enabled &&
-                                  !location.backgroundEnabled) {
-                                unawaited(location.setBackgroundEnabled(true));
-                              } else {
-                                unawaited(
-                                    location.setEnabled(!location.enabled));
-                              }
-                            },
-                      location?.busy == true
-                          ? const SizedBox.square(
-                              dimension: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2))
-                          : Icon(locationIcon, size: 21),
-                      active: locationEnabled,
-                    ),
-                    _control(
+          if (!_directionsLayout.searching || landscape)
+            Positioned(
+              top: safeInsets.top +
+                  _controlsMargin +
+                  (_directions.guiding && !landscape ? 80 : 0),
+              left: landscape
+                  ? safeInsets.left +
+                      _controlsMargin +
+                      MapFeedDirectionsView.landscapeWidth(
+                          MediaQuery.sizeOf(context).width -
+                              safeInsets.horizontal -
+                              24) +
+                      _controlSpacing
+                  : null,
+              right: rightInset,
+              bottom: landscape
+                  ? null
+                  : math.min(
+                      themeButtonBottom + _controlSize + _controlSpacing,
+                      math.max(
+                          0.0,
+                          MediaQuery.sizeOf(context).height -
+                              safeInsets.top -
+                              100)),
+              child: Align(
+                alignment: Alignment.topRight,
+                child: SingleChildScrollView(
+                  scrollDirection: controlsAxis,
+                  child: Flex(
+                    direction: controlsAxis,
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: _controlSpacing,
+                    children: [
+                      _control(
                         palette,
-                        focusLabel,
-                        canUseLocation ? _cycleFocus : null,
-                        Icon(focusIcon, size: 21),
-                        active: _following),
-                    _control(
-                        palette,
-                        _showProfile ? 'Hide profile' : 'Show profile',
-                        canUseLocation
-                            ? () {
-                                setState(() => _showProfile = !_showProfile);
-                                _refreshLocationCards();
-                              }
+                        _is3D && !_lockGestures
+                            ? 'Switch to 2D map\nDrag up or down with two fingers to tilt. Twist to rotate.'
+                            : _is3D
+                                ? 'Switch to 2D map'
+                                : 'Switch to 3D map',
+                        _styleReady && !_changingDimension && !_styleFailed
+                            ? _toggleDimension
                             : null,
-                        Icon(
-                            _showProfile
-                                ? Icons.account_circle
-                                : Icons.account_circle_outlined,
-                            size: 21),
-                        active: _showProfile),
-                    if (_driving)
+                        Text(_is3D ? '3D' : '2D'),
+                        active: _is3D,
+                        tooltipKey: _dimensionTooltip,
+                      ),
+                      _control(
+                        palette,
+                        locationLabel,
+                        location == null || !location.supported || location.busy
+                            ? null
+                            : () {
+                                if (location.enabled &&
+                                    !location.backgroundEnabled) {
+                                  unawaited(
+                                      location.setBackgroundEnabled(true));
+                                } else {
+                                  unawaited(
+                                      location.setEnabled(!location.enabled));
+                                }
+                              },
+                        location?.busy == true
+                            ? const SizedBox.square(
+                                dimension: 18,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2))
+                            : Icon(locationIcon, size: 21),
+                        active: locationEnabled,
+                      ),
                       _control(
                           palette,
-                          _showSpeed ? 'Hide speed' : 'Show speed',
+                          focusLabel,
+                          canUseLocation ? _cycleFocus : null,
+                          Icon(focusIcon, size: 21),
+                          active: _following),
+                      _control(
+                          palette,
+                          _showProfile ? 'Hide profile' : 'Show profile',
                           canUseLocation
                               ? () {
-                                  setState(
-                                      () => _speedEnabled = !_speedEnabled);
+                                  setState(() => _showProfile = !_showProfile);
                                   _refreshLocationCards();
                                 }
                               : null,
-                          const Icon(Icons.speed, size: 21),
-                          active: _showSpeed),
-                    if (landscape) themeButton,
-                  ],
+                          Icon(
+                              _showProfile
+                                  ? Icons.account_circle
+                                  : Icons.account_circle_outlined,
+                              size: 21),
+                          active: _showProfile),
+                      if (_driving)
+                        _control(
+                            palette,
+                            _showSpeed ? 'Hide speed' : 'Show speed',
+                            canUseLocation
+                                ? () {
+                                    setState(
+                                        () => _speedEnabled = !_speedEnabled);
+                                    _refreshLocationCards();
+                                  }
+                                : null,
+                            const Icon(Icons.speed, size: 21),
+                            active: _showSpeed),
+                      if (landscape) themeButton,
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-          Positioned(
-            top: safeInsets.top + _controlsMargin,
-            left: safeInsets.left + _controlsMargin,
-            child: MapFeedModePicker(
-              mode: _mode,
-              onChanged: (mode) {
-                if (mode == _mode) return;
-                setState(() => _mode = mode);
-                _roadMatchRetried = null;
-                unawaited(_updatePosition());
-              },
-            ),
-          ),
-          if (!landscape)
+          if (!landscape && !_directionsLayout.searching)
             Positioned(
               right: rightInset,
               bottom: themeButtonBottom,
               child: themeButton,
             ),
+          Positioned.fill(
+              key: const ValueKey('map-feed-directions'),
+              child: MapFeedDirectionsView(
+                directions: _directions,
+                mode: _mode,
+                tabProgress: tabBarProgress,
+                onModeChanged: _setMapMode,
+                onStart: _startGuidance,
+                onEnableLocation: () {
+                  final controller = _location;
+                  if (controller != null && !controller.enabled) {
+                    unawaited(controller.setEnabled(true));
+                  }
+                },
+                onLayout: _onDirectionsLayout,
+              )),
         ],
       ),
     );

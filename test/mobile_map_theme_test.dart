@@ -184,8 +184,16 @@ void main() {
           '#445b74');
       expect(layers[mapFeedLocationSource]['type'], 'circle');
       for (final style in [light, dark]) {
-        final ids = (style['layers'] as List).map((layer) => layer['id']);
-        expect(ids, [mapFeedLocationSource, mapFeedBuildingsLayer]);
+        final ids =
+            (style['layers'] as List).map((layer) => layer['id']).toList();
+        expect(
+            ids,
+            containsAllInOrder([
+              mapFeedRouteAlternativesLayer,
+              mapFeedRouteSelectedLayer,
+              mapFeedLocationSource,
+              mapFeedBuildingsLayer,
+            ]));
       }
     },
         () => MockClient((_) async =>

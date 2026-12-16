@@ -1,0 +1,187 @@
+import 'package:chatterloop_app/core/requests/api_client.dart';
+import 'package:dio/dio.dart';
+import 'package:maplibre_gl/maplibre_gl.dart';
+
+enum MapTransport {
+  car('drive', 'Car'),
+  motorcycle('motorcycle', 'Motorcycle'),
+  scooter('scooter', 'Scooter'),
+  walk('walk', 'Walk'),
+  hike('hike', 'Hike'),
+  transit('transit', 'Transit');
+
+  const MapTransport(this.value, this.label);
+
+  final String value;
+  final String label;
+}
+
+enum MapAvoid {
+  tolls('Avoid tolls'),
+  ferries('Avoid ferries'),
+  highways('Avoid highways');
+
+  const MapAvoid(this.label);
+
+  final String label;
+
+  bool appliesTo(MapTransport mode) =>
+      this == ferries || mode == MapTransport.car;
+}
+
+class MapPlace {
+  const MapPlace(this.name, this.address, this.point);
+
+  factory MapPlace.fromJson(Map<String, dynamic> json) => MapPlace(
+        json['name'] as String,
+        json['address'] as String,
+        LatLng(_coordinate(json['latitude'], 90),
+            _coordinate(json['longitude'], 180)),
+      );
+
+  final String name;
+  final String address;
+  final LatLng point;
+}
+
+class MapRouteStep {
+  const MapRouteStep(this.instruction, this.maneuver, this.start, this.end);
+
+  factory MapRouteStep.fromJson(Map<String, dynamic> json) => MapRouteStep(
+        json['instruction'] as String,
+        json['maneuver'] as String,
+        json['start_index'] as int,
+        json['end_index'] as int,
+      );
+
+  final String instruction;
+  final String maneuver;
+  final int start;
+  final int end;
+}
+
+class MapRoute {
+  const MapRoute({
+    required this.points,
+    required this.steps,
+    required this.meters,
+    required this.seconds,
+    required this.label,
+    required this.reason,
+    required this.hasTolls,
+    required this.usesFerry,
+  });
+
+  factory MapRoute.fromJson(Map<String, dynamic> json) {
+    final geometry = json['geometry'] as Map<String, dynamic>;
+    if (geometry['type'] != 'LineString') {
+      throw const FormatException('Invalid route geometry.');
+    }
+    final points = (geometry['coordinates'] as List<dynamic>).map((value) {
+      final point = value as List<dynamic>;
+      return LatLng(_coordinate(point[1], 90), _coordinate(point[0], 180));
+    }).toList(growable: false);
+    final steps = (json['steps'] as List<dynamic>)
+        .map((step) => MapRouteStep.fromJson(step as Map<String, dynamic>))
+        .toList(growable: false);
+    if (points.length < 2 ||
+        steps.any((step) =>
+            step.start < 0 ||
+            step.start > step.end ||
+            step.end >= points.length)) {
+      throw const FormatException('Invalid route instructions.');
+    }
+    return MapRoute(
+      points: points,
+      steps: steps,
+      meters: _amount(json['distance_meters']),
+      seconds: _amount(json['duration_seconds']),
+      label: json['label'] as String,
+      reason: json['reason'] as String,
+      hasTolls: json['has_tolls'] == true,
+      usesFerry: json['uses_ferry'] == true,
+    );
+  }
+
+  final List<LatLng> points;
+  final List<MapRouteStep> steps;
+  final double meters;
+  final double seconds;
+  final String label;
+  final String reason;
+  final bool hasTolls;
+  final bool usesFerry;
+}
+
+double _coordinate(Object? value, int limit) {
+  final coordinate = (value as num).toDouble();
+  if (!coordinate.isFinite || coordinate.abs() > limit) {
+    throw const FormatException('Invalid map coordinates.');
+  }
+  return coordinate;
+}
+
+double _amount(Object? value) {
+  final amount = (value as num).toDouble();
+  if (!amount.isFinite || amount < 0) {
+    throw const FormatException('Invalid route estimate.');
+  }
+  return amount;
+}
+
+class MapDirectionsApi {
+  MapDirectionsApi({Dio? client})
+      : _client = client ?? ApiClient.userService.dio;
+
+  final Dio _client;
+
+  static final _options = Options(
+    sendTimeout: const Duration(seconds: 8),
+    receiveTimeout: const Duration(seconds: 32),
+  );
+
+  Future<List<MapPlace>> search(String query, CancelToken cancel) async {
+    final response = await _client.get<Map<String, dynamic>>(
+      '/api/maps/places',
+      queryParameters: {'q': query},
+      options: _options,
+      cancelToken: cancel,
+    );
+    return (response.data?['places'] as List<dynamic>)
+        .map((place) => MapPlace.fromJson(place as Map<String, dynamic>))
+        .toList(growable: false);
+  }
+
+  Future<List<MapRoute>> directions({
+    required LatLng origin,
+    required LatLng destination,
+    required MapTransport mode,
+    required Set<MapAvoid> avoid,
+    required bool reroute,
+    required CancelToken cancel,
+  }) async {
+    final response = await _client.post<Map<String, dynamic>>(
+      '/api/maps/directions',
+      options: _options,
+      cancelToken: cancel,
+      data: {
+        'origin': _point(origin),
+        'destination': _point(destination),
+        'mode': mode.value,
+        'purpose': reroute ? 'reroute' : 'preview',
+        'avoid': avoid.map((option) => option.name).toList(growable: false),
+      },
+    );
+    final data = response.data!;
+    return [
+      MapRoute.fromJson(data),
+      for (final alternative in data['alternatives'] as List<dynamic>)
+        MapRoute.fromJson(alternative as Map<String, dynamic>),
+    ];
+  }
+
+  static Map<String, double> _point(LatLng point) => {
+        'latitude': point.latitude,
+        'longitude': point.longitude,
+      };
+}
