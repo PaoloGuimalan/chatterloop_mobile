@@ -6,6 +6,7 @@ import 'package:chatterloop_app/core/design/theme_provider.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/location/device_location.dart';
+import 'package:chatterloop_app/core/location/map_navigation_audio.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/requests/map_directions_api.dart';
 import 'package:chatterloop_app/core/utils/map_feed_prefs.dart';
@@ -27,6 +28,7 @@ import 'map_feed_road_snap.dart';
 import 'map_feed_route_overview.dart';
 import 'map_feed_style.dart';
 import 'map_feed_theme.dart';
+import 'map_navigation_cue.dart';
 
 typedef _StyleVariant = ({int? themeId, Brightness brightness});
 
@@ -60,6 +62,8 @@ class _MapFeedViewState extends State<MapFeedView>
   final _styles = <_StyleVariant, String>{};
   final _dimensionTooltip = GlobalKey<TooltipState>();
   DeviceLocationController? _location;
+  MapNavigationAudio? _navigationAudio;
+  final _navigationCue = MapNavigationCue();
   final _locationOnScreen = ValueNotifier<Offset?>(null);
   final _destinationOnScreen = ValueNotifier<Offset?>(null);
   MapPlace? _destination;
@@ -147,6 +151,7 @@ class _MapFeedViewState extends State<MapFeedView>
           });
     _lifecycle = AppLifecycleListener(onStateChange: (state) {
       _keepScreenOn(_mapVisible && state == AppLifecycleState.resumed);
+      if (state != AppLifecycleState.resumed) _stopNavigationAudio();
       if (state == AppLifecycleState.resumed && _dayNightCycle) {
         _refreshClock();
       } else if (state == AppLifecycleState.paused) {
@@ -173,6 +178,8 @@ class _MapFeedViewState extends State<MapFeedView>
     }
     _mapVisible = TickerMode.valuesOf(context).enabled &&
         (ModalRoute.isCurrentOf(context) ?? true);
+    _navigationAudio = MapNavigationAudioScope.maybeOf(context);
+    if (!_mapVisible) _stopNavigationAudio();
     _keepScreenOn(_mapVisible &&
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
     _refreshClock();
@@ -246,10 +253,11 @@ class _MapFeedViewState extends State<MapFeedView>
 
   void _onPositionChanged() {
     if (!mounted) return;
-    _directions.updatePosition(_position,
-        foreground: _mapVisible &&
-            WidgetsBinding.instance.lifecycleState ==
-                AppLifecycleState.resumed);
+    final position = _position;
+    final foreground = _mapVisible &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    _directions.updatePosition(position, foreground: foreground);
+    if (foreground && position != null) _playNavigationCue(position);
     if (_focusMode == _FocusMode.autoFocus &&
         _autoFocusReady &&
         _mapPointers.isEmpty &&
@@ -270,6 +278,33 @@ class _MapFeedViewState extends State<MapFeedView>
     unawaited(_updatePosition());
   }
 
+  void _playNavigationCue(Position position) {
+    final audio = _navigationAudio;
+    final distance = _directions.metersToNextStep;
+    if (audio == null ||
+        !audio.loaded ||
+        !audio.supported ||
+        audio.mode == MapNavigationAudioMode.off ||
+        !_directions.guiding ||
+        _directions.rerouting ||
+        _directions.snappedPosition == null ||
+        distance == null) {
+      return;
+    }
+    final prompt = _navigationCue.take(
+      stepIndex: _directions.stepIndex + 1,
+      meters: distance,
+      speedMetersPerSecond: position.hasSpeed ? position.speed : 0,
+      transport: _directions.transport,
+    );
+    if (prompt != null) unawaited(audio.playGuidance(prompt));
+  }
+
+  void _stopNavigationAudio() {
+    final audio = _navigationAudio;
+    if (audio != null) unawaited(audio.stopGuidance());
+  }
+
   void _onDirectionsChanged() {
     if (!mounted) return;
     if (_directions.resumeAvailable) {
@@ -284,6 +319,11 @@ class _MapFeedViewState extends State<MapFeedView>
     }
     final previewing = _directions.previewing;
     final guiding = _directions.guiding;
+    final routeChanged =
+        _navigationCue.setRoute(guiding ? _directions.route : null);
+    if (routeChanged || _directions.rerouting || !_directions.hasPosition) {
+      _stopNavigationAudio();
+    }
     final guidingChanged = guiding != _lastGuiding;
     final destinationChanged = _destination != _directions.destination;
     final showDestinationDetails =
@@ -1136,6 +1176,7 @@ class _MapFeedViewState extends State<MapFeedView>
     _viewportFitTimer?.cancel();
     _tabBarProgress?.removeStatusListener(_onTabAnimation);
     _keepScreenOn(false);
+    _stopNavigationAudio();
     _location?.position.removeListener(_onPositionChanged);
     _directions.dispose();
     _locationMotion.dispose();

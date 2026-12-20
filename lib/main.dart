@@ -7,6 +7,7 @@ import 'package:chatterloop_app/core/auth/auth_controller.dart';
 import 'package:chatterloop_app/core/design/theme_provider.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/location/device_location.dart';
+import 'package:chatterloop_app/core/location/map_navigation_audio.dart';
 import 'package:chatterloop_app/core/redux/state.dart';
 import 'package:chatterloop_app/core/utils/app_messenger.dart';
 import 'package:chatterloop_app/core/utils/gallery_picker.dart';
@@ -131,6 +132,7 @@ class _MyAppState extends State<MyApp> {
   late final GoRouter _router;
   final ThemeController _themeController = ThemeController();
   final _location = DeviceLocationController();
+  final _navigationAudio = MapNavigationAudio();
   late final StreamSubscription<AppState> _locationAccountChanges;
 
   @override
@@ -187,6 +189,7 @@ class _MyAppState extends State<MyApp> {
     CallBackground.instance.init();
     _authController.resolve();
     _themeController.load();
+    unawaited(_navigationAudio.load());
   }
 
   void _updateLocationAccount(AppState state) {
@@ -200,6 +203,7 @@ class _MyAppState extends State<MyApp> {
   void dispose() {
     unawaited(_locationAccountChanges.cancel());
     _location.dispose();
+    _navigationAudio.dispose();
     _router.dispose();
     _authController.dispose();
     _updateController.dispose();
@@ -256,7 +260,10 @@ class _MyAppState extends State<MyApp> {
                       controller: _updateController,
                       child: CLAlertHost(
                         child: CallOverlayHost(
-                          child: child ?? const SizedBox.shrink(),
+                          child: MapNavigationAudioScope(
+                            notifier: _navigationAudio,
+                            child: child ?? const SizedBox.shrink(),
+                          ),
                         ),
                       ),
                     ),

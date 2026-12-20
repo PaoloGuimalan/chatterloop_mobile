@@ -6,6 +6,7 @@ import 'dart:math' show Point;
 import 'package:chatterloop_app/core/design/theme_provider.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/location/device_location.dart';
+import 'package:chatterloop_app/core/location/map_navigation_audio.dart';
 import 'package:chatterloop_app/core/requests/map_directions_api.dart';
 import 'package:chatterloop_app/core/utils/map_feed_prefs.dart';
 import 'package:chatterloop_app/core/utils/map_theme_store.dart';
@@ -70,6 +71,19 @@ class _MapPlatform extends MapLibreMethodChannel {
       WidgetsBinding.instance.addPostFrameCallback((_) => onCreated(0));
     }
     return const SizedBox.expand();
+  }
+}
+
+class _RecordingNavigationAudio extends MapNavigationAudio {
+  final prompts = <String>[];
+
+  @override
+  bool get loaded => true;
+
+  @override
+  Future<bool> playGuidance(String instruction) async {
+    prompts.add(instruction);
+    return true;
   }
 }
 
@@ -615,6 +629,8 @@ void main() {
     );
     final location = DeviceLocationController()..setAccount('tester');
     final theme = ThemeController();
+    final navigationAudio = _RecordingNavigationAudio();
+    addTearDown(navigationAudio.dispose);
     addTearDown(() {
       location.dispose();
       theme.dispose();
@@ -631,7 +647,10 @@ void main() {
           notifier: location,
           child: MaterialApp(
             theme: buildCLTheme(Brightness.light),
-            home: const MapFeedView(),
+            home: MapNavigationAudioScope(
+              notifier: navigationAudio,
+              child: const MapFeedView(),
+            ),
           ),
         ),
       ));
@@ -977,6 +996,33 @@ void main() {
       expect(directions.destination?.point, const LatLng(14.5512, 121.0519));
       expect(directions.directionsRequested, isFalse);
       expect(find.byIcon(Icons.push_pin_rounded), findsOneWidget);
+
+      const finish = LatLng(14.5995, 120.9901);
+      directions.selectPlace(const MapPlace('Finish', '', finish));
+      directions.routes = const [
+        MapRoute(
+          points: [LatLng(14.5995, 120.9883), LatLng(14.5995, 120.989), finish],
+          steps: [
+            MapRouteStep('Walk east.', 'depart', 0, 1),
+            MapRouteStep('Turn right onto Fifth Avenue.', 'turn_right', 1, 2),
+          ],
+          meters: 200,
+          seconds: 150,
+          label: 'Recommended',
+          reason: '',
+          hasTolls: false,
+          usesFerry: false,
+        ),
+      ];
+      directions.startGuidance();
+      await fix(120.9884);
+      expect(navigationAudio.prompts, isEmpty);
+      await fix(120.9888);
+      expect(navigationAudio.prompts, [
+        endsWith('Turn right onto Fifth Avenue.'),
+      ]);
+      await fix(120.98882);
+      expect(navigationAudio.prompts, hasLength(1));
 
       await tester.pumpWidget(const SizedBox.shrink());
     },

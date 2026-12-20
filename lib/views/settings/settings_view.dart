@@ -93,7 +93,7 @@ class SettingsScreen extends StatelessWidget {
       ),
       _SettingsCategory(
         "Map",
-        "Manage Map Feed appearance and location",
+        "Manage Map Feed location, appearance, and navigation audio",
         [
           _SettingsItem(
               Icons.location_on_outlined,
@@ -105,6 +105,11 @@ class SettingsScreen extends StatelessWidget {
               "Themes",
               "Choose how Map Feed looks",
               () => context.push('/settings/map/theme')),
+          _SettingsItem(
+              Icons.volume_up_outlined,
+              "Audio & Sound",
+              "Choose voice instructions, a tone, or silent navigation",
+              () => context.push('/settings/map/audio')),
         ],
       ),
       _SettingsCategory('Realms', 'Manage realms you can restore', [
