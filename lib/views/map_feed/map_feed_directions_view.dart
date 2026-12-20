@@ -230,6 +230,8 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
   }
 
   Widget _header(BuildContext context, bool landscape) {
+    final place = _directions.destination;
+    final searchLabel = place?.isDroppedPin == true ? null : place?.name;
     final palette = cl(context);
     return Row(
       spacing: 8,
@@ -257,14 +259,13 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
                         Icon(Icons.search, size: 19, color: palette.text2),
                         Expanded(
                           child: Text(
-                            _directions.destination?.name ??
-                                'Search for a place',
+                            searchLabel ?? 'Search for a place',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: CLType.label,
                               fontWeight: FontWeight.w600,
-                              color: _directions.destination == null
+                              color: searchLabel == null
                                   ? palette.text2
                                   : palette.text,
                             ),

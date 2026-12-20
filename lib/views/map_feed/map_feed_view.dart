@@ -22,6 +22,7 @@ import 'map_feed_directions_controller.dart';
 import 'map_feed_directions_view.dart';
 import 'map_feed_location_overlays.dart';
 import 'map_feed_mode_picker.dart';
+import 'map_feed_pin_gesture.dart';
 import 'map_feed_road_snap.dart';
 import 'map_feed_route_overview.dart';
 import 'map_feed_style.dart';
@@ -90,6 +91,8 @@ class _MapFeedViewState extends State<MapFeedView>
   Future<void>? _insetAnimation;
   EdgeInsets _followControlsInsets = EdgeInsets.zero;
   int _positionRequest = 0;
+  int _pinRequest = 0;
+  bool _pinSecondPress = false;
   _StyleVariant? _requestedStyle;
   String? _style;
   Timer? _clockTimer;
@@ -350,6 +353,61 @@ class _MapFeedViewState extends State<MapFeedView>
     _directions.startGuidance();
   }
 
+  Future<void> _dropMapPin(Offset offset) async {
+    final map = _map;
+    if (map == null ||
+        !_styleReady ||
+        !_mapVisible ||
+        _changingDimension ||
+        _directions.searching) {
+      return;
+    }
+    final request = ++_pinRequest;
+    final style = _style;
+    final previousDestination = _directions.destination;
+    bool isCurrent() =>
+        mounted &&
+        map == _map &&
+        style == _style &&
+        request == _pinRequest &&
+        previousDestination == _directions.destination &&
+        !_directions.searching;
+
+    try {
+      final ratio = _mapScreenScale;
+      final point =
+          await map.toLatLng(Point(offset.dx * ratio, offset.dy * ratio));
+      if (!mounted || !isCurrent() || !_mapVisible || !_styleReady) return;
+      if (!point.latitude.isFinite || !point.longitude.isFinite) return;
+      if (_directions.guiding || _directions.resumeAvailable) {
+        final replace = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Replace destination?'),
+            content:
+                const Text('Dropping this pin will end your current trip.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Keep trip'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Drop pin'),
+              ),
+            ],
+          ),
+        );
+        if (replace != true || !isCurrent()) return;
+      }
+      _directions.selectPlace(MapPlace.droppedPin(point));
+    } on PlatformException {
+      // The map can switch styles while resolving the screen coordinate.
+    } on MissingPluginException {
+      // The platform view is no longer attached.
+    }
+  }
+
   Future<void> _drawDirections() async {
     if (_drawingDirections) {
       _directionsPending = true;
@@ -383,6 +441,7 @@ class _MapFeedViewState extends State<MapFeedView>
     final map = _map;
     if (map == null ||
         !_styleReady ||
+        _pinSecondPress ||
         !_directions.previewing ||
         _directions.searching ||
         _directions.routes.isEmpty) {
@@ -396,6 +455,7 @@ class _MapFeedViewState extends State<MapFeedView>
           null);
       if (!mounted ||
           _map != map ||
+          _pinSecondPress ||
           !_directions.previewing ||
           _directions.geometryVersion != version) {
         return;
@@ -1174,61 +1234,72 @@ class _MapFeedViewState extends State<MapFeedView>
               onPointerSignal: (event) {
                 if (event is PointerScrollEvent) _pauseAutoFocus();
               },
-              child: NotificationListener<SizeChangedLayoutNotification>(
-                onNotification: (_) {
-                  if (_directions.previewing && !_directions.searching) {
-                    _viewportFitTimer?.cancel();
-                    _viewportFitTimer = Timer(
-                        const Duration(milliseconds: 120), _scheduleRouteFit);
-                  }
-                  return false;
-                },
-                child: SizeChangedLayoutNotifier(
-                    child: MapLibreMap(
-                  key: _mapViewportKey,
-                  initialCameraPosition: _cachedLocation == null
-                      ? _initialCamera
-                      : CameraPosition(
-                          target: _cachedLocation!, zoom: _initialCamera.zoom),
-                  styleString: style,
-                  onMapCreated: (map) {
-                    _map = map;
-                    _cameraInsets = EdgeInsets.zero;
-                    _visibleBuildingsLayer = null;
-                    _buildingsStyleRevision++;
-                  },
-                  onMapClick: (point, _) => unawaited(_selectMapRoute(point)),
-                  onStyleLoadedCallback: () => unawaited(_onStyleLoaded(style)),
-                  myLocationEnabled: false,
-                  compassEnabled: false,
-                  tiltGesturesEnabled:
-                      _is3D && !_lockGestures && !_changingDimension,
-                  rotateGesturesEnabled: !_lockGestures && !_changingDimension,
-                  scrollGesturesEnabled: !_lockGestures && !_changingDimension,
-                  zoomGesturesEnabled: !_lockGestures && !_changingDimension,
-                  trackCameraPosition: locationEnabled || destination != null,
-                  onCameraMove: (_) {
-                    if (_autoFocusPaused && _mapPointers.isEmpty) {
-                      _scheduleAutoFocus();
+              child: MapFeedPinGesture(
+                enabled: _styleReady &&
+                    !_changingDimension &&
+                    !_directionsLayout.searching,
+                onPin: (offset) => unawaited(_dropMapPin(offset)),
+                onSecondPressChanged: (holding) => _pinSecondPress = holding,
+                child: NotificationListener<SizeChangedLayoutNotification>(
+                  onNotification: (_) {
+                    if (_directions.previewing && !_directions.searching) {
+                      _viewportFitTimer?.cancel();
+                      _viewportFitTimer = Timer(
+                          const Duration(milliseconds: 120), _scheduleRouteFit);
                     }
-                    _projectPosition();
+                    return false;
                   },
-                  onCameraIdle: _projectPosition,
-                  onMapIdle: _retryRoadMatch,
-                  attributionButtonPosition:
-                      AttributionButtonPosition.bottomLeft,
-                  attributionButtonMargins: Point(
-                      8 +
-                          safeInsets.left +
-                          (_directionsLayout.landscape
-                              ? MapFeedDirectionsView.landscapeWidth(
-                                      MediaQuery.sizeOf(context).width -
-                                          safeInsets.horizontal -
-                                          24) +
-                                  12
-                              : 0),
-                      8 + bottomControlInset + panelLift),
-                )),
+                  child: SizeChangedLayoutNotifier(
+                      child: MapLibreMap(
+                    key: _mapViewportKey,
+                    initialCameraPosition: _cachedLocation == null
+                        ? _initialCamera
+                        : CameraPosition(
+                            target: _cachedLocation!,
+                            zoom: _initialCamera.zoom),
+                    styleString: style,
+                    onMapCreated: (map) {
+                      _map = map;
+                      _cameraInsets = EdgeInsets.zero;
+                      _visibleBuildingsLayer = null;
+                      _buildingsStyleRevision++;
+                    },
+                    onMapClick: (point, _) => unawaited(_selectMapRoute(point)),
+                    onStyleLoadedCallback: () =>
+                        unawaited(_onStyleLoaded(style)),
+                    myLocationEnabled: false,
+                    compassEnabled: false,
+                    tiltGesturesEnabled:
+                        _is3D && !_lockGestures && !_changingDimension,
+                    rotateGesturesEnabled:
+                        !_lockGestures && !_changingDimension,
+                    scrollGesturesEnabled:
+                        !_lockGestures && !_changingDimension,
+                    zoomGesturesEnabled: !_lockGestures && !_changingDimension,
+                    trackCameraPosition: locationEnabled || destination != null,
+                    onCameraMove: (_) {
+                      if (_autoFocusPaused && _mapPointers.isEmpty) {
+                        _scheduleAutoFocus();
+                      }
+                      _projectPosition();
+                    },
+                    onCameraIdle: _projectPosition,
+                    onMapIdle: _retryRoadMatch,
+                    attributionButtonPosition:
+                        AttributionButtonPosition.bottomLeft,
+                    attributionButtonMargins: Point(
+                        8 +
+                            safeInsets.left +
+                            (_directionsLayout.landscape
+                                ? MapFeedDirectionsView.landscapeWidth(
+                                        MediaQuery.sizeOf(context).width -
+                                            safeInsets.horizontal -
+                                            24) +
+                                    12
+                                : 0),
+                        8 + bottomControlInset + panelLift),
+                  )),
+                ),
               ),
             ),
           if (location != null)
@@ -1252,8 +1323,9 @@ class _MapFeedViewState extends State<MapFeedView>
               child: MapFeedDestinationOverlay(
                 point: _destinationOnScreen,
                 name: destination.name,
-                address: destination.address,
+                address: destination.isDroppedPin ? '' : destination.address,
                 showDetails: _showDestinationDetails,
+                isDroppedPin: destination.isDroppedPin,
               ),
             ),
           if (_styleFailed)

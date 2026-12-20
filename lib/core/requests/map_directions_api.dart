@@ -30,24 +30,35 @@ enum MapAvoid {
 }
 
 class MapPlace {
-  const MapPlace(this.name, this.address, this.point);
+  const MapPlace(this.name, this.address, this.point,
+      {this.isDroppedPin = false});
+
+  factory MapPlace.droppedPin(LatLng point) => MapPlace(
+        'Dropped pin',
+        '${point.latitude.toStringAsFixed(5)}, ${point.longitude.toStringAsFixed(5)}',
+        point,
+        isDroppedPin: true,
+      );
 
   factory MapPlace.fromJson(Map<String, dynamic> json) => MapPlace(
         json['name'] as String,
         json['address'] as String,
         LatLng(_coordinate(json['latitude'], 90),
             _coordinate(json['longitude'], 180)),
+        isDroppedPin: json['is_dropped_pin'] == true,
       );
 
   final String name;
   final String address;
   final LatLng point;
+  final bool isDroppedPin;
 
   Map<String, Object> toJson() => {
         'name': name,
         'address': address,
         'latitude': point.latitude,
         'longitude': point.longitude,
+        if (isDroppedPin) 'is_dropped_pin': true,
       };
 }
 

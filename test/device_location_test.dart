@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Point;
 
 import 'package:chatterloop_app/core/design/theme_provider.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
@@ -606,6 +607,7 @@ void main() {
           'map#toScreenLocation' => {'x': 180, 'y': 200},
           'map#toScreenLocationBatch' =>
             Float64List.fromList([180, 200, 260, 320]),
+          'map#toLatLng' => {'latitude': 14.5512, 'longitude': 121.0519},
           'map#queryRenderedFeatures' => {'features': roads},
           _ => null,
         };
@@ -950,6 +952,31 @@ void main() {
       await tester.pumpAndSettle();
       expect(directions.arrived, isTrue);
       expect(buildingVisibility(), showOpaque);
+
+      final previousRoutes = directions.routes;
+      directions.selectPlace(directions.destination!);
+      directions.routes = previousRoutes;
+      directions.selectRoute(0);
+      await tester.pumpAndSettle();
+      final pinPoint = tester.getCenter(mapFinder);
+      final first = await tester.createGesture();
+      await first.down(pinPoint, timeStamp: const Duration(seconds: 1));
+      await first.up(timeStamp: const Duration(milliseconds: 1040));
+      final second = await tester.createGesture();
+      await second.down(pinPoint,
+          timeStamp: const Duration(milliseconds: 1140));
+      calls.clear();
+      tester.widget<MapLibreMap>(mapFinder).onMapClick!(
+          Point(pinPoint.dx, pinPoint.dy), const LatLng(14.5512, 121.0519));
+      await tester.pump();
+      expect(calls.where((call) => call.method == 'map#queryRenderedFeatures'),
+          isEmpty);
+      await second.up(timeStamp: const Duration(milliseconds: 1720));
+      await tester.pumpAndSettle();
+      expect(directions.destination?.isDroppedPin, isTrue);
+      expect(directions.destination?.point, const LatLng(14.5512, 121.0519));
+      expect(directions.directionsRequested, isFalse);
+      expect(find.byIcon(Icons.push_pin_rounded), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
     },

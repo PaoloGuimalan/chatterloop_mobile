@@ -5,6 +5,7 @@ import 'package:chatterloop_app/core/requests/map_directions_api.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_directions_controller.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_directions_view.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_mode_picker.dart';
+import 'package:chatterloop_app/views/map_feed/map_feed_pin_gesture.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_route_overview.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_style.dart';
 import 'package:dio/dio.dart';
@@ -89,6 +90,100 @@ Position _fix(DateTime at, LatLng point, {double accuracy = 8}) => Position(
     );
 
 void main() {
+  testWidgets(
+      'held second press drops a pin and leaves quick taps and drags to the map',
+      (tester) async {
+    final pins = <Offset>[];
+    var taps = 0;
+    var drags = 0;
+    await tester.pumpWidget(MapFeedPinGesture(
+      enabled: true,
+      onPin: pins.add,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => taps++,
+        onPanStart: (_) => drags++,
+        child: const SizedBox.expand(),
+      ),
+    ));
+
+    const point = Offset(120, 180);
+    Future<TestGesture> start(int milliseconds) async {
+      final gesture = await tester.createGesture();
+      await gesture.down(point,
+          timeStamp: Duration(milliseconds: milliseconds));
+      return gesture;
+    }
+
+    Future<void> tap(int milliseconds) async {
+      final gesture = await start(milliseconds);
+      await gesture.up(timeStamp: Duration(milliseconds: milliseconds + 30));
+    }
+
+    await tap(0);
+    await tap(120);
+    expect(taps, 2);
+    expect(pins, isEmpty);
+
+    final singleHold = await start(1000);
+    await singleHold.up(timeStamp: const Duration(milliseconds: 1600));
+    expect(pins, isEmpty);
+
+    await tap(2000);
+    final secondHold = await start(2100);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(pins, isEmpty);
+    await secondHold.up(timeStamp: const Duration(milliseconds: 2700));
+    expect(pins, [point]);
+
+    await tap(3100);
+    final drag = await start(3200);
+    await drag.moveBy(const Offset(0, 36),
+        timeStamp: const Duration(milliseconds: 3350));
+    await drag.moveBy(const Offset(0, 45),
+        timeStamp: const Duration(milliseconds: 3450));
+    await drag.up(timeStamp: const Duration(milliseconds: 3900));
+    expect(drags, 1);
+    expect(pins, [point]);
+  });
+
+  testWidgets(
+      'dropped pin keeps the search prompt and requests directions on demand',
+      (tester) async {
+    final api = _Api();
+    final directions = MapFeedDirectionsController(api);
+    addTearDown(directions.dispose);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildCLTheme(Brightness.light),
+      home: Scaffold(
+          body: MapFeedDirectionsView(
+        directions: directions,
+        mode: MapFeedMode.casual,
+        tabProgress: 0,
+        onModeChanged: (_) {},
+        onStart: () {},
+        onEnableLocation: () {},
+        onLayout: (_) {},
+      )),
+    ));
+    final pin =
+        MapPlace.fromJson(MapPlace.droppedPin(_destination.point).toJson());
+    expect(pin.isDroppedPin, isTrue);
+    expect(const MapPlace('Dropped pin', '', _origin).isDroppedPin, isFalse);
+    directions.selectPlace(pin);
+    directions.updatePosition(_fix(DateTime.now(), _origin), foreground: true);
+    await tester.pumpAndSettle();
+    expect(find.text('Search for a place'), findsOneWidget);
+    expect(find.text('Dropped pin'), findsOneWidget);
+    expect(find.text('14.44000, 121.04000'), findsOneWidget);
+    expect(api.searches, isEmpty);
+    expect(api.requests, isEmpty);
+    await tester.tap(find.text('Directions'));
+    await tester.pumpAndSettle();
+    expect(api.requests, hasLength(1));
+    expect(directions.routes, [_primary]);
+  });
+
   testWidgets('search debounces, cancels old work and ignores stale results',
       (tester) async {
     final api = _Api();

@@ -170,6 +170,7 @@ class MapFeedDirectionsController extends ChangeNotifier {
   }
 
   void selectPlace(MapPlace place) {
+    if (guiding || resumeAvailable) _persistTrip(clear: true);
     _cancelSearch();
     searching = false;
     searchLoading = false;
@@ -177,7 +178,6 @@ class MapFeedDirectionsController extends ChangeNotifier {
     arrived = false;
     expanded = !_driving;
     destination = place;
-    if (resumeAvailable) _persistTrip(clear: true);
     resumeAvailable = false;
     directionsRequested = false;
     _resetPreview();

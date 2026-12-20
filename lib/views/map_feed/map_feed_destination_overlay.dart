@@ -11,12 +11,14 @@ class MapFeedDestinationOverlay extends StatelessWidget {
     required this.name,
     required this.address,
     required this.showDetails,
+    this.isDroppedPin = false,
   });
 
   final ValueListenable<Offset?> point;
   final String name;
   final String address;
   final bool showDetails;
+  final bool isDroppedPin;
 
   @override
   Widget build(BuildContext context) {
@@ -66,8 +68,12 @@ class MapFeedDestinationOverlay extends StatelessWidget {
                             ),
                             child: SizedBox.square(
                               dimension: 25,
-                              child: Icon(Icons.flag_rounded,
-                                  color: palette.brand, size: 17),
+                              child: Icon(
+                                  isDroppedPin
+                                      ? Icons.push_pin_rounded
+                                      : Icons.flag_rounded,
+                                  color: palette.brand,
+                                  size: 17),
                             ),
                           ),
                           if (showDetails)
