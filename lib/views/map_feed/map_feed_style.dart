@@ -4,6 +4,7 @@ import 'package:chatterloop_app/core/requests/map_directions_api.dart';
 import 'package:chatterloop_app/models/map_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:maplibre_gl/maplibre_gl.dart' show LatLng;
 
 // MapTiler's public client key also serves the web Map Feed. Builds can
 // supply a platform-specific public key using --dart-define.
@@ -18,7 +19,9 @@ const mapFeedRouteSelectedLayer = 'chatterloop-route-selected';
 const mapFeedRouteAlternativesLayer = 'chatterloop-route-alternatives';
 
 Map<String, dynamic> mapFeedRouteData(List<MapRoute> routes, int selected,
-        {bool guiding = false}) =>
+        {bool guiding = false,
+        LatLng? pin,
+        ({List<LatLng> completed, List<LatLng> remaining})? progress}) =>
     {
       'type': 'FeatureCollection',
       'features': [
@@ -29,20 +32,34 @@ Map<String, dynamic> mapFeedRouteData(List<MapRoute> routes, int selected,
               'geometry': {
                 'type': 'LineString',
                 'coordinates': [
-                  for (final point in route.points)
+                  for (final point
+                      in (index == selected ? progress?.remaining : null) ??
+                          route.points)
                     [point.longitude, point.latitude],
                 ],
               },
               'properties': {'route': index, 'selected': index == selected},
             },
-        if (routes.isNotEmpty)
+        if (progress != null)
+          {
+            'type': 'Feature',
+            'geometry': {
+              'type': 'LineString',
+              'coordinates': [
+                for (final point in progress.completed)
+                  [point.longitude, point.latitude]
+              ],
+            },
+            'properties': {'completed': true},
+          },
+        if (pin != null || routes.isNotEmpty)
           {
             'type': 'Feature',
             'geometry': {
               'type': 'Point',
               'coordinates': [
-                routes[selected].points.last.longitude,
-                routes[selected].points.last.latitude,
+                (pin ?? routes[selected].points.last).longitude,
+                (pin ?? routes[selected].points.last).latitude,
               ],
             },
             'properties': const <String, dynamic>{},
@@ -135,6 +152,18 @@ Future<String> loadMapFeedStyle(
     'data': mapFeedRouteData(const [], 0)
   };
   layers.insertAll(buildingsIndex, [
+    {
+      'id': 'chatterloop-route-completed',
+      'type': 'line',
+      'source': mapFeedRouteSource,
+      'filter': [
+        '==',
+        ['get', 'completed'],
+        true
+      ],
+      'layout': {'line-cap': 'round', 'line-join': 'round'},
+      'paint': {'line-color': dark ? '#6586b6' : '#92b3e1', 'line-width': 5},
+    },
     _routeLine(
         mapFeedRouteAlternativesLayer, false, dark ? '#7594ba' : '#91b6eb', 5),
     _routeLine(

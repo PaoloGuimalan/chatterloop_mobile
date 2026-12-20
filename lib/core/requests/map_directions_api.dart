@@ -42,6 +42,13 @@ class MapPlace {
   final String name;
   final String address;
   final LatLng point;
+
+  Map<String, Object> toJson() => {
+        'name': name,
+        'address': address,
+        'latitude': point.latitude,
+        'longitude': point.longitude,
+      };
 }
 
 class MapRouteStep {
@@ -58,6 +65,13 @@ class MapRouteStep {
   final String maneuver;
   final int start;
   final int end;
+
+  Map<String, Object> toJson() => {
+        'instruction': instruction,
+        'maneuver': maneuver,
+        'start_index': start,
+        'end_index': end,
+      };
 }
 
 class MapRoute {
@@ -111,6 +125,22 @@ class MapRoute {
   final String reason;
   final bool hasTolls;
   final bool usesFerry;
+
+  Map<String, Object> toJson() => {
+        'geometry': {
+          'type': 'LineString',
+          'coordinates': [
+            for (final point in points) [point.longitude, point.latitude]
+          ],
+        },
+        'steps': [for (final step in steps) step.toJson()],
+        'distance_meters': meters,
+        'duration_seconds': seconds,
+        'label': label,
+        'reason': reason,
+        'has_tolls': hasTolls,
+        'uses_ferry': usesFerry,
+      };
 }
 
 double _coordinate(Object? value, int limit) {

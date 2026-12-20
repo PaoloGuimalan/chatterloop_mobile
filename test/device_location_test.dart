@@ -5,10 +5,12 @@ import 'dart:io';
 import 'package:chatterloop_app/core/design/theme_provider.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/location/device_location.dart';
+import 'package:chatterloop_app/core/requests/map_directions_api.dart';
 import 'package:chatterloop_app/core/utils/map_feed_prefs.dart';
 import 'package:chatterloop_app/core/utils/map_theme_store.dart';
 import 'package:chatterloop_app/models/map_theme.dart';
 import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
+import 'package:chatterloop_app/views/map_feed/map_feed_directions_view.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_location_overlays.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_road_snap.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_style.dart';
@@ -110,6 +112,7 @@ void main() {
     ));
     await Future<void>.delayed(Duration.zero);
     expect(location.position.value?.latitude, 14.6);
+    expect(await MapFeedPrefs.readLastLocation('tester'), [14.6, 121]);
 
     platform.serviceEnabled = false;
     platform.services.add(ServiceStatus.disabled);
@@ -842,6 +845,42 @@ void main() {
           14.5995);
       expect(calls.where((call) => call.method == 'map#queryRenderedFeatures'),
           isEmpty);
+
+      final directions = tester
+          .widget<MapFeedDirectionsView>(find.byType(MapFeedDirectionsView))
+          .directions;
+      directions.selectPlace(
+          const MapPlace('Alabang', 'Muntinlupa', LatLng(14.42, 121.04)));
+      directions.routes = const [
+        MapRoute(
+          points: [LatLng(14.5995, 120.9883), LatLng(14.42, 121.04)],
+          steps: [],
+          meters: 22000,
+          seconds: 2500,
+          label: 'Recommended',
+          reason: '',
+          hasTolls: false,
+          usesFerry: false,
+        ),
+      ];
+      await tester.pumpAndSettle();
+      Map<dynamic, dynamic> lastOverview() => calls
+          .lastWhere((call) => call.method == 'camera#animate')
+          .arguments['cameraUpdate'][1] as Map;
+      final autoFocusOverview = lastOverview();
+      expect(autoFocusOverview['tilt'], 0);
+      expect(autoFocusOverview['bearing'], 0);
+      await tester.tap(find.byTooltip('Auto Focus. Tap for Free Roam.'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Free Roam. Tap to follow.'));
+      await tester.pumpAndSettle();
+      calls.clear();
+      directions.selectRoute(0);
+      await tester.pumpAndSettle();
+      expect(lastOverview(), autoFocusOverview);
+      calls.clear();
+      await fix(120.9883);
+      expect(calls.where((call) => call.method.startsWith('camera#')), isEmpty);
 
       await tester.pumpWidget(const SizedBox.shrink());
     },

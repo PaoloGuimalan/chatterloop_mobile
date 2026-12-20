@@ -5,12 +5,14 @@ import 'package:chatterloop_app/core/requests/map_directions_api.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_directions_controller.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_directions_view.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_mode_picker.dart';
+import 'package:chatterloop_app/views/map_feed/map_feed_route_overview.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_style.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _origin = LatLng(14.48, 121.04);
 const _destination =
@@ -130,6 +132,8 @@ void main() {
     update(0, _origin);
     directions.setDriving(true);
     directions.selectPlace(_destination);
+    expect(api.requests, isEmpty);
+    directions.requestDirections();
     await tester.pump();
     directions.startGuidance();
     const nearStart = LatLng(14.48, 121.04055);
@@ -171,6 +175,7 @@ void main() {
     addTearDown(directions.dispose);
     directions.updatePosition(_fix(DateTime.now(), _origin), foreground: true);
     directions.selectPlace(_destination);
+    directions.requestDirections();
     await tester.pumpWidget(MaterialApp(
       theme: buildCLTheme(Brightness.light),
       home: Scaffold(
@@ -201,5 +206,132 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Route options'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'pinning and retapping a route are separate from loading directions',
+      (tester) async {
+    final api = _Api();
+    final directions = MapFeedDirectionsController(api);
+    addTearDown(directions.dispose);
+    directions.selectPlace(_destination);
+    expect(directions.previewing, isTrue);
+    expect(directions.directionsRequested, isFalse);
+    expect(mapFeedRouteData([], 0, pin: _destination.point)['features'],
+        hasLength(1));
+    directions.updatePosition(_fix(DateTime.now(), _origin), foreground: true);
+    expect(api.requests, isEmpty);
+    directions.requestDirections();
+    await tester.pump();
+    final version = directions.overviewVersion;
+    final geometry = directions.geometryVersion;
+    directions.selectRoute(directions.selected);
+    expect(directions.overviewVersion, version + 1);
+    expect(directions.geometryVersion, geometry);
+    expect(api.requests, hasLength(1));
+  });
+
+  testWidgets('directions menus use their anchor position with a right margin',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 800);
+    addTearDown(tester.view.reset);
+    final directions = MapFeedDirectionsController(_Api())..setDriving(true);
+    addTearDown(directions.dispose);
+    directions.updatePosition(_fix(DateTime.now(), _origin), foreground: true);
+    directions.selectPlace(_destination);
+    directions.requestDirections();
+    directions.setExpanded(true);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildCLTheme(Brightness.light),
+      home: Scaffold(
+          body: MapFeedDirectionsView(
+        directions: directions,
+        mode: MapFeedMode.driving,
+        tabProgress: 0,
+        onModeChanged: (_) {},
+        onStart: directions.startGuidance,
+        onEnableLocation: () {},
+        onLayout: (_) {},
+      )),
+    ));
+    await tester.pumpAndSettle();
+
+    Rect menuRect(String title) => tester.getRect(find
+        .ancestor(of: find.text(title), matching: find.byType(Material))
+        .first);
+
+    for (final (trigger, title) in [
+      ('Vehicle: Car', 'Vehicle'),
+      ('Route options', 'Route options'),
+    ]) {
+      final button = find.byTooltip(trigger);
+      final anchor = tester.getRect(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      final menu = menuRect(title);
+      expect(menu.right, closeTo(378, 1));
+      expect(menu.left, lessThanOrEqualTo(anchor.left));
+      expect(menu.right, greaterThan(anchor.center.dx));
+      await tester.tapAt(const Offset(80, 160));
+      await tester.pumpAndSettle();
+    }
+
+    tester.view.physicalSize = const Size(800, 390);
+    await tester.pumpAndSettle();
+    final vehicle = find.byTooltip('Vehicle: Car');
+    final anchor = tester.getRect(vehicle);
+    await tester.tap(vehicle);
+    await tester.pumpAndSettle();
+    expect(menuRect('Vehicle').left, closeTo(anchor.left, 1));
+  });
+
+  test('route overview stays overhead and shifts into the uncovered area', () {
+    const viewport = Size(390, 828);
+    final center =
+        mapFeedRouteOverview(_primary.points, viewport, EdgeInsets.zero)!;
+    final portrait = mapFeedRouteOverview(
+        _primary.points, viewport, const EdgeInsets.fromLTRB(24, 88, 66, 333))!;
+    final landscape = mapFeedRouteOverview(_primary.points,
+        const Size(820, 390), const EdgeInsets.fromLTRB(330, 105, 25, 65))!;
+    expect(portrait.zoom, lessThan(center.zoom));
+    expect(portrait.tilt, 0);
+    expect(portrait.bearing, 0);
+    expect(portrait.target.latitude, lessThan(center.target.latitude));
+    expect(landscape.target.longitude, lessThan(center.target.longitude));
+  });
+
+  testWidgets('active trip restores locally and clears on arrival',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final api = _Api();
+    final current = MapFeedDirectionsController(api)..setAccount('trip-test');
+    await tester.pump();
+    current.updatePosition(_fix(DateTime.now(), _origin), foreground: true);
+    current.setDriving(true);
+    current.selectPlace(_destination);
+    current.requestDirections();
+    await tester.pump();
+    current.startGuidance();
+    await tester.pump();
+    current.dispose();
+
+    final restored = MapFeedDirectionsController(api)..setAccount('trip-test');
+    await tester.pump();
+    expect(restored.resumeAvailable, isTrue);
+    expect(restored.destination?.name, _destination.name);
+    expect(restored.transport, MapTransport.car);
+    restored.updatePosition(_fix(DateTime.now(), _origin), foreground: true);
+    restored.startGuidance();
+    restored.updatePosition(_fix(DateTime.now(), _destination.point),
+        foreground: true);
+    expect(restored.arrived, isTrue);
+    await tester.pump();
+    restored.dispose();
+    final cleared = MapFeedDirectionsController(api)..setAccount('trip-test');
+    await tester.pump();
+    expect(cleared.resumeAvailable, isFalse);
+    expect(api.requests, hasLength(1));
+    cleared.dispose();
   });
 }

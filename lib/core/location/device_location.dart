@@ -63,11 +63,14 @@ class DeviceLocationController extends ChangeNotifier {
   bool get enabled => _enabled;
   bool get busy => _busy;
   bool get backgroundEnabled => _backgroundEnabled;
+  String? get account => _account;
+  DateTime? _lastCachedFix;
 
   void setAccount(String? account) {
     if (!supported || _account == account) return;
     final request = ++_request;
     _account = account;
+    _lastCachedFix = null;
     _returningFromSettings = null;
     _wanted = false;
     _stopUpdates();
@@ -188,6 +191,18 @@ class DeviceLocationController extends ChangeNotifier {
             ),
     ).listen((position) {
       if (request == _request && _enabled) {
+        final account = _account;
+        final previous = _lastCachedFix;
+        if (account != null &&
+            position.latitude.isFinite &&
+            position.longitude.isFinite &&
+            (previous == null ||
+                position.timestamp.difference(previous).inSeconds >= 10)) {
+          _lastCachedFix = position.timestamp;
+          unawaited(MapFeedPrefs.saveLastLocation(
+                  account, position.latitude, position.longitude)
+              .onError<Object>((_, __) {}));
+        }
         _position.value = position;
       }
     }, onError: (Object _) => _locationFailed(request));

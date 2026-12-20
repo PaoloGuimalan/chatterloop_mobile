@@ -72,6 +72,9 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
   MapFeedDirectionsController get _directions => widget.directions;
 
   void _startSearch() {
+    if (_query.text.trim().toLowerCase() != _directions.query.toLowerCase()) {
+      _query.text = _directions.query;
+    }
     _directions.openSearch();
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (mounted && _directions.searching) _focus.requestFocus();
@@ -195,7 +198,7 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
                               primary: false,
                               padding: EdgeInsets.fromLTRB(
                                 landscape ? 12 : left,
-                                landscape ? 8 : 6,
+                                landscape ? 14 : 12,
                                 landscape ? 12 : right,
                                 10 + safe.bottom * (1 - widget.tabProgress),
                               ),
@@ -465,8 +468,9 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
     final driving = widget.mode == MapFeedMode.driving;
     final selected = _directions.transport;
     return MenuAnchor(
-      alignmentOffset: const Offset(0, 6),
-      style: _menuStyle(palette),
+      crossAxisUnconstrained: false,
+      reservedPadding: const EdgeInsets.all(12),
+      style: _menuStyle(context, palette),
       menuChildren: [
         _menuTitle(context, driving ? 'Vehicle' : 'You are on a'),
         for (final mode in driving ? _vehicles : _casualModes)
@@ -486,8 +490,7 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
           message:
               '${driving ? 'Vehicle' : 'Casual transport'}: ${selected.label}',
           child: InkWell(
-            onTap: () =>
-                controller.isOpen ? controller.close() : controller.open(),
+            onTap: () => _toggleMenu(context, controller),
             child: SizedBox(
               width: compact ? 49 : 54,
               height: 44,
@@ -506,8 +509,9 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
   Widget _options(BuildContext context) {
     final palette = cl(context);
     return MenuAnchor(
-      alignmentOffset: const Offset(0, 6),
-      style: _menuStyle(palette),
+      crossAxisUnconstrained: false,
+      reservedPadding: const EdgeInsets.all(12),
+      style: _menuStyle(context, palette),
       menuChildren: [
         _menuTitle(context, 'Route options'),
         for (final option in MapAvoid.values
@@ -530,8 +534,7 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
       ],
       builder: (context, controller, _) => IconButton(
         tooltip: 'Route options',
-        onPressed: () =>
-            controller.isOpen ? controller.close() : controller.open(),
+        onPressed: () => _toggleMenu(context, controller),
         style: IconButton.styleFrom(
             backgroundColor: palette.surface2,
             minimumSize: const Size(34, 34),
@@ -544,10 +547,40 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
     );
   }
 
-  MenuStyle _menuStyle(CLPalette palette) => MenuStyle(
+  double _menuWidth(BuildContext context) => math.min(
+        176.0,
+        math.max(
+            1.0,
+            MediaQuery.sizeOf(context).width -
+                MediaQuery.viewPaddingOf(context).horizontal -
+                24),
+      );
+
+  void _toggleMenu(BuildContext context, MenuController controller) {
+    if (controller.isOpen) {
+      controller.close();
+      return;
+    }
+    final anchor = context.findRenderObject() as RenderBox;
+    final origin = anchor.localToGlobal(Offset.zero);
+    final safe = MediaQuery.viewPaddingOf(context);
+    final width = _menuWidth(context);
+    final minLeft = safe.left + 12.0;
+    final maxLeft = math.max(
+        minLeft, MediaQuery.sizeOf(context).width - safe.right - 12 - width);
+    final anchorStart = Directionality.of(context) == TextDirection.ltr
+        ? origin.dx
+        : origin.dx + anchor.size.width - width;
+    final left = anchorStart.clamp(minLeft, maxLeft);
+    controller.open(position: Offset(left - origin.dx, anchor.size.height + 6));
+  }
+
+  MenuStyle _menuStyle(BuildContext context, CLPalette palette) => MenuStyle(
         backgroundColor: WidgetStatePropertyAll(palette.surface),
         surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-        padding: const WidgetStatePropertyAll(EdgeInsets.all(5)),
+        padding: const WidgetStatePropertyAll(EdgeInsets.all(4)),
+        fixedSize:
+            WidgetStatePropertyAll(Size(_menuWidth(context), double.infinity)),
         shape: WidgetStatePropertyAll(RoundedRectangleBorder(
           side: BorderSide(color: palette.border),
           borderRadius: BorderRadius.circular(14),
@@ -558,13 +591,16 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
       MenuItemButton.styleFrom(
         backgroundColor: selected ? palette.brandSoft : null,
         foregroundColor: selected ? palette.brand : palette.text,
-        minimumSize: const Size(155, 38),
+        minimumSize: const Size(0, 38),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         textStyle:
             const TextStyle(fontFamily: 'Inter', fontSize: CLType.bodySm),
       );
 
   Widget _menuTitle(BuildContext context, String title) => Padding(
-        padding: const EdgeInsets.fromLTRB(10, 6, 10, 5),
+        padding: const EdgeInsets.fromLTRB(9, 4, 9, 3),
         child: Text(title,
             style: TextStyle(
                 fontSize: CLType.caption,
@@ -579,6 +615,57 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
     final destination = direction.destination!;
     final driving = widget.mode == MapFeedMode.driving;
     if (direction.guiding || direction.arrived) return _guidancePanel(context);
+    if (!direction.directionsRequested || direction.resumeAvailable) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          Row(children: [
+            Expanded(
+                child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(destination.name,
+                    style: const TextStyle(
+                        fontSize: CLType.screenTitle,
+                        fontWeight: FontWeight.w700),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis),
+                if (destination.address.isNotEmpty &&
+                    destination.address != destination.name)
+                  Text(destination.address,
+                      style: TextStyle(
+                          fontSize: CLType.caption, color: palette.text2),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis),
+              ],
+            )),
+            IconButton(
+                tooltip: direction.resumeAvailable
+                    ? 'Discard saved trip'
+                    : 'Close place',
+                onPressed: direction.clearDestination,
+                icon: const Icon(Icons.close, size: 18)),
+          ]),
+          if (direction.resumeAvailable && !direction.hasPosition)
+            const Text('Enable location to resume this trip.'),
+          CLBtn(
+            label: !direction.resumeAvailable
+                ? 'Directions'
+                : direction.hasPosition
+                    ? 'Resume trip'
+                    : 'Enable location',
+            iconL: Icons.directions,
+            onPressed: !direction.resumeAvailable
+                ? direction.requestDirections
+                : direction.hasPosition
+                    ? widget.onStart
+                    : widget.onEnableLocation,
+          ),
+        ],
+      );
+    }
     final compact =
         driving && !direction.expanded && !landscape && route != null;
     final avoid = direction.avoid;
@@ -671,14 +758,14 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
         else if (route != null) ...[
           if (compact)
             Row(children: [
-              Expanded(child: _estimate(context, route)),
+              Expanded(child: _overviewEstimate(context, route)),
               _startButton(),
             ])
           else if (driving || direction.routes.length > 1)
             for (var index = 0; index < direction.routes.length; index++)
               _routeRow(context, direction.routes[index], index, landscape)
           else
-            _estimate(context, route),
+            _overviewEstimate(context, route),
           if (compact)
             Align(
                 alignment: Alignment.centerLeft,
@@ -790,6 +877,14 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
       ),
     );
   }
+
+  Widget _overviewEstimate(BuildContext context, MapRoute route) => Tooltip(
+        message: 'Show route overview',
+        child: InkWell(
+          onTap: () => _directions.selectRoute(_directions.selected),
+          child: _estimate(context, route),
+        ),
+      );
 
   Widget _estimate(BuildContext context, MapRoute route) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,

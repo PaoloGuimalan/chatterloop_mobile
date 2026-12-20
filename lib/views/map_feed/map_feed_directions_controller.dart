@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:chatterloop_app/core/requests/map_directions_api.dart';
+import 'package:chatterloop_app/core/utils/map_feed_prefs.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
@@ -32,6 +34,8 @@ class MapFeedDirectionsController extends ChangeNotifier {
   final _avoid = <MapAvoid>{};
   Set<MapAvoid> get avoid => Set.unmodifiable(_avoid);
   MapPlace? destination;
+  bool directionsRequested = false;
+  bool resumeAvailable = false;
   bool expanded = false;
   bool routeLoading = false;
   String? routeError;
@@ -39,11 +43,16 @@ class MapFeedDirectionsController extends ChangeNotifier {
   int selected = 0;
   MapRoute? get route => routes.isEmpty ? null : routes[selected];
   int geometryVersion = 0;
+  int overviewVersion = 0;
   Position? _position;
   LatLng? _origin;
   Timer? _routeTimer;
   CancelToken? _routeRequest;
   bool _disposed = false;
+  String? _account;
+  Future<void> _tripWrites = Future<void>.value();
+  DateTime? _lastTripSave;
+  LatLng? snappedPosition;
 
   bool guiding = false;
   bool rerouting = false;
@@ -61,6 +70,10 @@ class MapFeedDirectionsController extends ChangeNotifier {
   bool get hasPosition => _position != null;
   bool get showPanel => destination != null && !searching;
   bool get canStart => route != null && hasPosition && !routeLoading;
+  ({List<LatLng> completed, List<LatLng> remaining})? get pathProgress =>
+      (guiding || arrived) && _traveled > 0
+          ? _distance?.splitAt(_traveled)
+          : null;
   double get remainingFraction =>
       _distance?.length == null || _distance!.length == 0
           ? 1
@@ -164,6 +177,18 @@ class MapFeedDirectionsController extends ChangeNotifier {
     arrived = false;
     expanded = !_driving;
     destination = place;
+    if (resumeAvailable) _persistTrip(clear: true);
+    resumeAvailable = false;
+    directionsRequested = false;
+    _resetPreview();
+    geometryVersion++;
+    overviewVersion++;
+    notifyListeners();
+  }
+
+  void requestDirections() {
+    if (destination == null || directionsRequested) return;
+    directionsRequested = true;
     _resetPreview();
   }
 
@@ -184,6 +209,10 @@ class MapFeedDirectionsController extends ChangeNotifier {
   }
 
   void _transportChanged() {
+    if (resumeAvailable) {
+      _persistTrip(clear: true);
+      resumeAvailable = false;
+    }
     _avoid.removeWhere((option) => !option.appliesTo(transport));
     _resetPreview(debounce: true);
   }
@@ -201,11 +230,14 @@ class MapFeedDirectionsController extends ChangeNotifier {
   }
 
   void selectRoute(int index) {
-    if (guiding || index == selected || index < 0 || index >= routes.length) {
+    if (!previewing || index < 0 || index >= routes.length) {
       return;
     }
-    selected = index;
-    geometryVersion++;
+    if (index != selected) {
+      selected = index;
+      geometryVersion++;
+    }
+    overviewVersion++;
     notifyListeners();
   }
 
@@ -215,7 +247,8 @@ class MapFeedDirectionsController extends ChangeNotifier {
     arrived = false;
     _setRoutes(const []);
     routeError = null;
-    routeLoading = destination != null && _position != null;
+    routeLoading =
+        directionsRequested && destination != null && _position != null;
     notifyListeners();
     if (!routeLoading) return;
     if (debounce) {
@@ -227,7 +260,10 @@ class MapFeedDirectionsController extends ChangeNotifier {
 
   void retryRoute() {
     final position = _position;
-    if (destination != null && position != null && !guiding) {
+    if (directionsRequested &&
+        destination != null &&
+        position != null &&
+        !guiding) {
       unawaited(_fetchRoute(position, reroute: false));
     }
   }
@@ -253,9 +289,10 @@ class MapFeedDirectionsController extends ChangeNotifier {
       );
       if (_disposed || _routeRequest != cancel) return;
       _origin = origin;
-      _setRoutes(result);
+      _setRoutes(reroute ? [result.first] : result);
       if (reroute) {
         _startProgress();
+        _persistTrip();
       }
     } catch (error) {
       if (_disposed || _routeRequest != cancel) return;
@@ -315,7 +352,9 @@ class MapFeedDirectionsController extends ChangeNotifier {
     guiding = true;
     arrived = false;
     _retryAfter = null;
-    _startProgress();
+    if (!resumeAvailable) _startProgress();
+    resumeAvailable = false;
+    _persistTrip();
     geometryVersion++;
     notifyListeners();
   }
@@ -326,6 +365,7 @@ class MapFeedDirectionsController extends ChangeNotifier {
     stepIndex = 0;
     _lastFix = null;
     guidanceNotice = null;
+    snappedPosition = null;
     _resetOffRoute();
   }
 
@@ -336,6 +376,8 @@ class MapFeedDirectionsController extends ChangeNotifier {
       return;
     }
     guiding = false;
+    snappedPosition = null;
+    _persistTrip(clear: true);
     _resetOffRoute();
     geometryVersion++;
     notifyListeners();
@@ -343,17 +385,23 @@ class MapFeedDirectionsController extends ChangeNotifier {
 
   void clearDestination() {
     _cancelRoute();
+    if (guiding || resumeAvailable) _persistTrip(clear: true);
     destination = null;
+    directionsRequested = false;
+    resumeAvailable = false;
     guiding = false;
+    snappedPosition = null;
     arrived = false;
     routeError = null;
     _setRoutes(const []);
+    geometryVersion++;
     notifyListeners();
   }
 
   void updatePosition(Position? position, {required bool foreground}) {
     final hadPosition = _position != null;
     _position = position;
+    snappedPosition = null;
     if (position == null) {
       _resetOffRoute();
       if (guiding) guidanceNotice = 'Waiting for location…';
@@ -404,7 +452,9 @@ class MapFeedDirectionsController extends ChangeNotifier {
     final elapsed = previousFix == null
         ? null
         : position.timestamp.difference(previousFix).inMilliseconds / 1000;
+    final previousProgress = _traveled;
     if (elapsed == null || elapsed > 8) {
+      snappedPosition = distance.pointAt(match.traveled).point;
       _traveled = math.max(_traveled, match.traveled);
     } else {
       // Track progress on the current leg at loops and crossings. The
@@ -415,6 +465,7 @@ class MapFeedDirectionsController extends ChangeNotifier {
           ? match
           : distance.nearest(point, maxTraveled: reachable);
       if (local.radial <= radius) {
+        snappedPosition = distance.pointAt(local.traveled).point;
         _traveled = math.max(_traveled, local.traveled);
       }
     }
@@ -428,7 +479,14 @@ class MapFeedDirectionsController extends ChangeNotifier {
       arrived = true;
       guiding = false;
       _cancelRoute();
+      _persistTrip(clear: true);
       geometryVersion++;
+    } else if (_traveled > previousProgress) {
+      geometryVersion++;
+      if (_lastTripSave == null ||
+          now().difference(_lastTripSave!).inSeconds >= 10) {
+        _persistTrip();
+      }
     }
     notifyListeners();
   }
@@ -449,6 +507,100 @@ class MapFeedDirectionsController extends ChangeNotifier {
   void _resetOffRoute() {
     _offRouteSince = null;
     _offRouteFixes = 0;
+  }
+
+  void setAccount(String? account) {
+    if (_account == account) return;
+    if (_account != null) {
+      _cancelRoute();
+      _cancelSearch();
+      routes = const [];
+      selected = 0;
+      destination = null;
+      directionsRequested = false;
+      resumeAvailable = false;
+      guiding = false;
+      arrived = false;
+      snappedPosition = null;
+      searching = false;
+      searchLoading = false;
+      searchError = null;
+      routeError = null;
+      query = '';
+      places = const [];
+      _searchCache.clear();
+      geometryVersion++;
+    }
+    _account = account;
+    if (account != null) unawaited(_restoreTrip(account));
+    notifyListeners();
+  }
+
+  Future<void> _restoreTrip(String account) async {
+    try {
+      await _tripWrites;
+      final stored = await MapFeedPrefs.readTrip(account);
+      if (_disposed ||
+          _account != account ||
+          stored == null ||
+          destination != null) {
+        return;
+      }
+      final data = jsonDecode(stored) as Map<String, dynamic>;
+      final place = MapPlace.fromJson(data['place'] as Map<String, dynamic>);
+      final savedRoute =
+          MapRoute.fromJson(data['route'] as Map<String, dynamic>);
+      final mode = MapTransport.values.byName(data['transport'] as String);
+      final savedAvoid = (data['avoid'] as List)
+          .map((value) => MapAvoid.values.byName(value as String))
+          .toSet();
+      final progress = (data['progress'] as num).toDouble();
+      if (!progress.isFinite || progress < 0) return;
+      destination = place;
+      directionsRequested = true;
+      resumeAvailable = true;
+      _driving = mode == MapTransport.car ||
+          mode == MapTransport.motorcycle ||
+          mode == MapTransport.scooter;
+      if (_driving) {
+        vehicle = mode;
+      } else {
+        casual = mode;
+      }
+      _avoid
+        ..clear()
+        ..addAll(savedAvoid);
+      _setRoutes([savedRoute]);
+      _startProgress();
+      _origin = savedRoute.points.first;
+      _traveled = math.min(progress, _distance!.length);
+      final steps = savedRoute.steps;
+      while (stepIndex + 1 < steps.length &&
+          _distance!.cumulative[steps[stepIndex].end] <= _traveled + 8) {
+        stepIndex++;
+      }
+      notifyListeners();
+    } on Object {
+      // A missing or incompatible local snapshot does not block Map Feed.
+    }
+  }
+
+  void _persistTrip({bool clear = false}) {
+    final account = _account;
+    if (account == null) return;
+    _lastTripSave = now();
+    final snapshot = clear
+        ? null
+        : jsonEncode({
+            'place': destination!.toJson(),
+            'route': route!.toJson(),
+            'transport': transport.name,
+            'avoid': _avoid.map((value) => value.name).toList(),
+            'progress': _traveled,
+          });
+    _tripWrites = _tripWrites
+        .then((_) => MapFeedPrefs.saveTrip(account, snapshot))
+        .onError<Object>((_, __) {});
   }
 
   @override
@@ -484,6 +636,35 @@ class _RouteDistance {
   final List<LatLng> points;
   final List<double> cumulative = [0];
   double get length => cumulative.last;
+
+  ({int segment, LatLng point}) pointAt(double distance) {
+    var index = 1;
+    while (index < cumulative.length - 1 && cumulative[index] < distance) {
+      index++;
+    }
+    final a = points[index - 1];
+    final b = points[index];
+    final segment = cumulative[index] - cumulative[index - 1];
+    final fraction = segment == 0
+        ? 0.0
+        : ((distance - cumulative[index - 1]) / segment).clamp(0.0, 1.0);
+    return (
+      segment: index,
+      point: LatLng(
+        a.latitude + (b.latitude - a.latitude) * fraction,
+        _longitudeDelta(a.longitude +
+            _longitudeDelta(b.longitude - a.longitude) * fraction),
+      )
+    );
+  }
+
+  ({List<LatLng> completed, List<LatLng> remaining}) splitAt(double distance) {
+    final split = pointAt(distance);
+    return (
+      completed: [...points.take(split.segment), split.point],
+      remaining: [split.point, ...points.skip(split.segment)],
+    );
+  }
 
   ({double radial, double traveled}) nearest(LatLng point,
       {double? maxTraveled}) {

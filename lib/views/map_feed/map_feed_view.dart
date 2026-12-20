@@ -8,6 +8,7 @@ import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/location/device_location.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/requests/map_directions_api.dart';
+import 'package:chatterloop_app/core/utils/map_feed_prefs.dart';
 import 'package:chatterloop_app/views/shell/map_feed_tab_bar.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -21,6 +22,7 @@ import 'map_feed_directions_view.dart';
 import 'map_feed_location_overlays.dart';
 import 'map_feed_mode_picker.dart';
 import 'map_feed_road_snap.dart';
+import 'map_feed_route_overview.dart';
 import 'map_feed_style.dart';
 import 'map_feed_theme.dart';
 
@@ -108,6 +110,17 @@ class _MapFeedViewState extends State<MapFeedView>
   bool _drawingDirections = false;
   bool _directionsPending = false;
   Size? _routeViewport;
+  Animation<double>? _tabBarProgress;
+  int _overviewVersion = 0;
+  int _routeFitRequest = 0;
+  bool _routeFitScheduled = false;
+  bool _fitSelectedOnly = false;
+  bool _fitAfterDimensionChange = false;
+  Timer? _viewportFitTimer;
+  final _mapViewportKey = GlobalKey();
+  String? _locationAccount;
+  LatLng? _cachedLocation;
+  bool _cachedCameraApplied = false;
 
   @override
   void initState() {
@@ -135,10 +148,15 @@ class _MapFeedViewState extends State<MapFeedView>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _shellPanelLayout = MapFeedTabBar.panelLayoutOf(context);
+    final progress = MapFeedTabBar.progressOf(context);
+    if (progress != _tabBarProgress) {
+      _tabBarProgress?.removeStatusListener(_onTabAnimation);
+      _tabBarProgress = progress..addStatusListener(_onTabAnimation);
+    }
     final size = MediaQuery.sizeOf(context);
     if (size != _routeViewport) {
       _routeViewport = size;
-      if (_directions.previewing && _directions.routes.isNotEmpty) {
+      if (_directions.previewing) {
         _scheduleRouteFit();
       }
     }
@@ -164,6 +182,14 @@ class _MapFeedViewState extends State<MapFeedView>
       }
     }
     final location = DeviceLocationScope.maybeOf(context);
+    final account = location?.account;
+    if (_locationAccount != account) {
+      _locationAccount = account;
+      _cachedLocation = null;
+      _cachedCameraApplied = false;
+      _directions.setAccount(account);
+      if (account != null) unawaited(_restoreLastLocation(account));
+    }
     if (_location != location) {
       _location?.position.removeListener(_onPositionChanged);
       _location = location;
@@ -235,8 +261,24 @@ class _MapFeedViewState extends State<MapFeedView>
 
   void _onDirectionsChanged() {
     if (!mounted) return;
+    if (_directions.resumeAvailable) {
+      final mode = switch (_directions.transport) {
+        MapTransport.car ||
+        MapTransport.motorcycle ||
+        MapTransport.scooter =>
+          MapFeedMode.driving,
+        _ => MapFeedMode.casual,
+      };
+      if (_mode != mode) setState(() => _mode = mode);
+    }
     final previewing = _directions.previewing;
     final guiding = _directions.guiding;
+    if (previewing && !_lastPreviewing) {
+      _resetAutoFocus();
+      _followStart = null;
+      _followTarget = null;
+      _renderedFollowCamera = null;
+    }
     if (previewing != _lastPreviewing || guiding != _lastGuiding) {
       _lastPreviewing = previewing;
       _lastGuiding = guiding;
@@ -249,16 +291,21 @@ class _MapFeedViewState extends State<MapFeedView>
     }
     if (_lastRoutes != _directions.routes) {
       _lastRoutes = _directions.routes;
-      if (previewing && _directions.routes.isNotEmpty) _scheduleRouteFit();
+      _fitSelectedOnly = false;
+      if (previewing) _scheduleRouteFit();
+    }
+    if (_overviewVersion != _directions.overviewVersion) {
+      _overviewVersion = _directions.overviewVersion;
+      _fitSelectedOnly = true;
+      _scheduleRouteFit();
     }
   }
 
   void _onDirectionsLayout(MapFeedPanelLayout layout) {
     if (!mounted || layout == _directionsLayout) return;
-    final firstPanel = _directionsLayout.height == 0 && layout.height > 0;
     setState(() => _directionsLayout = layout);
     _shellPanelLayout?.value = layout;
-    if (firstPanel && _directions.previewing && _directions.routes.isNotEmpty) {
+    if (!layout.searching && _directions.previewing) {
       _scheduleRouteFit();
     }
   }
@@ -293,7 +340,9 @@ class _MapFeedViewState extends State<MapFeedView>
           await map.setGeoJsonSource(
             mapFeedRouteSource,
             mapFeedRouteData(_directions.routes, _directions.selected,
-                guiding: _directions.guiding || _directions.arrived),
+                guiding: _directions.guiding || _directions.arrived,
+                pin: _directions.destination?.point,
+                progress: _directions.pathProgress),
           );
         } on PlatformException {
           // A new native style can replace the source during this frame.
@@ -312,7 +361,7 @@ class _MapFeedViewState extends State<MapFeedView>
         !_styleReady ||
         !_directions.previewing ||
         _directions.searching ||
-        _directions.routes.length < 2) {
+        _directions.routes.isEmpty) {
       return;
     }
     final version = _directions.geometryVersion;
@@ -343,68 +392,112 @@ class _MapFeedViewState extends State<MapFeedView>
   }
 
   void _scheduleRouteFit() {
+    _routeFitRequest++;
+    if (_routeFitScheduled) return;
+    _routeFitScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_fitRoutes());
+      _routeFitScheduled = false;
+      if (mounted) unawaited(_fitRoutes(_routeFitRequest));
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  Future<void> _fitRoutes() async {
+  void _onTabAnimation(AnimationStatus status) {
+    if (_directions.previewing &&
+        (status == AnimationStatus.completed ||
+            status == AnimationStatus.dismissed)) {
+      _scheduleRouteFit();
+    }
+  }
+
+  Future<void> _fitRoutes(int request) async {
     final map = _map;
-    final routes = _directions.routes;
-    if (map == null ||
-        !_styleReady ||
-        !_directions.previewing ||
-        routes.isEmpty) {
+    final style = _style;
+    bool isCurrent() =>
+        mounted &&
+        _map == map &&
+        _style == style &&
+        _styleReady &&
+        _directions.previewing &&
+        !_directions.searching &&
+        request == _routeFitRequest;
+    if (map == null || !isCurrent()) return;
+    if (_changingDimension) {
+      _fitAfterDimensionChange = true;
       return;
     }
-    await _insetAnimation;
-    if (!mounted ||
-        _map != map ||
-        !_styleReady ||
-        !_directions.previewing ||
-        _directions.routes != routes) {
-      return;
-    }
-    final points = routes.expand((route) => route.points);
-    var south = points.first.latitude;
-    var north = south;
-    var west = points.first.longitude;
-    var east = west;
-    for (final point in points) {
-      south = math.min(south, point.latitude);
-      north = math.max(north, point.latitude);
-      west = math.min(west, point.longitude);
-      east = math.max(east, point.longitude);
-    }
-    final viewport = context.size ?? MediaQuery.sizeOf(context);
-    final safe = MediaQuery.viewPaddingOf(context);
-    final landscape = viewport.width > viewport.height;
-    final progress = MapFeedTabBar.progressOf(context).value;
-    final tabs = (MapFeedTabBar.barHeight + safe.bottom) * progress;
-    final leading = landscape
-        ? MapFeedDirectionsView.landscapeWidth(
-                viewport.width - safe.horizontal - 24) +
-            32
-        : 24.0;
-    final bottom = (tabs + (landscape ? 18 : _directionsLayout.height + 28))
-        .clamp(0.0, math.max(0.0, viewport.height - safe.top - 135));
     try {
-      await _moveCamera(
-          map,
-          CameraUpdate.newLatLngBounds(
-            LatLngBounds(
-              southwest: LatLng(south - .00015, west - .00015),
-              northeast: LatLng(north + .00015, east + .00015),
-            ),
-            left: leading + safe.left,
-            right: safe.right + (landscape ? 24 : 66),
-            top: safe.top + 62,
-            bottom: bottom.toDouble(),
-          ));
+      await _setCameraInsets(map, EdgeInsets.zero, animated: false);
+      if (!mounted || !isCurrent()) return;
+      final viewport = _mapViewportKey.currentContext?.size;
+      if (viewport == null) return;
+      final safe = MediaQuery.viewPaddingOf(context);
+      final landscape =
+          MediaQuery.orientationOf(context) == Orientation.landscape;
+      final progress = _tabBarProgress?.value ?? 1.0;
+      final tabs = (MapFeedTabBar.barHeight + safe.bottom) * progress;
+      final leading = landscape
+          ? MapFeedDirectionsView.landscapeWidth(
+                  viewport.width - safe.horizontal - 24) +
+              32
+          : 24.0;
+      final place = _directions.destination;
+      final points = _directions.routes.isEmpty
+          ? (place == null ? const <LatLng>[] : [place.point])
+          : _fitSelectedOnly
+              ? _directions.route!.points
+              : _directions.routes.expand((route) => route.points);
+      final camera = mapFeedRouteOverview(
+        points,
+        viewport,
+        EdgeInsets.fromLTRB(
+          safe.left + leading,
+          safe.top + (_controlSize + 37),
+          safe.right + (landscape ? 24 : 66),
+          landscape
+              ? tabs + safe.bottom * (1 - progress) + 24
+              : tabs + _directionsLayout.height + 32,
+        ),
+        maxZoom: _directions.routes.isEmpty ? 16 : 18,
+      );
+      if (camera != null) {
+        await _moveCamera(map, CameraUpdate.newCameraPosition(camera));
+      }
     } on PlatformException {
       // A style change can interrupt a native camera update.
     } on MissingPluginException {
       // The native view has detached.
+    }
+  }
+
+  Future<void> _restoreLastLocation(String account) async {
+    try {
+      final cached = await MapFeedPrefs.readLastLocation(account);
+      if (!mounted || _locationAccount != account || cached == null) return;
+      _cachedLocation = LatLng(cached[0], cached[1]);
+      await _showCachedLocation();
+    } on Exception {
+      // The default map center works if the cache is unavailable.
+    }
+  }
+
+  Future<void> _showCachedLocation() async {
+    final point = _cachedLocation;
+    final map = _map;
+    if (_cachedCameraApplied ||
+        !_styleReady ||
+        map == null ||
+        point == null ||
+        _position != null ||
+        _directions.destination != null) {
+      return;
+    }
+    _cachedCameraApplied = true;
+    try {
+      await map
+          .moveCamera(CameraUpdate.newLatLngZoom(point, _initialCamera.zoom));
+    } on PlatformException {
+      _cachedCameraApplied = false;
     }
   }
 
@@ -428,7 +521,11 @@ class _MapFeedViewState extends State<MapFeedView>
   }
 
   void _pauseAutoFocus() {
-    if (_focusMode != _FocusMode.autoFocus || !_locationEnabled) return;
+    if (_focusMode != _FocusMode.autoFocus ||
+        !_locationEnabled ||
+        _directions.previewing) {
+      return;
+    }
     if (!_autoFocusPaused) {
       setState(() => _autoFocusPaused = true);
       _renderedFollowCamera = null;
@@ -613,28 +710,17 @@ class _MapFeedViewState extends State<MapFeedView>
     final style = _style;
     if (_changingDimension) return;
     try {
-      final insets = position != null && _following
-          ? mapFeedFollowInsets(
-                  showProfile: _showProfile, showSpeed: _showSpeed) +
-              _followControlsInsets
-          : _autoFocusPaused && position != null
-              ? _cameraInsets ?? EdgeInsets.zero
-              : EdgeInsets.zero;
-      if (insets != _cameraInsets) {
-        _cameraInsets = insets;
-        final animation = map.updateContentInsets(insets, !_reduceMotion);
-        _insetAnimation = animation;
-        try {
-          await animation;
-        } on PlatformException {
-          if (_cameraInsets == insets) _cameraInsets = null;
-          rethrow;
-        } finally {
-          if (_insetAnimation == animation) _insetAnimation = null;
-        }
-      } else {
-        await _insetAnimation;
-      }
+      final insets = _directions.previewing
+          ? EdgeInsets.zero
+          : position != null && _following
+              ? mapFeedFollowInsets(
+                      showProfile: _showProfile, showSpeed: _showSpeed) +
+                  _followControlsInsets
+              : _autoFocusPaused && position != null
+                  ? _cameraInsets ?? EdgeInsets.zero
+                  : EdgeInsets.zero;
+      await _setCameraInsets(map, insets,
+          animated: !_directions.previewing && !_reduceMotion);
       bool isCurrent() =>
           mounted &&
           _map == map &&
@@ -646,19 +732,40 @@ class _MapFeedViewState extends State<MapFeedView>
       if (!isCurrent()) return;
       if (position != null) {
         final raw = LatLng(position.latitude, position.longitude);
-        final snapped = _driving && _mapVisible
-            ? await findMapFeedRoad(
-                map,
-                position,
-                screenScale: _mapScreenScale,
-              )
-            : null;
+        final snapped = _directions.guiding
+            ? _directions.snappedPosition
+            : _driving && _mapVisible
+                ? await findMapFeedRoad(
+                    map,
+                    position,
+                    screenScale: _mapScreenScale,
+                  )
+                : null;
         if (isCurrent()) _animateLocation(map, position, snapped ?? raw);
       } else {
         _projectPosition();
       }
     } on PlatformException {
       // The platform view can be closing or replacing its current style.
+    }
+  }
+
+  Future<void> _setCameraInsets(MapLibreMapController map, EdgeInsets insets,
+      {required bool animated}) async {
+    if (insets == _cameraInsets) {
+      await _insetAnimation;
+      return;
+    }
+    _cameraInsets = insets;
+    final update = map.updateContentInsets(insets, animated);
+    _insetAnimation = update;
+    try {
+      await update;
+    } on PlatformException {
+      if (_insetAnimation == update) _cameraInsets = null;
+      rethrow;
+    } finally {
+      if (_insetAnimation == update) _insetAnimation = null;
     }
   }
 
@@ -803,9 +910,11 @@ class _MapFeedViewState extends State<MapFeedView>
       }
       if (mounted && style == _style) {
         setState(() => _styleReady = true);
-        if (_directions.routes.isNotEmpty) {
+        if (_directions.destination != null) {
           unawaited(_drawDirections());
           if (_directions.previewing) _scheduleRouteFit();
+        } else {
+          await _showCachedLocation();
         }
         if (_position != null || _cameraInsets != EdgeInsets.zero) {
           unawaited(_updatePosition());
@@ -868,6 +977,10 @@ class _MapFeedViewState extends State<MapFeedView>
         if (_position != null || _cameraInsets != EdgeInsets.zero) {
           unawaited(_updatePosition());
         }
+        if (_fitAfterDimensionChange) {
+          _fitAfterDimensionChange = false;
+          _scheduleRouteFit();
+        }
       }
     }
   }
@@ -884,6 +997,8 @@ class _MapFeedViewState extends State<MapFeedView>
 
   @override
   void dispose() {
+    _viewportFitTimer?.cancel();
+    _tabBarProgress?.removeStatusListener(_onTabAnimation);
     _keepScreenOn(false);
     _location?.position.removeListener(_onPositionChanged);
     _directions.dispose();
@@ -981,43 +1096,59 @@ class _MapFeedViewState extends State<MapFeedView>
               onPointerSignal: (event) {
                 if (event is PointerScrollEvent) _pauseAutoFocus();
               },
-              child: MapLibreMap(
-                initialCameraPosition: _initialCamera,
-                styleString: style,
-                onMapCreated: (map) {
-                  _map = map;
-                  _cameraInsets = EdgeInsets.zero;
-                },
-                onMapClick: (point, _) => unawaited(_selectMapRoute(point)),
-                onStyleLoadedCallback: () => unawaited(_onStyleLoaded(style)),
-                myLocationEnabled: false,
-                compassEnabled: false,
-                tiltGesturesEnabled:
-                    _is3D && !_lockGestures && !_changingDimension,
-                rotateGesturesEnabled: !_lockGestures && !_changingDimension,
-                scrollGesturesEnabled: !_lockGestures && !_changingDimension,
-                zoomGesturesEnabled: !_lockGestures && !_changingDimension,
-                trackCameraPosition: locationEnabled,
-                onCameraMove: (_) {
-                  if (_autoFocusPaused && _mapPointers.isEmpty) {
-                    _scheduleAutoFocus();
+              child: NotificationListener<SizeChangedLayoutNotification>(
+                onNotification: (_) {
+                  if (_directions.previewing && !_directions.searching) {
+                    _viewportFitTimer?.cancel();
+                    _viewportFitTimer = Timer(
+                        const Duration(milliseconds: 120), _scheduleRouteFit);
                   }
-                  _projectPosition();
+                  return false;
                 },
-                onCameraIdle: _projectPosition,
-                onMapIdle: _retryRoadMatch,
-                attributionButtonPosition: AttributionButtonPosition.bottomLeft,
-                attributionButtonMargins: Point(
-                    8 +
-                        safeInsets.left +
-                        (_directionsLayout.landscape
-                            ? MapFeedDirectionsView.landscapeWidth(
-                                    MediaQuery.sizeOf(context).width -
-                                        safeInsets.horizontal -
-                                        24) +
-                                12
-                            : 0),
-                    8 + bottomControlInset + panelLift),
+                child: SizeChangedLayoutNotifier(
+                    child: MapLibreMap(
+                  key: _mapViewportKey,
+                  initialCameraPosition: _cachedLocation == null
+                      ? _initialCamera
+                      : CameraPosition(
+                          target: _cachedLocation!, zoom: _initialCamera.zoom),
+                  styleString: style,
+                  onMapCreated: (map) {
+                    _map = map;
+                    _cameraInsets = EdgeInsets.zero;
+                  },
+                  onMapClick: (point, _) => unawaited(_selectMapRoute(point)),
+                  onStyleLoadedCallback: () => unawaited(_onStyleLoaded(style)),
+                  myLocationEnabled: false,
+                  compassEnabled: false,
+                  tiltGesturesEnabled:
+                      _is3D && !_lockGestures && !_changingDimension,
+                  rotateGesturesEnabled: !_lockGestures && !_changingDimension,
+                  scrollGesturesEnabled: !_lockGestures && !_changingDimension,
+                  zoomGesturesEnabled: !_lockGestures && !_changingDimension,
+                  trackCameraPosition: locationEnabled,
+                  onCameraMove: (_) {
+                    if (_autoFocusPaused && _mapPointers.isEmpty) {
+                      _scheduleAutoFocus();
+                    }
+                    _projectPosition();
+                  },
+                  onCameraIdle: _projectPosition,
+                  onMapIdle: _retryRoadMatch,
+                  attributionButtonPosition:
+                      AttributionButtonPosition.bottomLeft,
+                  attributionButtonMargins: Point(
+                      8 +
+                          safeInsets.left +
+                          (_directionsLayout.landscape
+                              ? MapFeedDirectionsView.landscapeWidth(
+                                      MediaQuery.sizeOf(context).width -
+                                          safeInsets.horizontal -
+                                          24) +
+                                  12
+                              : 0),
+                      8 + bottomControlInset + panelLift),
+                )),
               ),
             ),
           if (location != null)
