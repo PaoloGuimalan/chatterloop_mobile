@@ -887,6 +887,70 @@ void main() {
       await fix(120.9883);
       expect(calls.where((call) => call.method.startsWith('camera#')), isEmpty);
 
+      Iterable<(String, bool)> buildingVisibility() => calls
+          .where((call) => call.method == 'layer#setVisibility')
+          .map((call) => (
+                call.arguments['layerId'] as String,
+                call.arguments['visible'] as bool,
+              ));
+      const showTransparent = [
+        (mapFeedBuildingsLayer, false),
+        (mapFeedTransparentBuildingsLayer, true),
+      ];
+      const showOpaque = [
+        (mapFeedTransparentBuildingsLayer, false),
+        (mapFeedBuildingsLayer, true),
+      ];
+      expect(buildingVisibility(), isEmpty);
+      final style = tester.widget<MapLibreMap>(mapFinder).styleString;
+      directions.startGuidance();
+      await tester.pumpAndSettle();
+      expect(buildingVisibility(), showTransparent);
+      expect(tester.widget<MapLibreMap>(mapFinder).styleString, same(style));
+      calls.clear();
+      directions.endGuidance();
+      await tester.pumpAndSettle();
+      expect(buildingVisibility(), showOpaque);
+
+      calls.clear();
+      await theme.setMapBuildingTransparency(false);
+      directions.startGuidance();
+      await tester.pumpAndSettle();
+      expect(buildingVisibility(), isEmpty);
+      await theme.setMapBuildingTransparency(true);
+      await tester.pumpAndSettle();
+      expect(buildingVisibility(), showTransparent);
+
+      calls.clear();
+      await tester.tap(find.text('3D'));
+      await tester.pumpAndSettle();
+      expect(buildingVisibility(), [(mapFeedTransparentBuildingsLayer, false)]);
+      calls.clear();
+      await tester.tap(find.text('2D'));
+      await tester.pumpAndSettle();
+      expect(buildingVisibility(), [(mapFeedTransparentBuildingsLayer, true)]);
+
+      calls.clear();
+      final destination = directions.destination!.point;
+      directions.updatePosition(
+        Position(
+          latitude: destination.latitude,
+          longitude: destination.longitude,
+          timestamp: DateTime.now(),
+          accuracy: 5,
+          altitude: 0,
+          altitudeAccuracy: 0,
+          heading: 0,
+          headingAccuracy: 0,
+          speed: 0,
+          speedAccuracy: 0,
+        ),
+        foreground: true,
+      );
+      await tester.pumpAndSettle();
+      expect(directions.arrived, isTrue);
+      expect(buildingVisibility(), showOpaque);
+
       await tester.pumpWidget(const SizedBox.shrink());
     },
         () => MockClient((_) async =>

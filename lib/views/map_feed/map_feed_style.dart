@@ -13,6 +13,7 @@ const _mapTilerClientKey = String.fromEnvironment(
   defaultValue: 'AqtwgEiGiqzjVxuM07x4',
 );
 const mapFeedBuildingsLayer = 'chatterloop-3d-buildings';
+const mapFeedTransparentBuildingsLayer = 'chatterloop-3d-buildings-transparent';
 const mapFeedLocationSource = 'chatterloop-current-location';
 const mapFeedRouteSource = 'chatterloop-directions';
 const mapFeedRouteSelectedLayer = 'chatterloop-route-selected';
@@ -118,9 +119,22 @@ Future<String> loadMapFeedStyle(
     'type': 'geojson',
     'data': mapFeedLocationData()
   };
-  layers.removeWhere((layer) => layer['id'] == mapFeedLocationSource);
+  layers.removeWhere((layer) =>
+      layer['id'] == mapFeedLocationSource ||
+      layer['id'] == mapFeedTransparentBuildingsLayer);
   final buildingsIndex =
       layers.indexWhere((layer) => layer['id'] == mapFeedBuildingsLayer);
+  final buildings = layers[buildingsIndex] as Map<String, dynamic>;
+  final buildingPaint = buildings['paint'];
+  // The native Flutter plugin supports switching extrusion visibility at runtime.
+  layers.insert(buildingsIndex + 1, {
+    ...buildings,
+    'id': mapFeedTransparentBuildingsLayer,
+    'paint': {
+      if (buildingPaint is Map<String, dynamic>) ...buildingPaint,
+      'fill-extrusion-opacity': .75,
+    },
+  });
   // Draw buildings over the ground-level location marker when they overlap.
   layers.insert(buildingsIndex, {
     'id': mapFeedLocationSource,

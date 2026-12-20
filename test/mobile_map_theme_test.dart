@@ -134,13 +134,24 @@ void main() {
     catalog.complete();
     await tester.pumpAndSettle();
     expect(paths, ['/api/maps/themes/']);
-    final switchTile = find.byType(SwitchListTile);
-    expect(tester.getBottomLeft(switchTile).dy,
+    Finder setting(String label) => find.ancestor(
+          of: find.text(label),
+          matching: find.byType(SwitchListTile),
+        );
+    final cycle = setting('Day and Night cycle');
+    final transparency = setting('Building transparency');
+    expect(tester.getBottomLeft(cycle).dy,
+        lessThan(tester.getTopLeft(transparency).dy));
+    expect(tester.getBottomLeft(transparency).dy,
         lessThan(tester.getTopLeft(find.text('Default')).dy));
-    expect(tester.widget<SwitchListTile>(switchTile).value, isFalse);
+    expect(tester.widget<SwitchListTile>(transparency).value, isTrue);
+    expect(tester.widget<SwitchListTile>(cycle).value, isFalse);
     await tester.tap(find.text('Day and Night cycle'));
     await tester.pumpAndSettle();
-    expect(tester.widget<SwitchListTile>(switchTile).value, isTrue);
+    expect(tester.widget<SwitchListTile>(cycle).value, isTrue);
+    await tester.tap(find.text('Building transparency'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(transparency).value, isFalse);
     await tester.tap(find.byTooltip('Download Test theme'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Download Test theme'), findsNothing);
@@ -155,6 +166,7 @@ void main() {
     expect(restored.mapFeedTheme?.info.id, 9);
     expect(restored.mode, ThemeMode.dark);
     expect(restored.mapDayNightCycle, isTrue);
+    expect(restored.mapBuildingTransparency, isFalse);
     await tester.tap(find.text('Default'));
     await tester.pumpAndSettle();
     await restored.load();
@@ -182,6 +194,12 @@ void main() {
       expect(layers[mapFeedBuildingsLayer]['layout']['visibility'], 'none');
       expect(layers[mapFeedBuildingsLayer]['paint']['fill-extrusion-color'],
           '#445b74');
+      final transparentBuildings = layers[mapFeedTransparentBuildingsLayer];
+      expect(transparentBuildings['layout']['visibility'], 'none');
+      expect(transparentBuildings['paint'], {
+        'fill-extrusion-color': '#445b74',
+        'fill-extrusion-opacity': .75,
+      });
       expect(layers[mapFeedLocationSource]['type'], 'circle');
       for (final style in [light, dark]) {
         final ids =
@@ -193,6 +211,7 @@ void main() {
               mapFeedRouteSelectedLayer,
               mapFeedLocationSource,
               mapFeedBuildingsLayer,
+              mapFeedTransparentBuildingsLayer,
             ]));
       }
     },

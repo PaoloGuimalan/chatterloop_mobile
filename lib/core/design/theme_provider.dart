@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 const _kThemeKey = 'cl_theme';
 const _mapFeedThemeKey = 'cl_map_feed_theme';
 const _mapDayNightCycleKey = 'cl_map_feed_day_night_cycle';
+const _mapBuildingTransparencyKey = 'cl_map_feed_building_transparency';
 
 class ThemeController extends ChangeNotifier {
   ThemeController({this.mapThemeStore = const MapThemeStore()});
@@ -20,6 +21,8 @@ class ThemeController extends ChangeNotifier {
   DownloadedMapTheme? get mapFeedTheme => _mapFeedTheme;
   bool _mapDayNightCycle = false;
   bool get mapDayNightCycle => _mapDayNightCycle;
+  bool _mapBuildingTransparency = true;
+  bool get mapBuildingTransparency => _mapBuildingTransparency;
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -27,6 +30,8 @@ class ThemeController extends ChangeNotifier {
     _mode = raw == 'dark' ? ThemeMode.dark : ThemeMode.light;
     final themeId = int.tryParse(prefs.getString(_mapFeedThemeKey) ?? '');
     _mapDayNightCycle = prefs.getBool(_mapDayNightCycleKey) ?? false;
+    _mapBuildingTransparency =
+        prefs.getBool(_mapBuildingTransparencyKey) ?? true;
     if (themeId != null) {
       try {
         _mapFeedTheme = await mapThemeStore.load(themeId);
@@ -71,6 +76,17 @@ class ThemeController extends ChangeNotifier {
       throw Exception('Couldn’t save the day and night cycle.');
     }
     _mapDayNightCycle = enabled;
+    notifyListeners();
+  }
+
+  Future<void> setMapBuildingTransparency(bool enabled) async {
+    if (_mapBuildingTransparency == enabled) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setBool(_mapBuildingTransparencyKey, enabled)) {
+      await prefs.reload();
+      throw Exception('Couldn’t save building transparency.');
+    }
+    _mapBuildingTransparency = enabled;
     notifyListeners();
   }
 

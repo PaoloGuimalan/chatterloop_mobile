@@ -89,6 +89,9 @@ class _MapFeedThemeScreenState extends State<MapFeedThemeScreen> {
   Widget build(BuildContext context) {
     final controller = ThemeScope.of(context);
     final palette = cl(context);
+    final cycleStatus = controller.mapDayNightCycle
+        ? 'Map Feed’s theme button is disabled.'
+        : 'Map Feed currently follows the app theme.';
     final saved = _saved.values.toList()
       ..sort((first, second) =>
           first.name.toLowerCase().compareTo(second.name.toLowerCase()));
@@ -104,40 +107,30 @@ class _MapFeedThemeScreenState extends State<MapFeedThemeScreen> {
               type: MaterialType.transparency,
               borderRadius: BorderRadius.circular(CLRadii.md),
               clipBehavior: Clip.antiAlias,
-              child: SwitchListTile(
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                title: Text(
-                  'Day and Night cycle',
-                  style: TextStyle(
-                    fontSize: CLType.title,
-                    fontWeight: FontWeight.w600,
-                    color: palette.text,
-                  ),
+              child: Column(children: [
+                _themeSwitch(
+                  palette,
+                  title: 'Day and Night cycle',
+                  description:
+                      'Light from 6 AM to 6 PM local time, dark overnight. '
+                      '$cycleStatus',
+                  value: controller.mapDayNightCycle,
+                  save: controller.setMapDayNightCycle,
                 ),
-                subtitle: Text(
-                  'Light from 6 AM to 6 PM local time, dark overnight.',
-                  style: TextStyle(
-                    fontSize: CLType.caption,
-                    color: palette.text2,
-                    height: 1.4,
-                  ),
+                Divider(
+                  height: 1,
+                  indent: 14,
+                  endIndent: 14,
+                  color: palette.border,
                 ),
-                value: controller.mapDayNightCycle,
-                onChanged: _saving
-                    ? null
-                    : (value) =>
-                        _save(() => controller.setMapDayNightCycle(value)),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-            child: Text(
-              controller.mapDayNightCycle
-                  ? 'Map Feed’s theme button is disabled while the cycle is on.'
-                  : 'Map Feed follows the app’s Light or Dark mode.',
-              style: TextStyle(fontSize: CLType.caption, color: palette.text2),
+                _themeSwitch(
+                  palette,
+                  title: 'Building transparency',
+                  description: 'See through 3D buildings during navigation.',
+                  value: controller.mapBuildingTransparency,
+                  save: controller.setMapBuildingTransparency,
+                ),
+              ]),
             ),
           ),
           const SizedBox(height: 18),
@@ -228,6 +221,35 @@ class _MapFeedThemeScreenState extends State<MapFeedThemeScreen> {
       ),
     );
   }
+
+  Widget _themeSwitch(
+    CLPalette palette, {
+    required String title,
+    required String description,
+    required bool value,
+    required Future<void> Function(bool) save,
+  }) =>
+      SwitchListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        title: Text(
+          title,
+          style: TextStyle(
+            fontSize: CLType.title,
+            fontWeight: FontWeight.w600,
+            color: palette.text,
+          ),
+        ),
+        subtitle: Text(
+          description,
+          style: TextStyle(
+            fontSize: CLType.caption,
+            color: palette.text2,
+            height: 1.4,
+          ),
+        ),
+        value: value,
+        onChanged: _saving ? null : (value) => _save(() => save(value)),
+      );
 
   Widget _heading(CLPalette palette, String label) => Padding(
         padding: const EdgeInsets.only(bottom: 8),

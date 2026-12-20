@@ -94,6 +94,10 @@ class _MapFeedViewState extends State<MapFeedView>
   String? _style;
   Timer? _clockTimer;
   bool _dayNightCycle = false;
+  ThemeController? _themePreferences;
+  String? _visibleBuildingsLayer;
+  Future<void>? _buildingLayerUpdate;
+  int _buildingsStyleRevision = 0;
   late final AppLifecycleListener _lifecycle;
   bool _mapVisible = false;
   bool _screenAwake = false;
@@ -277,6 +281,7 @@ class _MapFeedViewState extends State<MapFeedView>
     }
     final previewing = _directions.previewing;
     final guiding = _directions.guiding;
+    final guidingChanged = guiding != _lastGuiding;
     final destinationChanged = _destination != _directions.destination;
     final showDestinationDetails =
         _directions.destination != null && !_directions.directionsRequested;
@@ -294,13 +299,16 @@ class _MapFeedViewState extends State<MapFeedView>
       _followTarget = null;
       _renderedFollowCamera = null;
     }
-    if (previewing != _lastPreviewing || guiding != _lastGuiding) {
+    if (previewing != _lastPreviewing || guidingChanged) {
       _lastPreviewing = previewing;
       _lastGuiding = guiding;
       setState(() {});
       unawaited(_updatePosition());
     } else if (destinationChanged || destinationDetailsChanged) {
       setState(() {});
+    }
+    if (guidingChanged && _styleReady && _is3D) {
+      unawaited(_syncBuildingVisibility());
     }
     if (_directions.geometryVersion != _directionsVersion) {
       _directionsVersion = _directions.geometryVersion;
@@ -882,7 +890,9 @@ class _MapFeedViewState extends State<MapFeedView>
   void _refreshClock() {
     final now = widget.now();
     final preferences = ThemeScope.maybeOf(context);
+    _themePreferences = preferences;
     _dayNightCycle = preferences?.mapDayNightCycle ?? false;
+    if (_styleReady && _is3D) unawaited(_syncBuildingVisibility());
     final brightness = mapFeedBrightness(Theme.of(context).brightness, now,
         source: _dayNightCycle
             ? MapFeedThemeSource.localTime
@@ -927,17 +937,58 @@ class _MapFeedViewState extends State<MapFeedView>
     setState(() {
       _style = style;
       _styleReady = false;
+      _visibleBuildingsLayer = null;
+      _buildingsStyleRevision++;
     });
+  }
+
+  Future<void> _syncBuildingVisibility() async {
+    final revision = _buildingsStyleRevision;
+    final pending = _buildingLayerUpdate;
+    if (pending != null) await pending;
+    if (!mounted || revision != _buildingsStyleRevision) return;
+    return _buildingLayerUpdate ??= _updateBuildingVisibility(revision)
+        .whenComplete(() => _buildingLayerUpdate = null);
+  }
+
+  Future<void> _updateBuildingVisibility(int revision) async {
+    final map = _map;
+    if (map == null) return;
+    bool isCurrent() =>
+        mounted && _map == map && _buildingsStyleRevision == revision;
+
+    try {
+      while (isCurrent()) {
+        final transparent = _directions.guiding &&
+            (_themePreferences?.mapBuildingTransparency ?? true);
+        final desiredLayer = !_is3D
+            ? null
+            : transparent
+                ? mapFeedTransparentBuildingsLayer
+                : mapFeedBuildingsLayer;
+        final visibleLayer = _visibleBuildingsLayer;
+        if (desiredLayer == visibleLayer) return;
+        if (visibleLayer != null) {
+          await map.setLayerVisibility(visibleLayer, false);
+          if (isCurrent()) _visibleBuildingsLayer = null;
+        } else {
+          await map.setLayerVisibility(desiredLayer!, true);
+          if (isCurrent()) _visibleBuildingsLayer = desiredLayer;
+        }
+      }
+    } on PlatformException {
+      // A new native style can replace the layers while switching visibility.
+    } on MissingPluginException {
+      // The map can detach while an update is pending.
+    }
   }
 
   Future<void> _onStyleLoaded(String style) async {
     final map = _map;
     if (!mounted || map == null || style != _style) return;
     try {
-      if (_is3D) {
-        await map.setLayerVisibility(mapFeedBuildingsLayer, true);
-      }
-      if (mounted && style == _style) {
+      if (_is3D) await _syncBuildingVisibility();
+      if (mounted && _map == map && style == _style) {
         setState(() => _styleReady = true);
         if (_directions.destination != null) {
           unawaited(_drawDirections());
@@ -966,11 +1017,10 @@ class _MapFeedViewState extends State<MapFeedView>
     }
     try {
       if (enable) {
-        // MapLibre's runtime paint updates don't support extrusion layers.
         // Show buildings before tilting up and hide them once back overhead.
-        await map.setLayerVisibility(mapFeedBuildingsLayer, true);
-        if (!mounted) return;
         setState(() => _is3D = true);
+        await _syncBuildingVisibility();
+        if (!mounted) return;
       }
       final tilt = enable ? mapFeedDefault3DTilt : 0.0;
       await _moveCamera(map, CameraUpdate.tiltTo(tilt),
@@ -991,8 +1041,8 @@ class _MapFeedViewState extends State<MapFeedView>
       if (enable) {
         _show3DGestureHint();
       } else {
-        await map.setLayerVisibility(mapFeedBuildingsLayer, false);
-        if (mounted) setState(() => _is3D = false);
+        setState(() => _is3D = false);
+        await _syncBuildingVisibility();
       }
     } on PlatformException {
       // The style or map can be replaced while a camera operation is pending.
@@ -1144,6 +1194,8 @@ class _MapFeedViewState extends State<MapFeedView>
                   onMapCreated: (map) {
                     _map = map;
                     _cameraInsets = EdgeInsets.zero;
+                    _visibleBuildingsLayer = null;
+                    _buildingsStyleRevision++;
                   },
                   onMapClick: (point, _) => unawaited(_selectMapRoute(point)),
                   onStyleLoadedCallback: () => unawaited(_onStyleLoaded(style)),
