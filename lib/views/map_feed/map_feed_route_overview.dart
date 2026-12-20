@@ -6,12 +6,13 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 const _mercatorLimit = 85.05112878;
 const _worldTileSize = 512.0;
 
-/// Frames a route in the unobstructed part of the view using a north-up,
-/// overhead camera. Insets are expressed in logical pixels.
+/// Frames a route in the unobstructed part of the view using a north-up camera.
+/// Insets are expressed in logical pixels.
 CameraPosition? mapFeedRouteOverview(
     Iterable<LatLng> points, Size viewport, EdgeInsets insets,
-    {double maxZoom = 18}) {
-  final visible = insets.deflateRect(Offset.zero & viewport);
+    {double maxZoom = 18, double tilt = 0}) {
+  final view = Offset.zero & viewport;
+  final visible = insets.deflateRect(view);
   if (points.isEmpty || visible.width < 24 || visible.height < 24) {
     return null;
   }
@@ -32,21 +33,61 @@ CameraPosition? mapFeedRouteOverview(
     north = math.min(north, y);
     south = math.max(south, y);
   }
-  final scale =
-      math.min(visible.width / (east - west), visible.height / (south - north));
-  final zoom =
-      (math.log(scale / _worldTileSize) / math.ln2).clamp(0.0, maxZoom);
+  final radians = tilt * math.pi / 180;
+  final cosTilt = math.cos(radians);
+  // MapLibre's field of view gives it a camera distance of 1.5 view heights.
+  final perspective = math.sin(radians) / (1.5 * viewport.height);
+  final offset = visible.center - view.center;
+  final groundY = offset.dy / (cosTilt + offset.dy * perspective);
+  final groundX = offset.dx * (1 - groundY * perspective);
+  final halfWidth = (east - west) / 2;
+  final halfHeight = (south - north) / 2;
+
+  bool fits(double zoom) {
+    final scale = _worldTileSize * math.pow(2, zoom);
+    for (final y in [
+      groundY - halfHeight * scale,
+      groundY + halfHeight * scale
+    ]) {
+      final depth = 1 - y * perspective;
+      if (depth <= 0) return false;
+      final screenY = view.center.dy + y * cosTilt / depth;
+      final left = view.center.dx + (groundX - halfWidth * scale) / depth;
+      final right = view.center.dx + (groundX + halfWidth * scale) / depth;
+      if (screenY < visible.top ||
+          screenY > visible.bottom ||
+          left < visible.left ||
+          right > visible.right) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  var zoom = maxZoom;
+  if (!fits(maxZoom)) {
+    var low = 0.0;
+    var high = maxZoom;
+    for (var i = 0; i < 24; i++) {
+      final middle = (low + high) / 2;
+      if (fits(middle)) {
+        low = middle;
+      } else {
+        high = middle;
+      }
+    }
+    zoom = low;
+  }
   final pixelsPerWorld = _worldTileSize * math.pow(2, zoom);
-  final shift = (Offset.zero & viewport).center - visible.center;
-  final x = (west + east) / 2 + shift.dx / pixelsPerWorld;
-  final y = ((north + south) / 2 + shift.dy / pixelsPerWorld).clamp(0.0, 1.0);
+  final x = (west + east) / 2 - groundX / pixelsPerWorld;
+  final y = ((north + south) / 2 - groundY / pixelsPerWorld).clamp(0.0, 1.0);
   final latitude =
       math.atan(math.exp(math.pi * (1 - 2 * y))) * 360 / math.pi - 90;
   return CameraPosition(
     target: LatLng(latitude, _wrapLongitude(x * 360 - 180)),
     zoom: zoom,
     bearing: 0,
-    tilt: 0,
+    tilt: tilt,
   );
 }
 

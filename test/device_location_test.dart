@@ -10,6 +10,7 @@ import 'package:chatterloop_app/core/utils/map_feed_prefs.dart';
 import 'package:chatterloop_app/core/utils/map_theme_store.dart';
 import 'package:chatterloop_app/models/map_theme.dart';
 import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
+import 'package:chatterloop_app/views/map_feed/map_feed_destination_overlay.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_directions_view.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_location_overlays.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_road_snap.dart';
@@ -137,14 +138,6 @@ void main() {
         [17.0, 18.0, 18.0, 17.75, 16.8125, 16.75, 16.75]);
     expect(
         mapFeedFollowZoom(24) - mapFeedFollowZoom(26), closeTo(0.025, 0.001));
-  });
-
-  test('3D follow rests at a nonzero tilt and caps at highway speed', () {
-    expect(mapFeedFollowTilt(0), 30);
-    expect(mapFeedFollowTilt(null), 30);
-    expect(mapFeedFollowTilt(25), closeTo(35.6, .000001));
-    expect(mapFeedFollowTilt(105), 58);
-    expect(mapFeedFollowTilt(200), 58);
   });
 
   test('driving snaps only to nearby roads compatible with the GPS heading',
@@ -432,7 +425,7 @@ void main() {
               .where((call) => call.method == 'camera#animate')
               .map((call) => call.arguments['cameraUpdate']),
           [
-            ['tiltTo', 30.0],
+            ['tiltTo', 60.0],
             ['tiltTo', 0.0],
           ]);
 
@@ -611,6 +604,8 @@ void main() {
         calls.add(call);
         return switch (call.method) {
           'map#toScreenLocation' => {'x': 180, 'y': 200},
+          'map#toScreenLocationBatch' =>
+            Float64List.fromList([180, 200, 260, 320]),
           'map#queryRenderedFeatures' => {'features': roads},
           _ => null,
         };
@@ -659,10 +654,10 @@ void main() {
           .arguments['geojson']);
 
       for (final (speed, longitude, heading, zoom, tilt, following) in [
-        (25, 120.9842, 42.0, 17.75, 35.6, true),
-        (110, 120.9852, 51.0, 16.75, 58.0, true),
-        (0, 120.9857, 53.0, 18.0, 30.0, true),
-        (25, 120.9862, 54.0, 17.75, 35.6, false),
+        (25, 120.9842, 42.0, 17.75, 60.0, true),
+        (110, 120.9852, 51.0, 16.75, 60.0, true),
+        (0, 120.9857, 53.0, 18.0, 60.0, true),
+        (25, 120.9862, 54.0, 17.75, 60.0, false),
       ]) {
         if (!following) {
           await tester.tap(find.byTooltip('Follow. Tap for Auto Focus.'));
@@ -849,8 +844,20 @@ void main() {
       final directions = tester
           .widget<MapFeedDirectionsView>(find.byType(MapFeedDirectionsView))
           .directions;
+      Map<dynamic, dynamic> lastOverview() => calls
+          .lastWhere((call) => call.method == 'camera#animate')
+          .arguments['cameraUpdate'][1] as Map;
       directions.selectPlace(
           const MapPlace('Alabang', 'Muntinlupa', LatLng(14.42, 121.04)));
+      await tester.pumpAndSettle();
+      expect(lastOverview()['tilt'], mapFeedDefault3DTilt);
+      expect(find.byIcon(Icons.flag_rounded), findsOneWidget);
+      expect(
+          find.descendant(
+            of: find.byType(MapFeedDestinationOverlay),
+            matching: find.text('Muntinlupa'),
+          ),
+          findsOneWidget);
       directions.routes = const [
         MapRoute(
           points: [LatLng(14.5995, 120.9883), LatLng(14.42, 121.04)],
@@ -863,12 +870,10 @@ void main() {
           usesFerry: false,
         ),
       ];
+      directions.selectRoute(0);
       await tester.pumpAndSettle();
-      Map<dynamic, dynamic> lastOverview() => calls
-          .lastWhere((call) => call.method == 'camera#animate')
-          .arguments['cameraUpdate'][1] as Map;
       final autoFocusOverview = lastOverview();
-      expect(autoFocusOverview['tilt'], 0);
+      expect(autoFocusOverview['tilt'], mapFeedDefault3DTilt);
       expect(autoFocusOverview['bearing'], 0);
       await tester.tap(find.byTooltip('Auto Focus. Tap for Free Roam.'));
       await tester.pumpAndSettle();

@@ -20,7 +20,6 @@ const mapFeedRouteAlternativesLayer = 'chatterloop-route-alternatives';
 
 Map<String, dynamic> mapFeedRouteData(List<MapRoute> routes, int selected,
         {bool guiding = false,
-        LatLng? pin,
         ({List<LatLng> completed, List<LatLng> remaining})? progress}) =>
     {
       'type': 'FeatureCollection',
@@ -51,18 +50,6 @@ Map<String, dynamic> mapFeedRouteData(List<MapRoute> routes, int selected,
               ],
             },
             'properties': {'completed': true},
-          },
-        if (pin != null || routes.isNotEmpty)
-          {
-            'type': 'Feature',
-            'geometry': {
-              'type': 'Point',
-              'coordinates': [
-                (pin ?? routes[selected].points.last).longitude,
-                (pin ?? routes[selected].points.last).latitude,
-              ],
-            },
-            'properties': const <String, dynamic>{},
           },
       ],
     };
@@ -170,22 +157,6 @@ Future<String> loadMapFeedStyle(
         'chatterloop-route-outline', true, dark ? '#151a23' : '#ffffff', 8),
     _routeLine(
         mapFeedRouteSelectedLayer, true, dark ? '#6aa6fa' : '#1769d1', 5.5),
-    {
-      'id': 'chatterloop-destination',
-      'type': 'circle',
-      'source': mapFeedRouteSource,
-      'filter': [
-        '==',
-        ['geometry-type'],
-        'Point'
-      ],
-      'paint': {
-        'circle-radius': 6,
-        'circle-color': dark ? '#6aa6fa' : '#1769d1',
-        'circle-stroke-width': 2,
-        'circle-stroke-color': dark ? '#151a23' : '#ffffff',
-      },
-    },
   ]);
   return jsonEncode(style);
 }

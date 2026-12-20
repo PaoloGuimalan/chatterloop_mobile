@@ -40,14 +40,7 @@ double mapFeedFollowZoom(double? speedKmh) {
   return closestZoom + (farthestZoom - closestZoom) * _speedProgress(speedKmh);
 }
 
-const mapFeedDefault3DTilt = 45.0;
-
-double mapFeedFollowTilt(double? speedKmh) {
-  const stationaryTilt = 30.0;
-  const highwayTilt = 58.0;
-  return stationaryTilt +
-      (highwayTilt - stationaryTilt) * _speedProgress(speedKmh);
-}
+const mapFeedDefault3DTilt = 60.0;
 
 double _speedProgress(double? speedKmh) {
   const walkingSpeed = 5.0;

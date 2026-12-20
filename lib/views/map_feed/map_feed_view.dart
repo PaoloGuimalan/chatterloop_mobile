@@ -17,6 +17,7 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart' show Position;
 import 'package:maplibre_gl/maplibre_gl.dart';
 
+import 'map_feed_destination_overlay.dart';
 import 'map_feed_directions_controller.dart';
 import 'map_feed_directions_view.dart';
 import 'map_feed_location_overlays.dart';
@@ -59,6 +60,9 @@ class _MapFeedViewState extends State<MapFeedView>
   final _dimensionTooltip = GlobalKey<TooltipState>();
   DeviceLocationController? _location;
   final _locationOnScreen = ValueNotifier<Offset?>(null);
+  final _destinationOnScreen = ValueNotifier<Offset?>(null);
+  MapPlace? _destination;
+  bool _showDestinationDetails = false;
   late final AnimationController _locationMotion;
   LatLng? _markerStart;
   LatLng? _markerTarget;
@@ -68,7 +72,7 @@ class _MapFeedViewState extends State<MapFeedView>
   CameraPosition? _renderedFollowCamera;
   bool _renderingLocationFrame = false;
   bool _locationFramePending = false;
-  bool _projectingLocation = false;
+  bool _projectingAnchors = false;
   bool _projectAgain = false;
   MapFeedMode _mode = MapFeedMode.casual;
   _FocusMode _focusMode = _FocusMode.follow;
@@ -273,6 +277,17 @@ class _MapFeedViewState extends State<MapFeedView>
     }
     final previewing = _directions.previewing;
     final guiding = _directions.guiding;
+    final destinationChanged = _destination != _directions.destination;
+    final showDestinationDetails =
+        _directions.destination != null && !_directions.directionsRequested;
+    final destinationDetailsChanged =
+        _showDestinationDetails != showDestinationDetails;
+    _showDestinationDetails = showDestinationDetails;
+    if (destinationChanged) {
+      _destination = _directions.destination;
+      _destinationOnScreen.value = null;
+      if (_destination != null) _projectPosition();
+    }
     if (previewing && !_lastPreviewing) {
       _resetAutoFocus();
       _followStart = null;
@@ -284,6 +299,8 @@ class _MapFeedViewState extends State<MapFeedView>
       _lastGuiding = guiding;
       setState(() {});
       unawaited(_updatePosition());
+    } else if (destinationChanged || destinationDetailsChanged) {
+      setState(() {});
     }
     if (_directions.geometryVersion != _directionsVersion) {
       _directionsVersion = _directions.geometryVersion;
@@ -341,7 +358,6 @@ class _MapFeedViewState extends State<MapFeedView>
             mapFeedRouteSource,
             mapFeedRouteData(_directions.routes, _directions.selected,
                 guiding: _directions.guiding || _directions.arrived,
-                pin: _directions.destination?.point,
                 progress: _directions.pathProgress),
           );
         } on PlatformException {
@@ -459,9 +475,11 @@ class _MapFeedViewState extends State<MapFeedView>
               : tabs + _directionsLayout.height + 32,
         ),
         maxZoom: _directions.routes.isEmpty ? 16 : 18,
+        tilt: _is3D ? mapFeedDefault3DTilt : 0,
       );
       if (camera != null) {
         await _moveCamera(map, CameraUpdate.newCameraPosition(camera));
+        if (isCurrent()) _projectPosition();
       }
     } on PlatformException {
       // A style change can interrupt a native camera update.
@@ -593,7 +611,7 @@ class _MapFeedViewState extends State<MapFeedView>
             target: target,
             zoom: mapFeedFollowZoom(_locationSpeed(position)),
             bearing: bearing,
-            tilt: _is3D ? mapFeedFollowTilt(_locationSpeed(position)) : 0,
+            tilt: _is3D ? mapFeedDefault3DTilt : 0,
           )
         : null;
     if (_markerTarget != target || _followTarget != follow) {
@@ -809,7 +827,7 @@ class _MapFeedViewState extends State<MapFeedView>
 
   void _projectPosition() {
     if (!mounted) return;
-    if (_projectingLocation) {
+    if (_projectingAnchors) {
       _projectAgain = true;
       return;
     }
@@ -819,30 +837,41 @@ class _MapFeedViewState extends State<MapFeedView>
   Future<void> _readMapPosition() async {
     final map = _map;
     final position = _position;
-    final marker = _renderedMarker;
+    final marker = position == null ? null : _renderedMarker;
+    final destination = _destination;
     final style = _style;
-    if (map == null || position == null || marker == null || !_styleReady) {
-      _locationOnScreen.value = null;
-      return;
-    }
-    _projectingLocation = true;
+    if (map == null || !_styleReady) return;
+    if (marker == null) _locationOnScreen.value = null;
+    if (marker == null && destination == null) return;
+    _projectingAnchors = true;
     try {
       final ratio = _mapScreenScale;
-      final point = await map.toScreenLocation(marker);
-      if (mounted &&
-          _map == map &&
-          _styleReady &&
-          _style == style &&
-          _position == position) {
+      final anchors = [
+        if (marker != null) marker,
+        if (destination != null) destination.point,
+      ];
+      final points = anchors.length == 1
+          ? [await map.toScreenLocation(anchors.single)]
+          : await map.toScreenLocationBatch(anchors);
+      if (!mounted || _map != map || !_styleReady || _style != style) return;
+
+      Offset? screenOffset(Point point) {
         final offset = Offset(point.x / ratio, point.y / ratio);
-        _locationOnScreen.value = offset.isFinite ? offset : null;
+        return offset.isFinite ? offset : null;
+      }
+
+      if (marker != null && _position == position) {
+        _locationOnScreen.value = screenOffset(points.first);
+      }
+      if (destination != null && _destination == destination) {
+        _destinationOnScreen.value = screenOffset(points.last);
       }
     } on PlatformException {
       // Wait for the next camera or location event if the map is changing style.
     } on MissingPluginException {
       // The native view can detach with a projection request in flight.
     } finally {
-      _projectingLocation = false;
+      _projectingAnchors = false;
       if (mounted && _projectAgain) {
         _projectAgain = false;
         _projectPosition();
@@ -912,6 +941,7 @@ class _MapFeedViewState extends State<MapFeedView>
         setState(() => _styleReady = true);
         if (_directions.destination != null) {
           unawaited(_drawDirections());
+          _projectPosition();
           if (_directions.previewing) _scheduleRouteFit();
         } else {
           await _showCachedLocation();
@@ -942,11 +972,7 @@ class _MapFeedViewState extends State<MapFeedView>
         if (!mounted) return;
         setState(() => _is3D = true);
       }
-      final tilt = enable
-          ? (_following
-              ? mapFeedFollowTilt(_locationSpeed(_position))
-              : mapFeedDefault3DTilt)
-          : 0.0;
+      final tilt = enable ? mapFeedDefault3DTilt : 0.0;
       await _moveCamera(map, CameraUpdate.tiltTo(tilt),
           finishIfInterrupted: true);
       if (!mounted) return;
@@ -977,7 +1003,7 @@ class _MapFeedViewState extends State<MapFeedView>
         if (_position != null || _cameraInsets != EdgeInsets.zero) {
           unawaited(_updatePosition());
         }
-        if (_fitAfterDimensionChange) {
+        if (_fitAfterDimensionChange || _directions.previewing) {
           _fitAfterDimensionChange = false;
           _scheduleRouteFit();
         }
@@ -1004,6 +1030,7 @@ class _MapFeedViewState extends State<MapFeedView>
     _directions.dispose();
     _locationMotion.dispose();
     _locationOnScreen.dispose();
+    _destinationOnScreen.dispose();
     _clockTimer?.cancel();
     _autoFocusTimer?.cancel();
     _lifecycle.dispose();
@@ -1057,6 +1084,7 @@ class _MapFeedViewState extends State<MapFeedView>
       active: isDark,
     );
     final location = _location;
+    final destination = _destination;
     final locationEnabled = location?.enabled ?? false;
     final (locationLabel, locationIcon) = switch (location) {
       DeviceLocationController(backgroundEnabled: true) => (
@@ -1126,7 +1154,7 @@ class _MapFeedViewState extends State<MapFeedView>
                   rotateGesturesEnabled: !_lockGestures && !_changingDimension,
                   scrollGesturesEnabled: !_lockGestures && !_changingDimension,
                   zoomGesturesEnabled: !_lockGestures && !_changingDimension,
-                  trackCameraPosition: locationEnabled,
+                  trackCameraPosition: locationEnabled || destination != null,
                   onCameraMove: (_) {
                     if (_autoFocusPaused && _mapPointers.isEmpty) {
                       _scheduleAutoFocus();
@@ -1165,6 +1193,15 @@ class _MapFeedViewState extends State<MapFeedView>
                     showSpeed: showCards && _showSpeed,
                   );
                 },
+              ),
+            ),
+          if (_styleReady && destination != null)
+            Positioned.fill(
+              child: MapFeedDestinationOverlay(
+                point: _destinationOnScreen,
+                name: destination.name,
+                address: destination.address,
+                showDetails: _showDestinationDetails,
               ),
             ),
           if (_styleFailed)

@@ -164,7 +164,7 @@ void main() {
     expect((features[0] as Map)['properties'], {'route': 0, 'selected': false});
     expect((features[1] as Map)['properties'], {'route': 1, 'selected': true});
     expect(
-        mapFeedRouteData(routes, 1, guiding: true)['features'], hasLength(2));
+        mapFeedRouteData(routes, 1, guiding: true)['features'], hasLength(1));
   });
 
   testWidgets(
@@ -217,8 +217,7 @@ void main() {
     directions.selectPlace(_destination);
     expect(directions.previewing, isTrue);
     expect(directions.directionsRequested, isFalse);
-    expect(mapFeedRouteData([], 0, pin: _destination.point)['features'],
-        hasLength(1));
+    expect(directions.destination?.point, _destination.point);
     directions.updatePosition(_fix(DateTime.now(), _origin), foreground: true);
     expect(api.requests, isEmpty);
     directions.requestDirections();
