@@ -23,13 +23,29 @@ const _themeSummary = {
   'name': 'Test theme',
   'description': 'A downloadable style.'
 };
+const _streetLabel = {
+  'id': 'Road labels',
+  'type': 'symbol',
+  'source-layer': 'transportation_name',
+  'layout': {'text-field': '{name}'},
+};
+const _cityLabel = {
+  'id': 'City labels',
+  'type': 'symbol',
+  'source-layer': 'place',
+  'layout': {'text-field': '{name}'},
+};
 const _themeData = {
   ..._themeSummary,
   'light_style': {
     'version': 8,
     'name': 'Test Day',
     'sources': {},
-    'layers': []
+    'layers': [
+      {'id': 'Building footprints', 'type': 'fill', 'source-layer': 'building'},
+      _streetLabel,
+      _cityLabel,
+    ]
   },
   'dark_style': {
     'version': 8,
@@ -43,6 +59,13 @@ const _themeData = {
         'paint': {'fill-extrusion-color': '#445b74'},
       },
       {'id': mapFeedLocationSource, 'type': 'circle'},
+      {
+        'id': 'highway-shield',
+        'type': 'symbol',
+        'layout': {'icon-image': 'shield', 'text-field': '{ref}'},
+      },
+      _streetLabel,
+      _cityLabel,
     ],
   },
 };
@@ -209,9 +232,11 @@ void main() {
             containsAllInOrder([
               mapFeedRouteAlternativesLayer,
               mapFeedRouteSelectedLayer,
+              'Road labels',
               mapFeedLocationSource,
               mapFeedBuildingsLayer,
               mapFeedTransparentBuildingsLayer,
+              'City labels',
             ]));
       }
     },

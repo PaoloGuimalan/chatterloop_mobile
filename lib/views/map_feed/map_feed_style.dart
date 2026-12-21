@@ -124,35 +124,12 @@ Future<String> loadMapFeedStyle(
       layer['id'] == mapFeedTransparentBuildingsLayer);
   final buildingsIndex =
       layers.indexWhere((layer) => layer['id'] == mapFeedBuildingsLayer);
-  final buildings = layers[buildingsIndex] as Map<String, dynamic>;
-  final buildingPaint = buildings['paint'];
-  // The native Flutter plugin supports switching extrusion visibility at runtime.
-  layers.insert(buildingsIndex + 1, {
-    ...buildings,
-    'id': mapFeedTransparentBuildingsLayer,
-    'paint': {
-      if (buildingPaint is Map<String, dynamic>) ...buildingPaint,
-      'fill-extrusion-opacity': .75,
-    },
-  });
-  // Draw buildings over the ground-level location marker when they overlap.
-  layers.insert(buildingsIndex, {
-    'id': mapFeedLocationSource,
-    'source': mapFeedLocationSource,
-    'type': 'circle',
-    'paint': {
-      'circle-radius': 8,
-      'circle-color': ['get', 'color'],
-      'circle-stroke-width': 2,
-      'circle-stroke-color': dark ? '#0b0e14' : '#ffffff',
-      'circle-opacity': 0.9,
-    },
-  });
+  final buildings = layers.removeAt(buildingsIndex) as Map<String, dynamic>;
   sources[mapFeedRouteSource] = {
     'type': 'geojson',
     'data': mapFeedRouteData(const [], 0)
   };
-  layers.insertAll(buildingsIndex, [
+  final routeLayers = [
     {
       'id': 'chatterloop-route-completed',
       'type': 'line',
@@ -171,8 +148,52 @@ Future<String> loadMapFeedStyle(
         'chatterloop-route-outline', true, dark ? '#151a23' : '#ffffff', 8),
     _routeLine(
         mapFeedRouteSelectedLayer, true, dark ? '#6aa6fa' : '#1769d1', 5.5),
+  ];
+  layers.insertAll(buildingsIndex, routeLayers);
+
+  // Keep the location dot over street names and beneath either 3D layer.
+  final lastStreetLabel = layers.lastIndexWhere(_isStreetLabel);
+  final afterRoutes = buildingsIndex + routeLayers.length;
+  final markerIndex =
+      lastStreetLabel >= afterRoutes ? lastStreetLabel + 1 : afterRoutes;
+  final buildingPaint = buildings['paint'];
+  layers.insertAll(markerIndex, [
+    {
+      'id': mapFeedLocationSource,
+      'source': mapFeedLocationSource,
+      'type': 'circle',
+      'paint': {
+        'circle-radius': 8,
+        'circle-color': ['get', 'color'],
+        'circle-stroke-width': 2,
+        'circle-stroke-color': dark ? '#0b0e14' : '#ffffff',
+        'circle-opacity': 0.9,
+      },
+    },
+    buildings,
+    {
+      ...buildings,
+      'id': mapFeedTransparentBuildingsLayer,
+      'paint': {
+        if (buildingPaint is Map<String, dynamic>) ...buildingPaint,
+        'fill-extrusion-opacity': .75,
+      },
+    },
   ]);
   return jsonEncode(style);
+}
+
+final _streetLayerName = RegExp(
+  r'(^|[\W_])(road|street|highway|motorway|transportation)s?([\W_]|$)',
+  caseSensitive: false,
+);
+
+bool _isStreetLabel(dynamic layer) {
+  if (layer['type'] != 'symbol' || layer['layout']?['text-field'] == null) {
+    return false;
+  }
+  return _streetLayerName.hasMatch(layer['source-layer'] as String? ?? '') ||
+      _streetLayerName.hasMatch(layer['id'] as String);
 }
 
 Map<String, dynamic> _routeLine(

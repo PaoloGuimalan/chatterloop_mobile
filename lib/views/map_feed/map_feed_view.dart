@@ -1343,6 +1343,16 @@ class _MapFeedViewState extends State<MapFeedView>
                 ),
               ),
             ),
+          if (_styleReady && destination != null)
+            Positioned.fill(
+              child: MapFeedDestinationOverlay(
+                point: _destinationOnScreen,
+                name: destination.name,
+                address: destination.isDroppedPin ? '' : destination.address,
+                showDetails: _showDestinationDetails,
+                isDroppedPin: destination.isDroppedPin,
+              ),
+            ),
           if (location != null)
             Positioned.fill(
               child: ValueListenableBuilder<Position?>(
@@ -1357,16 +1367,6 @@ class _MapFeedViewState extends State<MapFeedView>
                     showSpeed: showCards && _showSpeed,
                   );
                 },
-              ),
-            ),
-          if (_styleReady && destination != null)
-            Positioned.fill(
-              child: MapFeedDestinationOverlay(
-                point: _destinationOnScreen,
-                name: destination.name,
-                address: destination.isDroppedPin ? '' : destination.address,
-                showDetails: _showDestinationDetails,
-                isDroppedPin: destination.isDroppedPin,
               ),
             ),
           if (_styleFailed)

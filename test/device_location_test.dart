@@ -873,6 +873,21 @@ void main() {
       await tester.pumpAndSettle();
       expect(lastOverview()['tilt'], mapFeedDefault3DTilt);
       expect(find.byIcon(Icons.flag_rounded), findsOneWidget);
+      final overlays = tester
+          .widgetList<Stack>(find.ancestor(
+            of: find.byType(MapFeedDestinationOverlay),
+            matching: find.byType(Stack),
+          ))
+          .firstWhere((stack) => stack.children.any((child) =>
+              child is Positioned && child.child is MapFeedDestinationOverlay));
+      expect(
+        overlays.children
+            .map((child) => child is Positioned ? child.child : child),
+        containsAllInOrder([
+          isA<MapFeedDestinationOverlay>(),
+          isA<ValueListenableBuilder<Position?>>(),
+        ]),
+      );
       expect(
           find.descendant(
             of: find.byType(MapFeedDestinationOverlay),
