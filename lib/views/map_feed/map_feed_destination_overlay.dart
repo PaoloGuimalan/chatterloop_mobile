@@ -11,6 +11,7 @@ class MapFeedDestinationOverlay extends StatelessWidget {
     required this.name,
     required this.address,
     required this.showDetails,
+    required this.viewportInsets,
     this.isDroppedPin = false,
   });
 
@@ -18,6 +19,7 @@ class MapFeedDestinationOverlay extends StatelessWidget {
   final String name;
   final String address;
   final bool showDetails;
+  final EdgeInsets viewportInsets;
   final bool isDroppedPin;
 
   @override
@@ -52,83 +54,110 @@ class MapFeedDestinationOverlay extends StatelessWidget {
                 ),
                 Padding(
                   padding: const EdgeInsets.only(bottom: 7),
-                  child: Material(
-                    color: palette.surface,
-                    elevation: 3,
-                    borderRadius: BorderRadius.circular(11),
-                    child: Padding(
-                      padding: const EdgeInsets.all(5),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: palette.brandSoft,
-                              borderRadius: BorderRadius.circular(7),
-                            ),
-                            child: SizedBox.square(
-                              dimension: 25,
-                              child: Icon(
-                                  isDroppedPin
-                                      ? Icons.push_pin_rounded
-                                      : Icons.flag_rounded,
-                                  color: palette.brand,
-                                  size: 17),
-                            ),
-                          ),
-                          if (showDetails)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(7, 2, 5, 2),
-                              child: ConstrainedBox(
-                                constraints:
-                                    const BoxConstraints(maxWidth: 164),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  spacing: 2,
-                                  children: [
+                  child: MapFeedDestinationCard(
+                    isDroppedPin: isDroppedPin,
+                    details: showDetails
+                        ? Padding(
+                            padding: const EdgeInsets.fromLTRB(7, 2, 5, 2),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 164),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                spacing: 2,
+                                children: [
+                                  Text(
+                                    name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: typography.labelMedium?.copyWith(
+                                      color: palette.text,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (addressLine.isNotEmpty)
                                     Text(
-                                      name,
+                                      addressLine,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: typography.labelMedium?.copyWith(
-                                        color: palette.text,
-                                        fontWeight: FontWeight.w600,
+                                      style: typography.bodySmall?.copyWith(
+                                        color: palette.text2,
                                       ),
                                     ),
-                                    if (addressLine.isNotEmpty)
-                                      Text(
-                                        addressLine,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: typography.bodySmall?.copyWith(
-                                          color: palette.text2,
-                                        ),
-                                      ),
-                                  ],
-                                ),
+                                ],
                               ),
                             ),
-                        ],
-                      ),
-                    ),
+                          )
+                        : null,
                   ),
                 ),
               ],
             ),
-            builder: (context, offset, callout) =>
-                Stack(clipBehavior: Clip.none, children: [
-              if (offset != null)
-                Positioned(
-                  left: offset.dx,
-                  top: offset.dy,
-                  child: FractionalTranslation(
-                    translation: const Offset(-.5, -1),
-                    child: callout,
+            builder: (context, offset, callout) {
+              if (offset == null || !offset.isFinite) {
+                return const SizedBox.expand();
+              }
+              return LayoutBuilder(builder: (context, constraints) {
+                final viewport = viewportInsets
+                    .deflateRect(Offset.zero & constraints.biggest);
+                if (!viewport.contains(offset)) return const SizedBox.expand();
+                return Stack(clipBehavior: Clip.none, children: [
+                  Positioned(
+                    left: offset.dx,
+                    top: offset.dy,
+                    child: FractionalTranslation(
+                      translation: const Offset(-.5, -1),
+                      child: callout,
+                    ),
                   ),
-                ),
-            ]),
+                ]);
+              });
+            },
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class MapFeedDestinationCard extends StatelessWidget {
+  const MapFeedDestinationCard({
+    super.key,
+    required this.isDroppedPin,
+    this.details,
+  });
+
+  final bool isDroppedPin;
+  final Widget? details;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = cl(context);
+    return Material(
+      color: palette.surface,
+      elevation: 3,
+      borderRadius: BorderRadius.circular(11),
+      child: Padding(
+        padding: const EdgeInsets.all(5),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: palette.brandSoft,
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: SizedBox.square(
+                dimension: 25,
+                child: Icon(
+                  isDroppedPin ? Icons.push_pin_rounded : Icons.flag_rounded,
+                  color: palette.brand,
+                  size: 17,
+                ),
+              ),
+            ),
+            if (details != null) details!,
+          ],
         ),
       ),
     );

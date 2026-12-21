@@ -613,14 +613,23 @@ void main() {
     MapLibrePlatform.createInstance = _MapPlatform.new;
     final calls = <MethodCall>[];
     var roads = <String>[];
+    var locationProjection = const Offset(180, 200);
+    var destinationProjection = const Offset(260, 320);
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/maplibre_gl_0'),
       (call) async {
         calls.add(call);
         return switch (call.method) {
-          'map#toScreenLocation' => {'x': 180, 'y': 200},
-          'map#toScreenLocationBatch' =>
-            Float64List.fromList([180, 200, 260, 320]),
+          'map#toScreenLocation' => {
+              'x': locationProjection.dx,
+              'y': locationProjection.dy,
+            },
+          'map#toScreenLocationBatch' => Float64List.fromList([
+              locationProjection.dx,
+              locationProjection.dy,
+              destinationProjection.dx,
+              destinationProjection.dy,
+            ]),
           'map#toLatLng' => {'latitude': 14.5512, 'longitude': 121.0519},
           'map#queryRenderedFeatures' => {'features': roads},
           _ => null,
@@ -658,6 +667,9 @@ void main() {
       final mapFinder = find.byType(MapLibreMap);
       tester.widget<MapLibreMap>(mapFinder).onStyleLoadedCallback!();
       await tester.pumpAndSettle();
+      expect(find.byTooltip('Auto Focus. Tap for Free Roam.'), findsOneWidget);
+      expect(
+          tester.widget<MapLibreMap>(mapFinder).scrollGesturesEnabled, isTrue);
       await tester.tap(find.text('2D'));
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.speed), findsNothing);
@@ -681,8 +693,6 @@ void main() {
         (25, 120.9862, 54.0, 17.75, 60.0, false),
       ]) {
         if (!following) {
-          await tester.tap(find.byTooltip('Follow. Tap for Auto Focus.'));
-          await tester.pumpAndSettle();
           await tester.tap(find.byTooltip('Auto Focus. Tap for Free Roam.'));
           await tester.pumpAndSettle();
           expect(tester.widget<MapLibreMap>(mapFinder).tiltGesturesEnabled,
@@ -894,6 +904,83 @@ void main() {
             matching: find.text('Muntinlupa'),
           ),
           findsOneWidget);
+      final destinationOverlay = find.byType(MapFeedDestinationOverlay);
+      final destinationCard = find.descendant(
+          of: destinationOverlay, matching: find.byType(Material));
+      final destinationEdge = find.byTooltip('Focus destination');
+      final locationEdge = find.byTooltip('Focus my location');
+      final edgeCard = find.descendant(
+          of: destinationEdge, matching: find.byType(MapFeedDestinationCard));
+      final placeDetails = find.descendant(
+          of: destinationOverlay, matching: find.text('Muntinlupa'));
+      final mapRect = tester.getRect(mapFinder);
+      for (final projected in [
+        const Offset(-500, 310),
+        const Offset(900, 320),
+        const Offset(900, 80),
+        const Offset(210, -500),
+        const Offset(210, 900),
+        const Offset(260, 320),
+      ]) {
+        destinationProjection = projected;
+        tester
+            .widget<MapLibreMap>(mapFinder)
+            .onCameraMove!(const CameraPosition(target: LatLng(14.42, 121.04)));
+        await tester.pumpAndSettle();
+        expect(find.byIcon(Icons.flag_rounded), findsOneWidget);
+        if (mapRect.contains(projected)) {
+          expect(destinationEdge, findsNothing);
+          expect(placeDetails, findsOneWidget);
+          expect(tester.getRect(destinationCard).bottomCenter,
+              projected - const Offset(0, 7));
+        } else {
+          expect(placeDetails, findsNothing);
+          final card = tester.getRect(edgeCard);
+          expect(card.size, const Size(35, 35));
+          expect(mapRect.contains(card.center), isTrue);
+          if (projected.dx < 0 || projected.dx > mapRect.right) {
+            expect(card.center.dx < mapRect.center.dx, projected.dx < 0);
+          } else {
+            expect(card.center.dy < mapRect.center.dy, projected.dy < 0);
+          }
+        }
+      }
+      destinationProjection = locationProjection = const Offset(-500, 310);
+      tester
+          .widget<MapLibreMap>(mapFinder)
+          .onCameraMove!(const CameraPosition(target: LatLng(14.42, 121.04)));
+      await tester.pumpAndSettle();
+      expect(
+          tester
+              .getRect(destinationEdge)
+              .overlaps(tester.getRect(locationEdge)),
+          isFalse);
+      expect(
+        find.descendant(
+            of: locationEdge, matching: find.byIcon(Icons.person_outline)),
+        findsOneWidget,
+      );
+      calls.clear();
+      await tester.tap(destinationEdge);
+      await tester.pumpAndSettle();
+      expect(lastOverview()['target'], [
+        closeTo(14.42, .005),
+        closeTo(121.04, .005),
+      ]);
+      calls.clear();
+      await tester.tap(locationEdge);
+      await tester.pumpAndSettle();
+      expect(lastOverview()['target'], [
+        closeTo(14.5995, .005),
+        closeTo(120.98825, .005),
+      ]);
+      destinationProjection = const Offset(260, 320);
+      locationProjection = const Offset(180, 200);
+      tester.widget<MapLibreMap>(mapFinder).onCameraMove!(
+          const CameraPosition(target: LatLng(14.5995, 120.98825)));
+      await tester.pumpAndSettle();
+      expect(locationEdge, findsNothing);
+      expect(destinationEdge, findsNothing);
       directions.routes = const [
         MapRoute(
           points: [LatLng(14.5995, 120.9883), LatLng(14.42, 121.04)],
@@ -939,8 +1026,17 @@ void main() {
       ];
       expect(buildingVisibility(), isEmpty);
       final style = tester.widget<MapLibreMap>(mapFinder).styleString;
-      directions.startGuidance();
+      directions.directionsRequested = true;
+      tester
+          .widget<MapFeedDirectionsView>(find.byType(MapFeedDirectionsView))
+          .onStart();
       await tester.pumpAndSettle();
+      expect(directions.guiding, isTrue);
+      expect(find.byTooltip('Auto Focus. Tap for Free Roam.'), findsOneWidget);
+      expect(
+          tester.widget<MapLibreMap>(mapFinder).scrollGesturesEnabled, isTrue);
+      expect(placeDetails, findsNothing);
+      expect(tester.getSize(destinationCard), const Size(35, 35));
       expect(buildingVisibility(), showTransparent);
       expect(tester.widget<MapLibreMap>(mapFinder).styleString, same(style));
       calls.clear();
@@ -1011,6 +1107,57 @@ void main() {
       expect(directions.destination?.point, const LatLng(14.5512, 121.0519));
       expect(directions.directionsRequested, isFalse);
       expect(find.byIcon(Icons.push_pin_rounded), findsOneWidget);
+
+      final droppedPin = directions.destination!.point;
+      directions.directionsRequested = true;
+      directions.routes = [
+        MapRoute(
+          points: [const LatLng(14.5995, 120.9883), droppedPin],
+          steps: const [],
+          meters: 10000,
+          seconds: 1800,
+          label: 'Recommended',
+          reason: '',
+          hasTolls: false,
+          usesFerry: false,
+        ),
+      ];
+      tester
+          .widget<MapFeedDirectionsView>(find.byType(MapFeedDirectionsView))
+          .onStart();
+      await tester.pumpAndSettle();
+      expect(directions.guiding, isTrue);
+      for (final projected in [
+        const Offset(-500, 310),
+        const Offset(260, 320)
+      ]) {
+        destinationProjection = projected;
+        tester
+            .widget<MapLibreMap>(mapFinder)
+            .onCameraMove!(CameraPosition(target: droppedPin));
+        await tester.pumpAndSettle();
+        expect(find.byIcon(Icons.push_pin_rounded), findsOneWidget);
+        expect(
+            find.descendant(
+                of: destinationOverlay, matching: find.byType(Text)),
+            findsNothing);
+        final card =
+            tester.getRect(projected.dx < 0 ? edgeCard : destinationCard);
+        expect(card.size, const Size(35, 35));
+        if (projected.dx < 0) {
+          expect(card.left, closeTo(12.5, .01));
+          calls.clear();
+          await tester.tap(destinationEdge);
+          await tester.pumpAndSettle();
+          expect(lastOverview()['target'], [
+            closeTo(droppedPin.latitude, .005),
+            closeTo(droppedPin.longitude, .005),
+          ]);
+          expect(directions.guiding, isTrue);
+        } else {
+          expect(card.bottomCenter, projected - const Offset(0, 7));
+        }
+      }
 
       const finish = LatLng(14.5995, 120.9901);
       directions.selectPlace(const MapPlace('Finish', '', finish));

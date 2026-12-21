@@ -20,6 +20,7 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 
 import 'map_feed_destination_overlay.dart';
 import 'map_feed_directions_controller.dart';
+import 'map_feed_edge_markers.dart';
 import 'map_feed_directions_view.dart';
 import 'map_feed_location_overlays.dart';
 import 'map_feed_mode_picker.dart';
@@ -46,6 +47,7 @@ class MapFeedView extends StatefulWidget {
 
 class _MapFeedViewState extends State<MapFeedView>
     with SingleTickerProviderStateMixin {
+  static const _defaultFocusMode = _FocusMode.autoFocus;
   static const _controlSize = 44.0;
   static const _controlSpacing = 8.0;
   static const _controlsMargin = 12.0;
@@ -80,7 +82,7 @@ class _MapFeedViewState extends State<MapFeedView>
   bool _projectingAnchors = false;
   bool _projectAgain = false;
   MapFeedMode _mode = MapFeedMode.casual;
-  _FocusMode _focusMode = _FocusMode.follow;
+  _FocusMode _focusMode = _defaultFocusMode;
   bool _autoFocusPaused = false;
   bool _autoFocusReady = false;
   bool _mapGestureActive = false;
@@ -95,6 +97,7 @@ class _MapFeedViewState extends State<MapFeedView>
   Future<void>? _insetAnimation;
   EdgeInsets _followControlsInsets = EdgeInsets.zero;
   int _positionRequest = 0;
+  int _edgeFocusRequest = 0;
   int _pinRequest = 0;
   bool _pinSecondPress = false;
   _StyleVariant? _requestedStyle;
@@ -389,7 +392,7 @@ class _MapFeedViewState extends State<MapFeedView>
   void _startGuidance() {
     if (!_directions.canStart) return;
     _resetAutoFocus();
-    _focusMode = _FocusMode.follow;
+    _focusMode = _defaultFocusMode;
     _directions.startGuidance();
   }
 
@@ -925,6 +928,67 @@ class _MapFeedViewState extends State<MapFeedView>
     }
   }
 
+  void _focusEdgeDestination(EdgeInsets insets) {
+    final destination = _destination;
+    if (destination == null) return;
+    if (_following) {
+      if (_focusMode == _FocusMode.autoFocus) {
+        _pauseAutoFocus();
+      } else {
+        setState(() => _focusMode = _FocusMode.freeRoam);
+        _renderedFollowCamera = null;
+        unawaited(_renderLocationFrame());
+      }
+    }
+    unawaited(_focusEdgePoint(destination.point, insets));
+  }
+
+  void _focusEdgeLocation(EdgeInsets insets) {
+    final point = _renderedMarker;
+    if (point == null || !_locationEnabled) return;
+    if (!_directions.previewing && _focusMode != _FocusMode.freeRoam) {
+      setState(_resetAutoFocus);
+      _followTarget = null;
+      unawaited(_updatePosition());
+      return;
+    }
+    unawaited(_focusEdgePoint(point, insets));
+  }
+
+  Future<void> _focusEdgePoint(LatLng point, EdgeInsets insets) async {
+    final map = _map;
+    final viewport = _mapViewportKey.currentContext?.size;
+    if (map == null || viewport == null || !_styleReady || _changingDimension) {
+      return;
+    }
+    final camera = mapFeedRouteOverview(
+      [point],
+      viewport,
+      insets,
+      maxZoom: map.cameraPosition?.zoom ?? _initialCamera.zoom,
+      tilt: _is3D ? mapFeedDefault3DTilt : 0,
+    );
+    if (camera == null) return;
+    final request = ++_edgeFocusRequest;
+    final style = _style;
+    bool isCurrent() =>
+        mounted &&
+        _map == map &&
+        _style == style &&
+        _styleReady &&
+        request == _edgeFocusRequest;
+    try {
+      await _setCameraInsets(map, EdgeInsets.zero, animated: false);
+      if (!isCurrent()) return;
+      await _moveCamera(map, CameraUpdate.newCameraPosition(camera));
+      if (isCurrent()) _projectPosition();
+    } on PlatformException {
+      // The native map can detach during a camera update.
+    } on MissingPluginException {
+      // The platform view is no longer available.
+    }
+  }
+
   void _refreshLocationCards() {
     if (_following) {
       unawaited(_updatePosition());
@@ -1220,8 +1284,24 @@ class _MapFeedViewState extends State<MapFeedView>
         math.max(0.0, portraitPanel - safeInsets.bottom * (1 - tabBarProgress));
     final themeButtonBottom = bottomControlInset + panelLift + 8;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final screen = MediaQuery.sizeOf(context);
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
+    final landscapeDirectionsWidth = landscape
+        ? MapFeedDirectionsView.landscapeWidth(
+            screen.width - safeInsets.horizontal - 24)
+        : 0.0;
+    final controlsTop = safeInsets.top +
+        _controlsMargin +
+        (_directions.guiding && !landscape ? 80 : 0);
+    final controlsBottom = math.min(
+      themeButtonBottom + _controlSize + _controlSpacing,
+      math.max(0.0, screen.height - safeInsets.top - 100),
+    );
+    final portraitControlsHeight = _controlSize * 4 +
+        _controlSpacing * 3 +
+        (_driving ? _controlSize + _controlSpacing : 0);
+    final rightControlsLeft = screen.width - rightInset - _controlSize;
     final controlsAxis = landscape ? Axis.horizontal : Axis.vertical;
     final themeButton = _control(
       palette,
@@ -1237,6 +1317,17 @@ class _MapFeedViewState extends State<MapFeedView>
     final location = _location;
     final destination = _destination;
     final locationEnabled = location?.enabled ?? false;
+    final viewportInsets = EdgeInsets.fromLTRB(
+      safeInsets.left +
+          (landscape && destination != null
+              ? landscapeDirectionsWidth + _controlsMargin
+              : 0),
+      safeInsets.top +
+          _controlsMargin +
+          (_directions.guiding && !landscape ? 80 : _controlSize),
+      safeInsets.right,
+      bottomControlInset + panelLift,
+    );
     final (locationLabel, locationIcon) = switch (location) {
       DeviceLocationController(backgroundEnabled: true) => (
           'Background location on. Tap to turn off location.',
@@ -1332,24 +1423,23 @@ class _MapFeedViewState extends State<MapFeedView>
                         8 +
                             safeInsets.left +
                             (_directionsLayout.landscape
-                                ? MapFeedDirectionsView.landscapeWidth(
-                                        MediaQuery.sizeOf(context).width -
-                                            safeInsets.horizontal -
-                                            24) +
-                                    12
+                                ? landscapeDirectionsWidth + _controlsMargin
                                 : 0),
                         8 + bottomControlInset + panelLift),
                   )),
                 ),
               ),
             ),
-          if (_styleReady && destination != null)
+          if (_styleReady &&
+              destination != null &&
+              !_directionsLayout.searching)
             Positioned.fill(
               child: MapFeedDestinationOverlay(
                 point: _destinationOnScreen,
                 name: destination.name,
                 address: destination.isDroppedPin ? '' : destination.address,
                 showDetails: _showDestinationDetails,
+                viewportInsets: viewportInsets,
                 isDroppedPin: destination.isDroppedPin,
               ),
             ),
@@ -1367,6 +1457,41 @@ class _MapFeedViewState extends State<MapFeedView>
                     showSpeed: showCards && _showSpeed,
                   );
                 },
+              ),
+            ),
+          if (_styleReady &&
+              !_directionsLayout.searching &&
+              (destination != null || locationEnabled))
+            Positioned.fill(
+              child: MapFeedEdgeMarkers(
+                viewportInsets: viewportInsets,
+                rightControls: [
+                  if (!landscape) ...[
+                    Rect.fromLTWH(
+                      rightControlsLeft,
+                      controlsTop,
+                      _controlSize,
+                      math.min(portraitControlsHeight,
+                          screen.height - controlsTop - controlsBottom),
+                    ),
+                    Rect.fromLTWH(
+                      rightControlsLeft,
+                      screen.height - themeButtonBottom - _controlSize,
+                      _controlSize,
+                      _controlSize,
+                    ),
+                  ],
+                ],
+                destination: destination,
+                destinationPoint: _destinationOnScreen,
+                onDestinationTap: destination == null
+                    ? null
+                    : () => _focusEdgeDestination(viewportInsets),
+                locationPoint: _locationOnScreen,
+                user: appStore.state.userAuth.user,
+                onLocationTap: locationEnabled
+                    ? () => _focusEdgeLocation(viewportInsets)
+                    : null,
               ),
             ),
           if (_styleFailed)
@@ -1395,28 +1520,15 @@ class _MapFeedViewState extends State<MapFeedView>
             const Center(child: CircularProgressIndicator.adaptive()),
           if (!_directionsLayout.searching || landscape)
             Positioned(
-              top: safeInsets.top +
-                  _controlsMargin +
-                  (_directions.guiding && !landscape ? 80 : 0),
+              top: controlsTop,
               left: landscape
                   ? safeInsets.left +
                       _controlsMargin +
-                      MapFeedDirectionsView.landscapeWidth(
-                          MediaQuery.sizeOf(context).width -
-                              safeInsets.horizontal -
-                              24) +
+                      landscapeDirectionsWidth +
                       _controlSpacing
                   : null,
               right: rightInset,
-              bottom: landscape
-                  ? null
-                  : math.min(
-                      themeButtonBottom + _controlSize + _controlSpacing,
-                      math.max(
-                          0.0,
-                          MediaQuery.sizeOf(context).height -
-                              safeInsets.top -
-                              100)),
+              bottom: landscape ? null : controlsBottom,
               child: Align(
                 alignment: Alignment.topRight,
                 child: SingleChildScrollView(
