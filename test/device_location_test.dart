@@ -945,34 +945,60 @@ void main() {
           }
         }
       }
+      for (final (zoom, y) in [(18.0, 4367.2078), (19.0, -1237.4020)]) {
+        destinationProjection = Offset(210, y);
+        final camera = CameraPosition(
+            target: const LatLng(14.423, 121.04), zoom: zoom, tilt: 60);
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'plugins.flutter.io/maplibre_gl_0',
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('camera#onMove', {'position': camera.toMap()}),
+          ),
+          (_) {},
+        );
+        await tester.pumpAndSettle();
+        expect(tester.getCenter(destinationEdge).dy,
+            greaterThan(mapRect.center.dy));
+      }
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'plugins.flutter.io/maplibre_gl_0',
+        const StandardMethodCodec()
+            .encodeMethodCall(MethodCall('camera#onIdle', {
+          'position':
+              const CameraPosition(target: LatLng(14.42, 121.04), zoom: 16)
+                  .toMap(),
+        })),
+        (_) {},
+      );
       destinationProjection = locationProjection = const Offset(-500, 310);
       tester
           .widget<MapLibreMap>(mapFinder)
           .onCameraMove!(const CameraPosition(target: LatLng(14.42, 121.04)));
       await tester.pumpAndSettle();
-      expect(
-          tester
-              .getRect(destinationEdge)
-              .overlaps(tester.getRect(locationEdge)),
-          isFalse);
+      expect(tester.getRect(destinationEdge), tester.getRect(locationEdge));
       expect(
         find.descendant(
             of: locationEdge, matching: find.byIcon(Icons.person_outline)),
         findsOneWidget,
       );
       calls.clear();
-      await tester.tap(destinationEdge);
-      await tester.pumpAndSettle();
-      expect(lastOverview()['target'], [
-        closeTo(14.42, .005),
-        closeTo(121.04, .005),
-      ]);
-      calls.clear();
       await tester.tap(locationEdge);
       await tester.pumpAndSettle();
       expect(lastOverview()['target'], [
         closeTo(14.5995, .005),
         closeTo(120.98825, .005),
+      ]);
+      locationProjection = const Offset(180, 200);
+      tester
+          .widget<MapLibreMap>(mapFinder)
+          .onCameraMove!(const CameraPosition(target: LatLng(14.42, 121.04)));
+      await tester.pumpAndSettle();
+      calls.clear();
+      await tester.tap(destinationEdge);
+      await tester.pumpAndSettle();
+      expect(lastOverview()['target'], [
+        closeTo(14.42, .005),
+        closeTo(121.04, .005),
       ]);
       destinationProjection = const Offset(260, 320);
       locationProjection = const Offset(180, 200);

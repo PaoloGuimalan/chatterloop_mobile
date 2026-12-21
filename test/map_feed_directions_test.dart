@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/requests/map_directions_api.dart';
+import 'package:chatterloop_app/views/map_feed/map_feed_camera.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_directions_controller.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_directions_view.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_mode_picker.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_pin_gesture.dart';
-import 'package:chatterloop_app/views/map_feed/map_feed_route_overview.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_style.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -90,6 +90,48 @@ Position _fix(DateTime at, LatLng point, {double accuracy = 8}) => Position(
     );
 
 void main() {
+  test('zooming past a tilted camera keeps the marker on the same edge', () {
+    const viewport = Size(393, 780);
+    const center = LatLng(14.42, 121.04);
+    const behind = LatLng(14.417, 121.04);
+    const bottomProjection = Offset(196.5, 4367.2078);
+    const mirroredProjection = Offset(196.5, -1237.4020);
+    expect(
+      mapFeedAnchorOffset(
+          bottomProjection,
+          behind,
+          const CameraPosition(target: center, zoom: 18, tilt: 60),
+          viewport,
+          EdgeInsets.zero),
+      bottomProjection,
+    );
+    final corrected = mapFeedAnchorOffset(
+        mirroredProjection,
+        behind,
+        const CameraPosition(target: center, zoom: 19, tilt: 60),
+        viewport,
+        EdgeInsets.zero)!;
+    expect(corrected.dx, closeTo(viewport.width / 2, .001));
+    expect(corrected.dy, greaterThan(viewport.height));
+
+    const rotatedCamera = CameraPosition(
+        target: LatLng(14.42, 121.043), zoom: 19, bearing: 90, tilt: 60);
+    final rotated = mapFeedAnchorOffset(
+        mirroredProjection, center, rotatedCamera, viewport, EdgeInsets.zero)!;
+    expect(rotated.dy, greaterThan(viewport.height));
+
+    const aheadProjection = Offset(196.5, -36.2061);
+    expect(
+      mapFeedAnchorOffset(
+          aheadProjection,
+          const LatLng(14.423, 121.04),
+          const CameraPosition(target: center, zoom: 19, tilt: 60),
+          viewport,
+          EdgeInsets.zero),
+      aheadProjection,
+    );
+  });
+
   testWidgets(
       'held second press drops a pin and leaves quick taps and drags to the map',
       (tester) async {

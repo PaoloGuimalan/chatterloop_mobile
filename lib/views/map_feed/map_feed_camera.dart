@@ -5,6 +5,41 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 
 const _mercatorLimit = 85.05112878;
 const _worldTileSize = 512.0;
+const _cameraDistanceInViewHeights = 1.5;
+
+Offset? mapFeedAnchorOffset(
+  Offset projected,
+  LatLng anchor,
+  CameraPosition camera,
+  Size viewport,
+  EdgeInsets cameraInsets,
+) {
+  final nativeOffset = projected.isFinite ? projected : null;
+  if (camera.tilt <= 0 || viewport.isEmpty) return nativeOffset;
+
+  final worldSize = _worldTileSize * math.pow(2, camera.zoom);
+  final east = _wrapLongitude(anchor.longitude - camera.target.longitude) *
+      worldSize /
+      360;
+  final south =
+      (_mercatorY(anchor.latitude) - _mercatorY(camera.target.latitude)) *
+          worldSize;
+  final bearing = camera.bearing * math.pi / 180;
+  final tilt = camera.tilt * math.pi / 180;
+  final down = south * math.cos(bearing) - east * math.sin(bearing);
+  final depth =
+      viewport.height * _cameraDistanceInViewHeights - down * math.sin(tilt);
+  if (depth > 0) return nativeOffset;
+
+  // Native projection divides by signed depth, which mirrors points behind
+  // the camera. Keep their direction and place them beyond the viewport.
+  final right = east * math.cos(bearing) + south * math.sin(bearing);
+  final vertical = down * math.cos(tilt);
+  final direction = Offset(right, vertical);
+  final extent = math.max(right.abs(), vertical.abs());
+  final origin = cameraInsets.deflateRect(Offset.zero & viewport).center;
+  return origin + direction * (2 * viewport.longestSide / extent);
+}
 
 /// Frames a route in the unobstructed part of the view using a north-up camera.
 /// Insets are expressed in logical pixels.
@@ -24,10 +59,7 @@ CameraPosition? mapFeedRouteOverview(
   for (final point in points) {
     // Unwrap around the departure so a route across the date line stays close.
     final x = (origin + _wrapLongitude(point.longitude - origin) + 180) / 360;
-    final latitude = point.latitude.clamp(-_mercatorLimit, _mercatorLimit);
-    final sinLatitude = math.sin(latitude * math.pi / 180);
-    final y =
-        .5 - math.log((1 + sinLatitude) / (1 - sinLatitude)) / (4 * math.pi);
+    final y = _mercatorY(point.latitude);
     west = math.min(west, x);
     east = math.max(east, x);
     north = math.min(north, y);
@@ -36,7 +68,8 @@ CameraPosition? mapFeedRouteOverview(
   final radians = tilt * math.pi / 180;
   final cosTilt = math.cos(radians);
   // MapLibre's field of view gives it a camera distance of 1.5 view heights.
-  final perspective = math.sin(radians) / (1.5 * viewport.height);
+  final perspective =
+      math.sin(radians) / (_cameraDistanceInViewHeights * viewport.height);
   final offset = visible.center - view.center;
   final groundY = offset.dy / (cosTilt + offset.dy * perspective);
   final groundX = offset.dx * (1 - groundY * perspective);
@@ -89,6 +122,12 @@ CameraPosition? mapFeedRouteOverview(
     bearing: 0,
     tilt: tilt,
   );
+}
+
+double _mercatorY(double latitude) {
+  final sinLatitude =
+      math.sin(latitude.clamp(-_mercatorLimit, _mercatorLimit) * math.pi / 180);
+  return .5 - math.log((1 + sinLatitude) / (1 - sinLatitude)) / (4 * math.pi);
 }
 
 double _wrapLongitude(double longitude) => (longitude + 180) % 360 - 180;

@@ -24,7 +24,6 @@ class MapFeedEdgeMarkers extends StatelessWidget {
 
   static const _touchSize = 44.0;
   static const _margin = 8.0;
-  static const _markerGap = 4.0;
 
   final EdgeInsets viewportInsets;
   final List<Rect> rightControls;
@@ -66,8 +65,7 @@ class MapFeedEdgeMarkers extends StatelessWidget {
               _markerBounds(viewport, destinationPoint.value);
           final locationBounds = onLocationTap == null
               ? null
-              : _markerBounds(viewport, locationPoint.value,
-                  other: destinationBounds);
+              : _markerBounds(viewport, locationPoint.value);
           return Stack(children: [
             if (destinationBounds != null &&
                 destination != null &&
@@ -87,7 +85,7 @@ class MapFeedEdgeMarkers extends StatelessWidget {
     });
   }
 
-  Rect? _markerBounds(Rect viewport, Offset? point, {Rect? other}) {
+  Rect? _markerBounds(Rect viewport, Offset? point) {
     if (point == null || !point.isFinite || viewport.contains(point)) {
       return null;
     }
@@ -101,33 +99,7 @@ class MapFeedEdgeMarkers extends StatelessWidget {
     final center = bounds.center + direction / math.max(horizontal, vertical);
     final rect =
         Rect.fromCenter(center: center, width: _touchSize, height: _touchSize);
-    final badge = _clearRightControls(rect, viewport);
-    if (other == null || !badge.overlaps(other.inflate(_markerGap))) {
-      return badge;
-    }
-
-    // When both points are beyond the same edge, keep both buttons tappable.
-    final shifts = horizontal >= vertical
-        ? [
-            Offset(0, other.bottom + _markerGap - badge.top),
-            Offset(0, other.top - _markerGap - badge.bottom)
-          ]
-        : [
-            Offset(other.right + _markerGap - badge.left, 0),
-            Offset(other.left - _markerGap - badge.right, 0)
-          ];
-    final visible = viewport.deflate(_margin);
-    for (final shift in shifts) {
-      final adjusted = _clearRightControls(badge.shift(shift), viewport);
-      if (adjusted.left >= visible.left &&
-          adjusted.top >= visible.top &&
-          adjusted.right <= visible.right &&
-          adjusted.bottom <= visible.bottom &&
-          !adjusted.overlaps(other)) {
-        return adjusted;
-      }
-    }
-    return badge;
+    return _clearRightControls(rect, viewport);
   }
 
   Rect _clearRightControls(Rect badge, Rect viewport) {

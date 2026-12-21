@@ -18,6 +18,7 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart' show Position;
 import 'package:maplibre_gl/maplibre_gl.dart';
 
+import 'map_feed_camera.dart';
 import 'map_feed_destination_overlay.dart';
 import 'map_feed_directions_controller.dart';
 import 'map_feed_edge_markers.dart';
@@ -26,7 +27,6 @@ import 'map_feed_location_overlays.dart';
 import 'map_feed_mode_picker.dart';
 import 'map_feed_pin_gesture.dart';
 import 'map_feed_road_snap.dart';
-import 'map_feed_route_overview.dart';
 import 'map_feed_style.dart';
 import 'map_feed_theme.dart';
 import 'map_navigation_cue.dart';
@@ -1018,6 +1018,9 @@ class _MapFeedViewState extends State<MapFeedView>
     _projectingAnchors = true;
     try {
       final ratio = _mapScreenScale;
+      final camera = map.cameraPosition;
+      final viewport = _mapViewportKey.currentContext?.size;
+      final cameraInsets = _cameraInsets ?? EdgeInsets.zero;
       final anchors = [
         if (marker != null) marker,
         if (destination != null) destination.point,
@@ -1027,16 +1030,21 @@ class _MapFeedViewState extends State<MapFeedView>
           : await map.toScreenLocationBatch(anchors);
       if (!mounted || _map != map || !_styleReady || _style != style) return;
 
-      Offset? screenOffset(Point point) {
+      Offset? screenOffset(Point point, LatLng anchor) {
         final offset = Offset(point.x / ratio, point.y / ratio);
+        if (camera != null && viewport != null) {
+          return mapFeedAnchorOffset(
+              offset, anchor, camera, viewport, cameraInsets);
+        }
         return offset.isFinite ? offset : null;
       }
 
       if (marker != null && _position == position) {
-        _locationOnScreen.value = screenOffset(points.first);
+        _locationOnScreen.value = screenOffset(points.first, marker);
       }
       if (destination != null && _destination == destination) {
-        _destinationOnScreen.value = screenOffset(points.last);
+        _destinationOnScreen.value =
+            screenOffset(points.last, destination.point);
       }
     } on PlatformException {
       // Wait for the next camera or location event if the map is changing style.
