@@ -510,6 +510,7 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
   Widget _options(BuildContext context) {
     final palette = cl(context);
     return MenuAnchor(
+      useRootOverlay: true,
       crossAxisUnconstrained: false,
       reservedPadding: const EdgeInsets.all(12),
       style: _menuStyle(context, palette),
@@ -535,7 +536,7 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
       ],
       builder: (context, controller, _) => IconButton(
         tooltip: 'Route options',
-        onPressed: () => _toggleMenu(context, controller),
+        onPressed: () => _toggleMenu(context, controller, preferAbove: true),
         style: IconButton.styleFrom(
             backgroundColor: palette.surface2,
             minimumSize: const Size(34, 34),
@@ -557,7 +558,8 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
                 24),
       );
 
-  void _toggleMenu(BuildContext context, MenuController controller) {
+  void _toggleMenu(BuildContext context, MenuController controller,
+      {bool preferAbove = false}) {
     if (controller.isOpen) {
       controller.close();
       return;
@@ -565,15 +567,19 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
     final anchor = context.findRenderObject() as RenderBox;
     final origin = anchor.localToGlobal(Offset.zero);
     final safe = MediaQuery.viewPaddingOf(context);
+    final screen = MediaQuery.sizeOf(context);
     final width = _menuWidth(context);
     final minLeft = safe.left + 12.0;
-    final maxLeft = math.max(
-        minLeft, MediaQuery.sizeOf(context).width - safe.right - 12 - width);
+    final maxLeft = math.max(minLeft, screen.width - safe.right - 12 - width);
     final anchorStart = Directionality.of(context) == TextDirection.ltr
         ? origin.dx
         : origin.dx + anchor.size.width - width;
     final left = anchorStart.clamp(minLeft, maxLeft);
-    controller.open(position: Offset(left - origin.dx, anchor.size.height + 6));
+    // At the bottom of its overlay, MenuAnchor uses the measured menu height
+    // to place the popover above the button or fit it within the screen.
+    final top =
+        preferAbove ? screen.height - origin.dy : anchor.size.height + 6;
+    controller.open(position: Offset(left - origin.dx, top));
   }
 
   MenuStyle _menuStyle(BuildContext context, CLPalette palette) => MenuStyle(

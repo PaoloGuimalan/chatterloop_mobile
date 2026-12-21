@@ -384,13 +384,16 @@ void main() {
           body: MapFeedDirectionsView(
         directions: directions,
         mode: MapFeedMode.driving,
-        tabProgress: 0,
+        tabProgress: 1,
         onModeChanged: (_) {},
         onStart: directions.startGuidance,
         onEnableLocation: () {},
         onLayout: (_) {},
       )),
     ));
+    await tester.pumpAndSettle();
+    directions.routes = [_primary];
+    directions.selectRoute(0);
     await tester.pumpAndSettle();
 
     Rect menuRect(String title) => tester.getRect(find
@@ -409,6 +412,11 @@ void main() {
       expect(menu.right, closeTo(378, 1));
       expect(menu.left, lessThanOrEqualTo(anchor.left));
       expect(menu.right, greaterThan(anchor.center.dx));
+      if (title == 'Route options') {
+        expect(menu.bottom, closeTo(anchor.top, 1));
+      } else {
+        expect(menu.top, closeTo(anchor.bottom + 6, 1));
+      }
       await tester.tapAt(const Offset(80, 160));
       await tester.pumpAndSettle();
     }
@@ -420,6 +428,18 @@ void main() {
     await tester.tap(vehicle);
     await tester.pumpAndSettle();
     expect(menuRect('Vehicle').left, closeTo(anchor.left, 1));
+    await tester.tapAt(const Offset(650, 190));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Route options'));
+    await tester.pumpAndSettle();
+    final landscapeMenu = menuRect('Route options');
+    expect(landscapeMenu.top, greaterThanOrEqualTo(0));
+    expect(landscapeMenu.bottom, lessThanOrEqualTo(390));
+    await tester.tap(find.widgetWithText(MenuItemButton, 'Avoid ferries'));
+    await tester.pumpAndSettle();
+    expect(directions.avoid, contains(MapAvoid.ferries));
+    expect(find.text('Route options'), findsOneWidget);
   });
 
   test('route overview stays overhead and shifts into the uncovered area', () {
