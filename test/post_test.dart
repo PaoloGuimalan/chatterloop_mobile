@@ -102,11 +102,15 @@ void main() {
   // what the telemetry tests below need in order to observe anything at all.
   VisibilityDetectorController.instance.updateInterval = Duration.zero;
 
-  testWidgets('post authors show their verification and page or bot markers',
+  testWidgets('post authors keep verification and only pages show a flag',
       (tester) async {
-    for (final (type, icon) in [
-      ('realm', Icons.flag_outlined),
-      ('bot', Icons.smart_toy),
+    for (final (type, realmType, icon) in [
+      ('realm', 'page', Icons.flag_outlined),
+      ('realm', 'server', null),
+      ('realm', 'channel', null),
+      ('realm', 'group', null),
+      ('realm', null, null),
+      ('bot', null, Icons.smart_toy),
     ]) {
       await tester.pumpWidget(MaterialApp(
         home: Scaffold(
@@ -115,6 +119,7 @@ void main() {
               author: PostPreviewAuthor(
                 entityId: 'author-$type',
                 type: type,
+                realmType: realmType,
                 displayName: 'Trail Reporter',
                 handle: 'trail-reporter',
                 isVerified: true,
@@ -129,7 +134,10 @@ void main() {
             widget.textSpan!.toPlainText(includeSemanticsLabels: false);
         return name.startsWith('Trail Reporter') &&
             name.contains(String.fromCharCode(Icons.verified.codePoint)) &&
-            name.contains(String.fromCharCode(icon.codePoint));
+            name.contains(String.fromCharCode(Icons.flag_outlined.codePoint)) ==
+                (icon == Icons.flag_outlined) &&
+            name.contains(String.fromCharCode(Icons.smart_toy.codePoint)) ==
+                (icon == Icons.smart_toy);
       });
       expect(authorName, findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());

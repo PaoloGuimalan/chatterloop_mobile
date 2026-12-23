@@ -318,7 +318,7 @@ class _SharedPostPreviewRecursiveState
                       ...clEntityMarkers(
                         context,
                         isVerified: post.author.isVerified,
-                        isPage: post.author.type == 'realm',
+                        isPage: post.author.isPage,
                         isBot: post.author.type == 'bot',
                       ),
                     ]),

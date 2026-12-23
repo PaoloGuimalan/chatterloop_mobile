@@ -91,8 +91,9 @@ class _ItemsApi extends MapItemsApi {
             'personal', 'My profile', 'me', null, false, true, false),
         realms: [
           for (var number = 1; number <= sourceCount; number++)
-            MapItemSource('realm-$number', 'Realm $number', 'realm-$number',
-                null, true, false, false),
+            MapItemSource('community-$number', 'Community $number',
+                'community-$number', null, true, false, false,
+                realmType: 'community'),
         ],
       );
 
@@ -472,7 +473,7 @@ void main() {
 
   for (final count in [2, 16]) {
     testWidgets(
-        'Map Items source menu fits above the trigger with $count realms',
+        'Map Items source menu fits above the trigger with $count communities',
         (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 740);
@@ -515,6 +516,7 @@ void main() {
 
       final firstOption = find.widgetWithText(MenuItemButton, 'Your Places');
       expect(firstOption, findsOneWidget);
+      expect(find.text('Joined communities'), findsOneWidget);
       final menu = tester.getRect(find
           .ancestor(of: firstOption, matching: find.byType(Material))
           .first);
@@ -525,7 +527,7 @@ void main() {
           findsOneWidget);
 
       final lastOption = find.ancestor(
-        of: find.textContaining('Realm $count', findRichText: true),
+        of: find.textContaining('Community $count', findRichText: true),
         matching: find.byType(MenuItemButton),
       );
       expect(lastOption, findsOneWidget);
@@ -539,7 +541,7 @@ void main() {
       }
       await tester.tap(lastOption.hitTestable());
       await tester.pumpAndSettle();
-      expect(api.filter, {'entity_id': 'realm-$count'});
+      expect(api.filter, {'entity_id': 'community-$count'});
       expect(firstOption, findsNothing);
     });
   }

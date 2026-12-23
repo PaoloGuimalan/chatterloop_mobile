@@ -533,16 +533,16 @@ class _MapItemsPanelState extends State<MapItemsPanel> {
         _sourceOption('shared', const Icon(Icons.groups, size: 18),
             const Text('Shared with you')),
         if (_sources.isNotEmpty) ...[
-          mapFeedMenuLabel(context, 'Joined realms'),
+          mapFeedMenuLabel(context, 'Joined communities'),
           for (final realm in _sources)
             _sourceOption(realm.id, _SourceAvatar(realm), _SourceName(realm)),
         ],
-        if (_loadingSources) mapFeedMenuLabel(context, 'Loading realms…'),
+        if (_loadingSources) mapFeedMenuLabel(context, 'Loading communities…'),
         if (_sourcesError)
           MenuItemButton(
             style: mapFeedMenuItemStyle(palette, false),
             onPressed: () => unawaited(_loadSources()),
-            child: const Text('Retry loading realms'),
+            child: const Text('Retry loading communities'),
           ),
       ],
       builder: (context, controller, _) => Tooltip(
@@ -585,7 +585,7 @@ class _MapItemsPanelState extends State<MapItemsPanel> {
     final label = switch (_group) {
       'mine' => 'Your Places',
       'shared' => 'Shared with you',
-      _ => 'Joined realms',
+      _ => 'Joined communities',
     };
     final labelStyle = TextStyle(
         fontSize: CLType.caption,

@@ -146,7 +146,7 @@ List<InlineSpan> postEntityMarkerSpans(
   if (entity.isVerified) {
     add(Icons.verified, verifiedColor, verifiedSize, 'Verified');
   }
-  if (entity.isRealm && !entity.isCommunity) {
+  if (entity.isPage) {
     add(Icons.flag_outlined, kindColor, 13, 'Page');
   }
   if (entity.isBot) add(Icons.smart_toy, kindColor, 13, 'Bot');
@@ -233,7 +233,7 @@ Widget _name(BuildContext context, SearchResultUser entity,
       ...clEntityMarkers(
         context,
         isVerified: entity.isVerified,
-        isPage: entity.isRealm,
+        isPage: entity.isRealm && entity.realmType == 'page',
         isBot: entity.type == 'bot',
         badgeSize: compact ? 12 : 14,
         kindSize: compact ? 11 : 13,

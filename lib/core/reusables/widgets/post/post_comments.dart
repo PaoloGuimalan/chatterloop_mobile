@@ -947,7 +947,7 @@ class CommentRow extends StatelessWidget {
                               ...clEntityMarkers(
                                 context,
                                 isVerified: author.isVerified,
-                                isPage: author.isRealm,
+                                isPage: author.isPage,
                                 isBot: author.type == 'bot',
                                 badgeSize: 12,
                                 kindSize: 12,
