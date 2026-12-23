@@ -9,6 +9,7 @@ import 'package:chatterloop_app/core/location/device_location.dart';
 import 'package:chatterloop_app/core/location/map_navigation_audio.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/requests/map_directions_api.dart';
+import 'package:chatterloop_app/core/requests/map_items_api.dart';
 import 'package:chatterloop_app/core/utils/map_feed_prefs.dart';
 import 'package:chatterloop_app/views/shell/map_feed_tab_bar.dart';
 import 'package:flutter/foundation.dart';
@@ -16,6 +17,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart' show Position;
+import 'package:go_router/go_router.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 import 'map_feed_camera.dart';
@@ -24,6 +26,8 @@ import 'map_feed_directions_controller.dart';
 import 'map_feed_edge_markers.dart';
 import 'map_feed_directions_view.dart';
 import 'map_feed_location_overlays.dart';
+import 'map_feed_items_controller.dart';
+import 'map_feed_items_widgets.dart';
 import 'map_feed_mode_picker.dart';
 import 'map_feed_pin_gesture.dart';
 import 'map_feed_road_snap.dart';
@@ -36,10 +40,18 @@ typedef _StyleVariant = ({int? themeId, Brightness brightness});
 enum _FocusMode { freeRoam, follow, autoFocus }
 
 class MapFeedView extends StatefulWidget {
-  const MapFeedView({super.key, this.now = DateTime.now, this.directionsApi});
+  const MapFeedView({
+    super.key,
+    this.now = DateTime.now,
+    this.directionsApi,
+    this.itemsApi,
+    this.scopeHandle,
+  });
 
   final DateTime Function() now;
   final MapDirectionsApi? directionsApi;
+  final MapItemsApi? itemsApi;
+  final String? scopeHandle;
 
   @override
   State<MapFeedView> createState() => _MapFeedViewState();
@@ -69,6 +81,11 @@ class _MapFeedViewState extends State<MapFeedView>
   final _locationOnScreen = ValueNotifier<Offset?>(null);
   final _destinationOnScreen = ValueNotifier<Offset?>(null);
   MapPlace? _destination;
+  late final MapFeedItemsController _items;
+  late final StreamSubscription<String> _itemAccountChanges;
+  String _itemAccount = appStore.state.userAuth.user.entityId;
+  late bool _itemsOpen;
+  bool _savingPlace = false;
   bool _showDestinationDetails = false;
   late final AnimationController _locationMotion;
   LatLng? _markerStart;
@@ -145,6 +162,13 @@ class _MapFeedViewState extends State<MapFeedView>
   @override
   void initState() {
     super.initState();
+    _items = MapFeedItemsController(
+        widget.itemsApi ?? MapItemsApi(), widget.scopeHandle);
+    _itemsOpen = widget.scopeHandle != null;
+    _itemAccountChanges = appStore.onChange
+        .map((state) => state.userAuth.user.entityId)
+        .distinct()
+        .listen(_onItemAccountChanged);
     _directions = MapFeedDirectionsController(
         widget.directionsApi ?? MapDirectionsApi(),
         now: widget.now)
@@ -180,7 +204,9 @@ class _MapFeedViewState extends State<MapFeedView>
       if (_directions.previewing) {
         _scheduleRouteFit();
       }
+      _refreshItems();
     }
+    final wasVisible = _mapVisible;
     _mapVisible = TickerMode.valuesOf(context).enabled &&
         (ModalRoute.isCurrentOf(context) ?? true);
     _navigationAudio = MapNavigationAudioScope.maybeOf(context);
@@ -207,12 +233,14 @@ class _MapFeedViewState extends State<MapFeedView>
     final location = DeviceLocationScope.maybeOf(context);
     final account = location?.account;
     if (_locationAccount != account) {
+      _items.reset();
       _locationAccount = account;
       _cachedLocation = null;
       _cachedCameraApplied = false;
       _directions.setAccount(account);
       if (account != null) unawaited(_restoreLastLocation(account));
     }
+    if (_mapVisible && !wasVisible) _refreshItems(invalidate: true);
     if (_location != location) {
       _location?.position.removeListener(_onPositionChanged);
       _location = location;
@@ -347,6 +375,10 @@ class _MapFeedViewState extends State<MapFeedView>
     _showDestinationDetails = showDestinationDetails;
     if (destinationChanged) {
       _destination = _directions.destination;
+      if (_items.selected?.place != _destination) _items.selected = null;
+      _savingPlace = false;
+      if (_destination != null) _itemsOpen = false;
+      _projectItems();
       _destinationOnScreen.value = null;
       if (_destination != null) _projectPosition();
     }
@@ -390,6 +422,87 @@ class _MapFeedViewState extends State<MapFeedView>
     if (!layout.searching && _directions.previewing) {
       _scheduleRouteFit();
     }
+  }
+
+  void _refreshItems({bool invalidate = false}) {
+    if (!_mapVisible ||
+        !_styleReady ||
+        (appStore.state.userAuth.auth != true && widget.itemsApi == null)) {
+      return;
+    }
+    _items.refresh(_map, _projectItems,
+        invalidate: invalidate,
+        viewSize: _routeViewport,
+        scale: _mapScreenScale);
+  }
+
+  void _onItemAccountChanged(String entityId) {
+    if (!mounted || entityId == _itemAccount) return;
+    _itemAccount = entityId;
+    final itemSelected = _items.selected != null;
+    _items.reset();
+    setState(() {
+      _itemsOpen = false;
+      _savingPlace = false;
+    });
+    if (itemSelected) _directions.clearDestination();
+    _refreshItems(invalidate: true);
+  }
+
+  void _projectItems() {
+    final map = _map;
+    final size = _routeViewport;
+    if (map == null || size == null || !_styleReady) return;
+    _items.project(
+        map, size, _mapScreenScale, _cameraInsets ?? EdgeInsets.zero);
+  }
+
+  void _closeItems() {
+    setState(() {
+      if (_savingPlace) {
+        _savingPlace = false;
+      } else {
+        _itemsOpen = false;
+      }
+    });
+  }
+
+  void _selectItem(MapItem item) {
+    if (_directions.guiding) return;
+    if (_items.selected?.id == item.id && _directions.previewing) {
+      _scheduleRouteFit();
+      return;
+    }
+    setState(() {
+      _items.selected = item;
+      _itemsOpen = false;
+      _savingPlace = false;
+    });
+    _directions.selectPlace(item.place);
+    final safe = MediaQuery.paddingOf(context);
+    final landscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    final size = MediaQuery.sizeOf(context);
+    final left = landscape
+        ? MapFeedDirectionsView.landscapeWidth(
+                size.width - safe.horizontal - 24) +
+            20
+        : 20.0;
+    final bottom = landscape ? 18.0 : math.max(_directionsLayout.height, 165.0);
+    _focusEdgeDestination(safe + EdgeInsets.fromLTRB(left, 58, 52, bottom),
+        minZoom: 16);
+  }
+
+  void _openItemSource(MapItemSource source) {
+    if (source.handle.isEmpty || source.handle == widget.scopeHandle) return;
+    context.push('/${Uri.encodeComponent(source.handle)}/map');
+  }
+
+  void _addItemAtMapCenter() {
+    final point = _map?.cameraPosition?.target;
+    if (point == null || _directions.guiding) return;
+    _directions.selectPlace(MapPlace.droppedPin(point));
+    setState(() => _savingPlace = true);
   }
 
   void _setMapMode(MapFeedMode mode) {
@@ -941,7 +1054,7 @@ class _MapFeedViewState extends State<MapFeedView>
     }
   }
 
-  void _focusEdgeDestination(EdgeInsets insets) {
+  void _focusEdgeDestination(EdgeInsets insets, {double minZoom = 0}) {
     final destination = _destination;
     if (destination == null) return;
     if (_following) {
@@ -953,7 +1066,7 @@ class _MapFeedViewState extends State<MapFeedView>
         unawaited(_renderLocationFrame());
       }
     }
-    unawaited(_focusEdgePoint(destination.point, insets));
+    unawaited(_focusEdgePoint(destination.point, insets, minZoom: minZoom));
   }
 
   void _focusEdgeLocation(EdgeInsets insets) {
@@ -968,7 +1081,8 @@ class _MapFeedViewState extends State<MapFeedView>
     unawaited(_focusEdgePoint(point, insets));
   }
 
-  Future<void> _focusEdgePoint(LatLng point, EdgeInsets insets) async {
+  Future<void> _focusEdgePoint(LatLng point, EdgeInsets insets,
+      {double minZoom = 0}) async {
     final map = _map;
     final viewport = _mapViewportKey.currentContext?.size;
     if (map == null || viewport == null || !_styleReady || _changingDimension) {
@@ -978,7 +1092,8 @@ class _MapFeedViewState extends State<MapFeedView>
       [point],
       viewport,
       insets,
-      maxZoom: map.cameraPosition?.zoom ?? _initialCamera.zoom,
+      maxZoom:
+          math.max(minZoom, map.cameraPosition?.zoom ?? _initialCamera.zoom),
       tilt: _is3D ? mapFeedDefault3DTilt : 0,
     );
     if (camera == null) return;
@@ -1199,6 +1314,7 @@ class _MapFeedViewState extends State<MapFeedView>
       }
       if (mounted && _map == map && style == _style) {
         setState(() => _styleReady = true);
+        _refreshItems(invalidate: true);
         if (_directions.destination != null) {
           unawaited(_drawDirections());
           _projectPosition();
@@ -1296,6 +1412,8 @@ class _MapFeedViewState extends State<MapFeedView>
     _stopNavigationAudio();
     _location?.position.removeListener(_onPositionChanged);
     _directions.dispose();
+    unawaited(_itemAccountChanges.cancel());
+    _items.dispose();
     _locationMotion.dispose();
     _locationOnScreen.dispose();
     _destinationOnScreen.dispose();
@@ -1307,7 +1425,9 @@ class _MapFeedViewState extends State<MapFeedView>
 
   @override
   Widget build(BuildContext context) {
-    final tabBarProgress = MapFeedTabBar.progressOf(context);
+    final tabBarProgress = widget.scopeHandle == null
+        ? MapFeedTabBar.progressOf(context)
+        : const AlwaysStoppedAnimation(0.0);
     final appTheme = Theme.of(context);
     final brightness = _requestedStyle?.brightness ?? appTheme.brightness;
     return Theme(
@@ -1353,7 +1473,8 @@ class _MapFeedViewState extends State<MapFeedView>
     );
     final portraitControlsHeight = _controlSize * 4 +
         _controlSpacing * 3 +
-        (_driving ? _controlSize + _controlSpacing : 0);
+        (_driving ? _controlSize + _controlSpacing : 0) +
+        (_directions.guiding ? 0 : _controlSize + _controlSpacing);
     final rightControlsLeft = screen.width - rightInset - _controlSize;
     final controlsAxis = landscape ? Axis.horizontal : Axis.vertical;
     final themeButton = _control(
@@ -1369,6 +1490,8 @@ class _MapFeedViewState extends State<MapFeedView>
     );
     final location = _location;
     final destination = _destination;
+    final item = _items.selected;
+    final showItemPanel = (_savingPlace && destination != null) || _itemsOpen;
     final locationEnabled = location?.enabled ?? false;
     final viewportInsets = EdgeInsets.fromLTRB(
       safeInsets.left +
@@ -1461,14 +1584,19 @@ class _MapFeedViewState extends State<MapFeedView>
                     scrollGesturesEnabled:
                         !_lockGestures && !_changingDimension,
                     zoomGesturesEnabled: !_lockGestures && !_changingDimension,
-                    trackCameraPosition: locationEnabled || destination != null,
+                    trackCameraPosition: true,
                     onCameraMove: (_) {
                       if (_autoFocusPaused && _mapPointers.isEmpty) {
                         _scheduleAutoFocus();
                       }
                       _projectPosition();
+                      _projectItems();
                     },
-                    onCameraIdle: _projectPosition,
+                    onCameraIdle: () {
+                      _projectPosition();
+                      _projectItems();
+                      _refreshItems();
+                    },
                     onMapIdle: _retryRoadMatch,
                     attributionButtonPosition:
                         AttributionButtonPosition.bottomLeft,
@@ -1483,8 +1611,15 @@ class _MapFeedViewState extends State<MapFeedView>
                 ),
               ),
             ),
+          if (_styleReady)
+            Positioned.fill(
+                child: MapItemPins(
+                    controller: _items,
+                    onTap: _selectItem,
+                    hideSelected: _directions.guiding)),
           if (_styleReady &&
               destination != null &&
+              (item == null || _directions.guiding) &&
               !_directionsLayout.searching)
             Positioned.fill(
               child: MapFeedDestinationOverlay(
@@ -1572,7 +1707,7 @@ class _MapFeedViewState extends State<MapFeedView>
             )
           else if (style == null)
             const Center(child: CircularProgressIndicator.adaptive()),
-          if (!_directionsLayout.searching || landscape)
+          if ((!_directionsLayout.searching && !_savingPlace) || landscape)
             Positioned(
               top: controlsTop,
               left: landscape
@@ -1663,13 +1798,22 @@ class _MapFeedViewState extends State<MapFeedView>
                                 : null,
                             const Icon(Icons.speed, size: 21),
                             active: _showSpeed),
+                      if (!_directions.guiding)
+                        _control(palette, 'Map Items', () {
+                          _directions.closeSearch();
+                          setState(() {
+                            _savingPlace = false;
+                            _itemsOpen = !_itemsOpen;
+                          });
+                        }, const Icon(Icons.bookmarks_rounded, size: 21),
+                            active: _itemsOpen),
                       if (landscape) themeButton,
                     ],
                   ),
                 ),
               ),
             ),
-          if (!landscape && !_directionsLayout.searching)
+          if (!landscape && !_directionsLayout.searching && !_savingPlace)
             Positioned(
               right: rightInset,
               bottom: themeButtonBottom,
@@ -1690,6 +1834,70 @@ class _MapFeedViewState extends State<MapFeedView>
                   }
                 },
                 onLayout: _onDirectionsLayout,
+                onBack: widget.scopeHandle == null
+                    ? null
+                    : () {
+                        if (context.canPop()) {
+                          context.pop();
+                        } else {
+                          context.go('/map');
+                        }
+                      },
+                onCloseItems: showItemPanel ? _closeItems : null,
+                savingPlace: _savingPlace,
+                itemIcon: item == null
+                    ? null
+                    : MapItemArt(item.icon, color: palette.brand),
+                onSavePlace: item == null || item.canEdit
+                    ? () {
+                        setState(() {
+                          _itemsOpen = false;
+                          _savingPlace = true;
+                        });
+                      }
+                    : null,
+                editingItem: item != null,
+                itemDetails: item == null
+                    ? null
+                    : MapItemDetails(
+                        item: item,
+                        onSource: item.source.isRealm &&
+                                item.source.handle != widget.scopeHandle
+                            ? () => _openItemSource(item.source)
+                            : null,
+                      ),
+                itemsPanel: _savingPlace && destination != null
+                    ? SaveMapPlacePanel(
+                        api: _items.api,
+                        place: destination,
+                        item: item,
+                        handle: widget.scopeHandle,
+                        onClose: _closeItems,
+                        onSaved: (saved) {
+                          _selectItem(saved);
+                          _refreshItems(invalidate: true);
+                        },
+                        onDeleted: () {
+                          if (item != null) _items.remove(item.id);
+                          _directions.clearDestination();
+                          setState(() {
+                            _itemsOpen = true;
+                            _savingPlace = false;
+                          });
+                          _refreshItems(invalidate: true);
+                        },
+                      )
+                    : _itemsOpen
+                        ? MapItemsPanel(
+                            api: _items.api,
+                            handle: widget.scopeHandle,
+                            source: _items.source,
+                            selectedId: item?.id,
+                            onSelect: _selectItem,
+                            onClose: _closeItems,
+                            onAddPin: _addItemAtMapCenter,
+                          )
+                        : null,
               )),
         ],
       ),

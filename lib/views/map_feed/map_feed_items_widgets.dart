@@ -1,0 +1,1158 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:chatterloop_app/core/design/tokens.dart';
+import 'package:chatterloop_app/core/design/widgets.dart';
+import 'package:chatterloop_app/core/requests/map_directions_api.dart';
+import 'package:chatterloop_app/core/requests/map_items_api.dart';
+import 'package:chatterloop_app/core/reusables/widgets/community_name.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_tagging.dart'
+    show postEntityMarkerSpans;
+import 'package:chatterloop_app/models/post_models/post_preview_model.dart'
+    show PostPreviewAuthor;
+import 'package:chatterloop_app/models/user_models/community_model.dart'
+    show Community;
+import 'package:chatterloop_app/views/shell/map_feed_tab_bar.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/material.dart';
+
+import 'map_feed_items_controller.dart';
+import 'map_feed_menu.dart';
+
+class MapItemArt extends StatelessWidget {
+  const MapItemArt(this.item, {super.key, this.size = 21, this.color});
+  final MapItemIcon item;
+  final double size;
+  final Color? color;
+
+  static IconData _glyph(String value) => switch (value) {
+        'star' => Icons.star,
+        'home' => Icons.home,
+        'local_cafe' => Icons.local_cafe,
+        'local_parking' => Icons.local_parking,
+        'park' => Icons.park,
+        'work' => Icons.work,
+        'restaurant' => Icons.restaurant,
+        'shopping_bag' => Icons.shopping_bag,
+        'storefront' => Icons.storefront,
+        'hiking' => Icons.hiking,
+        'flag' => Icons.flag,
+        'push_pin' => Icons.push_pin,
+        'favorite' => Icons.favorite,
+        'place' || 'location_on' => Icons.location_on,
+        _ => Icons.location_on,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final glyph = Icon(_glyph(item.glyph), color: color, size: size);
+    final image = item.image;
+    return image == null || image.isEmpty
+        ? glyph
+        : Image.network(image,
+            height: size,
+            width: size,
+            fit: BoxFit.contain,
+            errorBuilder: (_, __, ___) => glyph);
+  }
+}
+
+class MapItemPins extends StatelessWidget {
+  const MapItemPins(
+      {super.key,
+      required this.controller,
+      required this.onTap,
+      this.hideSelected = false});
+  final MapFeedItemsController controller;
+  final ValueChanged<MapItem> onTap;
+  final bool hideSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = cl(context);
+    return ValueListenableBuilder(
+      valueListenable: controller.projected,
+      builder: (context, projected, _) {
+        final selected = controller.selected?.id;
+        final markers = [
+          ...projected.where((value) => value.item.id != selected),
+          if (!hideSelected)
+            ...projected.where((value) => value.item.id == selected),
+        ];
+        return Stack(
+          clipBehavior: Clip.hardEdge,
+          children: [
+            for (final marker in markers)
+              Positioned(
+                key: ValueKey(marker.item.id),
+                left: marker.point.dx - 18,
+                top: marker.point.dy - 39,
+                child: Tooltip(
+                  message: marker.item.place.name,
+                  child: Stack(clipBehavior: Clip.none, children: [
+                    Positioned(
+                      bottom: -3,
+                      left: 14,
+                      child: Transform.rotate(
+                        angle: math.pi / 4,
+                        child: Container(
+                          width: 9,
+                          height: 9,
+                          decoration: BoxDecoration(
+                            color: marker.item.id == selected
+                                ? palette.brand
+                                : palette.brandSoft,
+                            border:
+                                Border.all(color: palette.surface, width: 1.5),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Material(
+                      elevation: 3,
+                      color: marker.item.id == selected
+                          ? palette.brand
+                          : palette.brandSoft,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(11),
+                        side: BorderSide(color: palette.surface, width: 2),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => onTap(marker.item),
+                        child: SizedBox.square(
+                          dimension: 36,
+                          child: MapItemArt(marker.item.icon,
+                              color: marker.item.id == selected
+                                  ? Colors.white
+                                  : palette.brand),
+                        ),
+                      ),
+                    ),
+                    if (marker.item.source.isRealm)
+                      Positioned(
+                        bottom: -4,
+                        right: -5,
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                                shape: BoxShape.circle, color: palette.surface),
+                            child: Padding(
+                              padding: const EdgeInsets.all(2),
+                              child:
+                                  _SourceAvatar(marker.item.source, size: 16),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ]),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _SourceAvatar extends StatelessWidget {
+  const _SourceAvatar(this.source, {this.size = 22});
+  final MapItemSource source;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => CLAvatar(
+        id: source.handle,
+        name: source.name,
+        src: source.avatar,
+        kind: source.type,
+        size: size,
+      );
+}
+
+class _SourceName extends StatelessWidget {
+  const _SourceName(this.source, {this.label, this.style});
+  final MapItemSource source;
+  final String? label;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = cl(context);
+    final name = label ?? source.name;
+    final textStyle = style ?? DefaultTextStyle.of(context).style;
+    final spans = source.realmType == 'community'
+        ? communityNameSpans(
+            context,
+            Community(
+                realmId: source.handle,
+                entityId: source.id,
+                name: name,
+                isVerified: source.isVerified),
+            style: textStyle,
+            scaleWithParagraph: true)
+        : [
+            TextSpan(text: name),
+            ...postEntityMarkerSpans(
+              PostPreviewAuthor(
+                  entityId: source.id,
+                  type: source.type,
+                  displayName: name,
+                  handle: source.handle,
+                  isVerified: source.isVerified,
+                  realmType: source.realmType),
+              verifiedColor: palette.brand,
+              kindColor: palette.text3,
+              verifiedSize: 14,
+            ),
+          ];
+    return Text.rich(TextSpan(children: spans),
+        style: textStyle, maxLines: 1, overflow: TextOverflow.ellipsis);
+  }
+}
+
+class MapItemDetails extends StatelessWidget {
+  const MapItemDetails({super.key, required this.item, this.onSource});
+  final MapItem item;
+  final VoidCallback? onSource;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = cl(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 8,
+      children: [
+        if (item.source.isRealm || !item.canEdit)
+          Material(
+            color: palette.input,
+            borderRadius: BorderRadius.circular(8),
+            child: InkWell(
+              onTap: onSource,
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                child: Row(spacing: 7, children: [
+                  _SourceAvatar(item.source),
+                  Expanded(
+                      child: _SourceName(item.source,
+                          style: const TextStyle(
+                              fontSize: CLType.caption,
+                              fontWeight: FontWeight.w600))),
+                  if (onSource != null)
+                    const Icon(Icons.chevron_right, size: 17),
+                ]),
+              ),
+            ),
+          ),
+        if (item.description.isNotEmpty)
+          Text(item.description, style: const TextStyle(fontSize: CLType.body)),
+      ],
+    );
+  }
+}
+
+class _ItemPanelHeader extends StatelessWidget {
+  const _ItemPanelHeader(
+      {required this.title,
+      required this.onClose,
+      this.subtitle,
+      this.icon,
+      this.closeLabel,
+      this.source});
+  final String title;
+  final VoidCallback? onClose;
+  final Widget? subtitle;
+  final IconData? icon;
+  final String? closeLabel;
+  final MapItemSource? source;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        spacing: 7,
+        children: [
+          if (MediaQuery.orientationOf(context) == Orientation.portrait)
+            Container(
+                width: 32,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: cl(context).border2,
+                  borderRadius: BorderRadius.circular(10),
+                )),
+          Row(spacing: 8, children: [
+            if (source case final identity?)
+              _SourceAvatar(identity, size: 36)
+            else if (icon != null)
+              _itemIconTile(
+                  context, Icon(icon, size: 20, color: cl(context).brand)),
+            Expanded(
+                child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 2,
+              children: [
+                if (source case final identity?)
+                  _SourceName(identity,
+                      style: const TextStyle(
+                        fontSize: CLType.screenTitle,
+                        fontWeight: FontWeight.w700,
+                      ))
+                else
+                  Text(title,
+                      style: const TextStyle(
+                          fontSize: CLType.screenTitle,
+                          fontWeight: FontWeight.w700)),
+                if (subtitle != null) subtitle!,
+              ],
+            )),
+            IconButton(
+                onPressed: onClose,
+                tooltip: closeLabel ?? 'Close $title',
+                icon: const Icon(Icons.close, size: 19)),
+          ]),
+        ],
+      );
+}
+
+Widget _itemIconTile(BuildContext context, Widget icon) => DecoratedBox(
+      decoration: BoxDecoration(
+          color: cl(context).brandSoft, borderRadius: BorderRadius.circular(9)),
+      child: SizedBox.square(dimension: 36, child: icon),
+    );
+
+class _ItemSkeleton extends StatelessWidget {
+  const _ItemSkeleton();
+  @override
+  Widget build(BuildContext context) => const Column(
+        spacing: 8,
+        children: [
+          CLSkeleton(width: double.infinity, height: 44),
+          CLSkeleton(width: double.infinity, height: 44),
+          CLSkeleton(width: double.infinity, height: 44)
+        ],
+      );
+}
+
+class MapItemsPanel extends StatefulWidget {
+  const MapItemsPanel({
+    super.key,
+    required this.api,
+    required this.handle,
+    required this.source,
+    required this.selectedId,
+    required this.onSelect,
+    required this.onClose,
+    required this.onAddPin,
+  });
+
+  final MapItemsApi api;
+  final String? handle;
+  final ValueListenable<MapItemSource?> source;
+  final String? selectedId;
+  final ValueChanged<MapItem> onSelect;
+  final VoidCallback onClose;
+  final VoidCallback onAddPin;
+
+  @override
+  State<MapItemsPanel> createState() => _MapItemsPanelState();
+}
+
+class _MapItemsPanelState extends State<MapItemsPanel> {
+  static const _menuMaxHeight = 280.0;
+  static const _menuGap = 8.0;
+  final List<MapItem> _items = [];
+  CancelToken? _request;
+  CancelToken? _sourcesRequest;
+  List<MapItemSource> _sources = [];
+  String _group = 'mine';
+  String? _error;
+  bool _loading = true;
+  bool _loadingSources = false;
+  bool _sourcesError = false;
+  bool _more = false;
+  int _page = 1;
+  double _sourceMenuHeight = _menuMaxHeight;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load(1));
+    unawaited(_loadSources());
+  }
+
+  Future<void> _loadSources() async {
+    _sourcesRequest?.cancel();
+    final request = _sourcesRequest = CancelToken();
+    setState(() {
+      _loadingSources = true;
+      _sourcesError = false;
+    });
+    try {
+      final data = await widget.api.sources(request);
+      if (mounted && !request.isCancelled) {
+        setState(() => _sources = data.realms);
+      }
+    } catch (_) {
+      if (mounted && !request.isCancelled) setState(() => _sourcesError = true);
+    } finally {
+      if (mounted && !request.isCancelled) {
+        setState(() => _loadingSources = false);
+      }
+    }
+  }
+
+  Future<void> _load(int page) async {
+    _request?.cancel();
+    final request = _request = CancelToken();
+    setState(() {
+      _error = null;
+      _loading = true;
+      if (page == 1) {
+        _items.clear();
+        _more = false;
+      }
+    });
+    try {
+      final filter = widget.handle != null
+          ? {'handle': widget.handle!}
+          : _group == 'mine' || _group == 'shared'
+              ? {'scope': _group}
+              : {'entity_id': _group};
+      final result = await widget.api.list(filter, page, request);
+      if (mounted && !request.isCancelled) {
+        setState(() {
+          _items.addAll(result.items);
+          _more = result.more;
+          _page = page;
+          _loading = false;
+        });
+      }
+    } catch (error) {
+      if (mounted && !request.isCancelled) {
+        setState(() {
+          _error = MapItemsApi.error(error, 'Couldn’t load places.');
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  void _selectSource(String group) {
+    if (group == _group) return;
+    setState(() {
+      _group = group;
+      _page = 1;
+    });
+    unawaited(_load(1));
+  }
+
+  void _toggleSourceMenu(
+      BuildContext context, MenuController controller, double width) {
+    if (controller.isOpen) {
+      controller.close();
+      return;
+    }
+    final box = context.findRenderObject()! as RenderBox;
+    final origin = box.localToGlobal(Offset.zero);
+    final media = MediaQuery.of(context);
+    final safe = media.viewPadding;
+    final tabs = MapFeedTabBar.panelLayoutOf(context) == null
+        ? 0.0
+        : MapFeedTabBar.progressOf(context).value * MapFeedTabBar.barHeight;
+    final bottom = media.size.height -
+        math.max(safe.bottom + tabs, media.viewInsets.bottom);
+    final below = bottom - origin.dy - box.size.height - _menuGap;
+    final above = origin.dy - safe.top - 12 - _menuGap;
+    final rowHeight =
+        math.max(38.0, media.textScaler.scale(CLType.bodySm) * 1.4 + 8);
+    final rowCount =
+        2 + _sources.length + (_loadingSources || _sourcesError ? 1 : 0);
+    final desiredHeight = _loadingSources
+        ? _menuMaxHeight
+        : math.min(
+            _menuMaxHeight,
+            rowCount * rowHeight + 8 + (_sources.isEmpty ? 0 : 32),
+          );
+    final opensAbove = desiredHeight > below && above > below;
+    setState(() {
+      _sourceMenuHeight =
+          (opensAbove ? above : below).clamp(1.0, _menuMaxHeight);
+    });
+
+    final minLeft = safe.left + 12;
+    final maxLeft =
+        math.max(minLeft, media.size.width - safe.right - 12 - width);
+    final left = Directionality.of(context) == TextDirection.rtl
+        ? origin.dx + box.size.width - width
+        : origin.dx;
+    controller.open(
+        position: Offset(
+      left.clamp(minLeft, maxLeft) - origin.dx,
+      // At the bottom of the overlay, MenuAnchor places the measured menu
+      // immediately above the trigger.
+      opensAbove ? media.size.height - origin.dy : box.size.height + _menuGap,
+    ));
+  }
+
+  Widget _sourceOption(String group, Widget leading, Widget label) {
+    final palette = cl(context);
+    final selected = _group == group;
+    return Semantics(
+      selected: selected,
+      child: MenuItemButton(
+        style: mapFeedMenuItemStyle(palette, selected),
+        leadingIcon: SizedBox.square(
+          dimension: 22,
+          child: Center(child: leading),
+        ),
+        trailingIcon: selected
+            ? Icon(Icons.check_circle, size: 17, color: palette.brand)
+            : null,
+        onPressed: () => _selectSource(group),
+        child: label,
+      ),
+    );
+  }
+
+  Widget _sourcePicker(
+      TextStyle labelStyle, String label, MapItemSource? source) {
+    final palette = cl(context);
+    final safe = MediaQuery.viewPaddingOf(context);
+    final width = (MediaQuery.sizeOf(context).width - safe.horizontal - 24)
+        .clamp(1.0, 244.0);
+    return MenuAnchor(
+      useRootOverlay: true,
+      crossAxisUnconstrained: false,
+      alignmentOffset: const Offset(0, _menuGap),
+      reservedPadding: const EdgeInsets.all(12),
+      style:
+          mapFeedMenuStyle(palette, width: width, maxHeight: _sourceMenuHeight),
+      menuChildren: [
+        _sourceOption('mine', const Icon(Icons.person, size: 18),
+            const Text('Your Places')),
+        _sourceOption('shared', const Icon(Icons.groups, size: 18),
+            const Text('Shared with you')),
+        if (_sources.isNotEmpty) ...[
+          mapFeedMenuLabel(context, 'Joined realms'),
+          for (final realm in _sources)
+            _sourceOption(realm.id, _SourceAvatar(realm), _SourceName(realm)),
+        ],
+        if (_loadingSources) mapFeedMenuLabel(context, 'Loading realms…'),
+        if (_sourcesError)
+          MenuItemButton(
+            style: mapFeedMenuItemStyle(palette, false),
+            onPressed: () => unawaited(_loadSources()),
+            child: const Text('Retry loading realms'),
+          ),
+      ],
+      builder: (context, controller, _) => Tooltip(
+        message: 'Change Map Items source',
+        child: InkWell(
+          borderRadius: BorderRadius.circular(CLRadii.sm),
+          onTap: () => _toggleSourceMenu(context, controller, width),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(mainAxisSize: MainAxisSize.min, spacing: 3, children: [
+              if (source != null) _SourceAvatar(source, size: 17),
+              Flexible(
+                child: source != null
+                    ? _SourceName(source, style: labelStyle)
+                    : Text(label,
+                        style: labelStyle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
+              ),
+              Icon(Icons.keyboard_arrow_down, size: 16, color: palette.text2),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _request?.cancel();
+    _sourcesRequest?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = cl(context);
+    final chosenSource =
+        _sources.where((source) => source.id == _group).firstOrNull;
+    final label = switch (_group) {
+      'mine' => 'Your Places',
+      'shared' => 'Shared with you',
+      _ => 'Joined realms',
+    };
+    final labelStyle = TextStyle(
+        fontSize: CLType.caption,
+        color: palette.text2,
+        fontWeight: FontWeight.w600);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 9,
+      children: [
+        if (widget.handle case final handle?)
+          ValueListenableBuilder(
+            valueListenable: widget.source,
+            builder: (context, source, _) {
+              final identity = source ??
+                  _sources.where((value) => value.handle == handle).firstOrNull;
+              return _ItemPanelHeader(
+                title: identity?.name ?? handle,
+                source: identity,
+                closeLabel: 'Close Map Items',
+                icon: Icons.map_outlined,
+                onClose: widget.onClose,
+                subtitle: Text(
+                    '${identity?.realmType == 'community' ? 'Community map' : 'Map'} · @$handle',
+                    style: labelStyle),
+              );
+            },
+          )
+        else
+          _ItemPanelHeader(
+            title: 'Map Items',
+            onClose: widget.onClose,
+            icon: Icons.bookmark,
+            subtitle: _sourcePicker(labelStyle, label, chosenSource),
+          ),
+        Wrap(spacing: 6, children: [
+          _pill('Places', palette.brand, palette.brandSoft),
+          _pill('Routes', palette.text2.withValues(alpha: .62), palette.input),
+        ]),
+        for (final item in _items)
+          Material(
+            color: item.id == widget.selectedId
+                ? palette.brandSoft
+                : palette.surface,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(9),
+                side: BorderSide(color: palette.border)),
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              dense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 9),
+              minLeadingWidth: 30,
+              leading: _itemIconTile(
+                  context, MapItemArt(item.icon, color: palette.brand)),
+              title: Text(item.place.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: CLType.title, fontWeight: FontWeight.w600)),
+              subtitle: item.place.address.isEmpty && item.description.isEmpty
+                  ? _SourceName(item.source)
+                  : Text(
+                      item.place.address.isNotEmpty
+                          ? item.place.address
+                          : item.description,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+              trailing: const Icon(Icons.chevron_right, size: 18),
+              onTap: () => widget.onSelect(item),
+            ),
+          ),
+        if (_loading) const _ItemSkeleton(),
+        if (_error case final error?) ...[
+          Text(error, style: TextStyle(color: palette.text2)),
+          CLBtn(
+              label: 'Try again',
+              variant: CLBtnVariant.outline,
+              onPressed: () =>
+                  unawaited(_load(_items.isEmpty ? 1 : _page + 1))),
+        ],
+        if (!_loading && _error == null && _items.isEmpty)
+          Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text('No places here yet.', style: labelStyle)),
+        if (_more && !_loading && _error == null)
+          CLBtn(
+              label: 'Load more',
+              variant: CLBtnVariant.outline,
+              onPressed: () => unawaited(_load(_page + 1))),
+        if (widget.handle != null &&
+            _sources.any(
+                (value) => value.handle == widget.handle && value.canCreate))
+          CLBtn(
+              label: 'Add pin',
+              iconL: Icons.add_location_alt_outlined,
+              variant: CLBtnVariant.soft,
+              onPressed: widget.onAddPin),
+      ],
+    );
+  }
+
+  Widget _pill(String name, Color text, Color background) => Container(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 11),
+        decoration: BoxDecoration(
+            color: background, borderRadius: BorderRadius.circular(20)),
+        child: Text(name,
+            style: TextStyle(
+                color: text,
+                fontWeight: FontWeight.w600,
+                fontSize: CLType.caption)),
+      );
+}
+
+class SaveMapPlacePanel extends StatefulWidget {
+  const SaveMapPlacePanel({
+    super.key,
+    required this.api,
+    required this.place,
+    this.item,
+    this.handle,
+    required this.onClose,
+    required this.onSaved,
+    required this.onDeleted,
+  });
+  final MapItemsApi api;
+  final MapPlace place;
+  final MapItem? item;
+  final String? handle;
+  final VoidCallback onClose;
+  final ValueChanged<MapItem> onSaved;
+  final VoidCallback onDeleted;
+
+  @override
+  State<SaveMapPlacePanel> createState() => _SaveMapPlacePanelState();
+}
+
+class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
+  late final _name = TextEditingController(
+      text: widget.item?.place.name ??
+          (widget.place.isDroppedPin
+              ? ''
+              : String.fromCharCodes(widget.place.name.runes.take(120))));
+  late final _description =
+      TextEditingController(text: widget.item?.description ?? '');
+  late final _id = _newId();
+  late MapItemAudience _audience =
+      widget.item?.audience ?? MapItemAudience.private;
+  late String _icon = widget.item?.icon.key ?? 'pin';
+  MapItemSources? _sources;
+  CancelToken? _request;
+  String? _owner;
+  List<MapItemIcon> _icons = [];
+  bool _loading = true;
+  bool _busy = false;
+  bool _delete = false;
+  String? _error;
+
+  String _newId() {
+    final random = math.Random.secure();
+    final bytes = List.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    final hex =
+        bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    _request?.cancel();
+    final request = _request = CancelToken();
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final (sources, icons) =
+          await (widget.api.sources(request), widget.api.icons(request)).wait;
+      if (!mounted || request.isCancelled) return;
+      setState(() {
+        _sources = sources;
+        _icons = [
+          if (widget.item case final item?
+              when !icons.any((icon) => icon.key == item.icon.key))
+            item.icon,
+          ...icons,
+        ];
+        if (widget.item case final item?) {
+          _owner = item.source.id;
+        } else {
+          final owner = sources.realms
+              .where((source) =>
+                  source.canCreate && source.handle == widget.handle)
+              .firstOrNull;
+          _owner = owner?.id;
+          if (owner != null) _audience = MapItemAudience.members;
+          if (!_icons.any((icon) => icon.key == _icon) && _icons.isNotEmpty) {
+            _icon = _icons.first.key;
+          }
+        }
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted && !request.isCancelled) {
+        setState(() {
+          _error = 'Couldn’t load save options.';
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _request?.cancel();
+    _name.dispose();
+    _description.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_busy || _name.text.trim().isEmpty) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final item = await widget.api.save(
+        place: widget.place,
+        requestId: _id,
+        name: _name.text.trim(),
+        description: _description.text.trim(),
+        icon: _icon,
+        audience: _audience,
+        owner: _owner,
+        existing: widget.item,
+      );
+      if (mounted) widget.onSaved(item);
+    } catch (error) {
+      if (mounted) {
+        setState(() =>
+            _error = MapItemsApi.error(error, 'Couldn’t save this place.'));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _deleteItem() async {
+    final item = widget.item;
+    if (item == null || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.api.delete(item);
+      if (mounted) widget.onDeleted();
+    } catch (error) {
+      if (mounted) {
+        setState(() =>
+            _error = MapItemsApi.error(error, 'Couldn’t delete this place.'));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = cl(context);
+    final existing = widget.item;
+    final sources = _sources;
+    final owner = existing?.source ??
+        sources?.realms.where((source) => source.id == _owner).firstOrNull;
+    final realm = owner?.isRealm ?? false;
+    final audiences = realm
+        ? [
+            MapItemAudience.members,
+            if (existing != null || owner!.canSavePrivate)
+              MapItemAudience.private
+          ]
+        : [MapItemAudience.private, MapItemAudience.connections];
+    final canSave = !_busy &&
+        _name.text.trim().isNotEmpty &&
+        (existing != null ||
+            owner?.canCreate == true ||
+            sources?.personal.canCreate == true);
+    final targets = <({String value, MapItemSource? identity, String? label})>[
+      if (existing != null)
+        (
+          value: existing.source.id,
+          identity: existing.source,
+          label: realm ? null : 'Your map'
+        )
+      else ...[
+        (
+          value: '',
+          identity:
+              sources?.personal.canCreate == true ? sources?.personal : null,
+          label:
+              sources?.personal.canCreate == true ? 'Your map' : 'Choose a map'
+        ),
+        if (sources != null)
+          for (final source
+              in sources.realms.where((source) => source.canCreate))
+            (value: source.id, identity: source, label: null),
+      ],
+    ];
+    final selectedTarget = owner ??
+        (sources?.personal.canCreate == true ? sources?.personal : null);
+    return PopScope(
+      canPop: !_busy,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 10,
+        children: [
+          _ItemPanelHeader(
+            title: existing == null ? 'Save place' : 'Edit place',
+            onClose: _busy ? null : widget.onClose,
+            subtitle: Text(
+              widget.place.isDroppedPin
+                  ? 'Dropped pin · ${widget.place.address}'
+                  : widget.place.address.isNotEmpty
+                      ? widget.place.address
+                      : widget.place.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: CLType.caption, color: palette.text2),
+            ),
+          ),
+          if (_loading) const _ItemSkeleton(),
+          if (sources != null) ...[
+            DropdownButtonFormField<String>(
+              initialValue: _owner ?? '',
+              isExpanded: true,
+              isDense: false,
+              itemHeight: null,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: palette.text,
+                  fontSize: CLType.title,
+                  fontWeight: FontWeight.w600),
+              decoration: _decoration(
+                  leading: selectedTarget == null
+                      ? const Icon(Icons.map_outlined, size: 18)
+                      : Center(
+                          widthFactor: 1,
+                          child: _SourceAvatar(selectedTarget, size: 31))),
+              items: [
+                for (final target in targets)
+                  DropdownMenuItem(
+                    value: target.value,
+                    enabled: target.identity != null,
+                    child: target.identity != null
+                        ? Row(spacing: 8, children: [
+                            _SourceAvatar(target.identity!),
+                            Expanded(
+                                child: _SourceName(target.identity!,
+                                    label: target.label)),
+                          ])
+                        : const Text('Choose a map'),
+                  ),
+              ],
+              selectedItemBuilder: (_) => [
+                for (final target in targets)
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Save to',
+                          style: TextStyle(
+                            fontSize: CLType.caption,
+                            color: palette.text2,
+                          )),
+                      if (target.identity case final identity?)
+                        _SourceName(identity, label: target.label)
+                      else
+                        const Text('Choose a map'),
+                    ],
+                  ),
+              ],
+              onChanged: _busy || existing != null
+                  ? null
+                  : (value) {
+                      setState(() {
+                        _owner = value == null || value.isEmpty ? null : value;
+                        _audience = _owner == null
+                            ? MapItemAudience.private
+                            : MapItemAudience.members;
+                      });
+                    },
+            ),
+            _field(
+                'Name',
+                TextField(
+                    controller: _name,
+                    style: const TextStyle(fontSize: CLType.title),
+                    enabled: !_busy,
+                    maxLength: 120,
+                    onChanged: (_) => setState(() {}),
+                    decoration: _decoration(hint: 'Name this place'))),
+            _field(
+                'Description',
+                TextField(
+                    controller: _description,
+                    enabled: !_busy,
+                    style: const TextStyle(fontSize: CLType.title),
+                    minLines: 2,
+                    maxLines: 5,
+                    maxLength: 1000,
+                    decoration: _decoration(hint: 'Add a note')),
+                optional: true),
+            _field(
+                'Icon',
+                GridView.count(
+                    crossAxisCount: 6,
+                    padding: EdgeInsets.zero,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    crossAxisSpacing: 5,
+                    mainAxisSpacing: 5,
+                    mainAxisExtent: 41,
+                    children: [
+                      for (final icon in _icons)
+                        Tooltip(
+                            message: icon.label,
+                            child: Semantics(
+                              selected: icon.key == _icon,
+                              button: true,
+                              child: Material(
+                                color: icon.key == _icon
+                                    ? palette.brandSoft
+                                    : palette.input,
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                    side: BorderSide(
+                                        color: icon.key == _icon
+                                            ? palette.brand
+                                            : palette.border)),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  onTap: _busy
+                                      ? null
+                                      : () => setState(() => _icon = icon.key),
+                                  child: MapItemArt(icon,
+                                      color: icon.key == _icon
+                                          ? palette.brand
+                                          : palette.text2),
+                                ),
+                              ),
+                            )),
+                    ])),
+            _field(
+                'Audience',
+                DropdownButtonFormField<MapItemAudience>(
+                  key: ValueKey(_owner),
+                  initialValue: _audience,
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodyMedium
+                      ?.copyWith(color: palette.text, fontSize: CLType.title),
+                  isExpanded: true,
+                  decoration: _decoration(
+                      prefix: _audience == MapItemAudience.private
+                          ? Icons.lock_outline
+                          : Icons.groups_outlined),
+                  items: [
+                    for (final audience in audiences)
+                      DropdownMenuItem(
+                          value: audience, child: Text(audience.label(realm)))
+                  ],
+                  onChanged: _busy
+                      ? null
+                      : (value) {
+                          if (value != null) setState(() => _audience = value);
+                        },
+                )),
+          ],
+          if (_error case final error?)
+            Text(error,
+                style:
+                    TextStyle(fontSize: CLType.caption, color: palette.text2)),
+          if (!_loading && sources == null)
+            CLBtn(
+                label: 'Try again',
+                variant: CLBtnVariant.outline,
+                onPressed: () => unawaited(_load())),
+          if (sources != null) ...[
+            CLBtn(
+                label: _busy
+                    ? 'Working…'
+                    : existing == null
+                        ? 'Save place'
+                        : 'Save changes',
+                iconL: Icons.bookmark,
+                onPressed: canSave ? () => unawaited(_save()) : null),
+            if (existing != null && _delete)
+              Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text('Delete this saved place?'),
+                    CLBtn(
+                        label: 'Cancel',
+                        variant: CLBtnVariant.outline,
+                        onPressed: _busy
+                            ? null
+                            : () => setState(() => _delete = false)),
+                    CLBtn(
+                        label: 'Delete',
+                        variant: CLBtnVariant.danger,
+                        onPressed:
+                            _busy ? null : () => unawaited(_deleteItem())),
+                  ])
+            else if (existing != null)
+              CLBtn(
+                  label: 'Delete place',
+                  variant: CLBtnVariant.ghost,
+                  onPressed:
+                      _busy ? null : () => setState(() => _delete = true)),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _field(String label, Widget child, {bool optional = false}) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 5,
+        children: [
+          Row(spacing: 6, children: [
+            Text(label,
+                style: const TextStyle(
+                  fontSize: CLType.label,
+                  fontWeight: FontWeight.w600,
+                )),
+            if (optional)
+              Text('Optional',
+                  style: TextStyle(
+                    fontSize: CLType.caption,
+                    color: cl(context).text2,
+                  )),
+          ]),
+          child,
+        ],
+      );
+
+  InputDecoration _decoration(
+      {String? hint, IconData? prefix, Widget? leading}) {
+    final palette = cl(context);
+    return InputDecoration(
+      hintText: hint,
+      counterText: '',
+      isDense: true,
+      filled: true,
+      fillColor: palette.input,
+      prefixIcon: leading ?? (prefix == null ? null : Icon(prefix, size: 18)),
+      contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
+      enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(9),
+          borderSide: BorderSide(color: palette.border)),
+    );
+  }
+}

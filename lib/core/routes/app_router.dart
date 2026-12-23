@@ -692,6 +692,23 @@ GoRouter buildAppRouter(
                         entryId: s.pathParameters['entryId']!))),
           ),
           GoRoute(
+            path: '/:mapHandle/map',
+            redirect: (c, s) => supportsMobileMapFeed &&
+                    appStore.state.userAuth.user.canAccessMobileMap
+                ? null
+                : '/newsfeed',
+            pageBuilder: (c, s) {
+              final handle = s.pathParameters['mapHandle']!;
+              return _clPage(
+                  s,
+                  Scaffold(
+                    resizeToAvoidBottomInset: false,
+                    body:
+                        MapFeedView(key: ValueKey(handle), scopeHandle: handle),
+                  ));
+            },
+          ),
+          GoRoute(
             path: '/user/:username',
             pageBuilder: (c, s) {
               final username = s.pathParameters['username']!;

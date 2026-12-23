@@ -2,12 +2,15 @@ import 'dart:async';
 
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/requests/map_directions_api.dart';
+import 'package:chatterloop_app/core/requests/map_items_api.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_camera.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_directions_controller.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_directions_view.dart';
+import 'package:chatterloop_app/views/map_feed/map_feed_items_widgets.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_mode_picker.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_pin_gesture.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_style.dart';
+import 'package:chatterloop_app/views/shell/map_feed_tab_bar.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -73,6 +76,31 @@ class _Api extends MapDirectionsApi {
     return reroute || mode == MapTransport.walk
         ? [_primary]
         : [_primary, _alternative];
+  }
+}
+
+class _ItemsApi extends MapItemsApi {
+  _ItemsApi(this.sourceCount) : super(client: Dio());
+
+  final int sourceCount;
+  Map<String, Object>? filter;
+
+  @override
+  Future<MapItemSources> sources(CancelToken cancel) async => (
+        personal: const MapItemSource(
+            'personal', 'My profile', 'me', null, false, true, false),
+        realms: [
+          for (var number = 1; number <= sourceCount; number++)
+            MapItemSource('realm-$number', 'Realm $number', 'realm-$number',
+                null, true, false, false),
+        ],
+      );
+
+  @override
+  Future<MapItemPage> list(
+      Map<String, Object> filter, int page, CancelToken cancel) async {
+    this.filter = filter;
+    return (items: const <MapItem>[], more: false);
   }
 }
 
@@ -441,6 +469,80 @@ void main() {
     expect(directions.avoid, contains(MapAvoid.ferries));
     expect(find.text('Route options'), findsOneWidget);
   });
+
+  for (final count in [2, 16]) {
+    testWidgets(
+        'Map Items source menu fits above the trigger with $count realms',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 740);
+      addTearDown(tester.view.reset);
+      final api = _ItemsApi(count);
+      final source = ValueNotifier<MapItemSource?>(null);
+      addTearDown(source.dispose);
+      await tester.pumpWidget(MaterialApp(
+        theme: buildCLTheme(Brightness.light),
+        home: Scaffold(
+          body: MapFeedTabBar(
+            bar: const SizedBox(height: MapFeedTabBar.barHeight),
+            content: Stack(
+              children: [
+                Positioned(
+                  bottom: MapFeedTabBar.barHeight,
+                  left: 12,
+                  right: 12,
+                  child: MapItemsPanel(
+                    api: api,
+                    handle: null,
+                    source: source,
+                    selectedId: null,
+                    onSelect: (_) {},
+                    onClose: () {},
+                    onAddPin: () {},
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final trigger = find.byTooltip('Change Map Items source');
+      final anchor = tester.getRect(trigger);
+      await tester.tap(trigger);
+      await tester.pumpAndSettle();
+
+      final firstOption = find.widgetWithText(MenuItemButton, 'Your Places');
+      expect(firstOption, findsOneWidget);
+      final menu = tester.getRect(find
+          .ancestor(of: firstOption, matching: find.byType(Material))
+          .first);
+      expect(menu.bottom, closeTo(anchor.top - 8, 1));
+      expect(menu.top, greaterThan(0));
+      expect(
+          find.descendant(of: firstOption, matching: find.byIcon(Icons.person)),
+          findsOneWidget);
+
+      final lastOption = find.ancestor(
+        of: find.textContaining('Realm $count', findRichText: true),
+        matching: find.byType(MenuItemButton),
+      );
+      expect(lastOption, findsOneWidget);
+      if (count > 2) {
+        expect(lastOption.hitTestable(), findsNothing);
+        await tester.dragFrom(menu.center, const Offset(0, -650));
+        await tester.pumpAndSettle();
+      } else {
+        expect(menu.bottom - tester.getRect(lastOption).bottom,
+            inInclusiveRange(0, 8));
+      }
+      await tester.tap(lastOption.hitTestable());
+      await tester.pumpAndSettle();
+      expect(api.filter, {'entity_id': 'realm-$count'});
+      expect(firstOption, findsNothing);
+    });
+  }
 
   test('route overview stays overhead and shifts into the uncovered area', () {
     const viewport = Size(390, 828);

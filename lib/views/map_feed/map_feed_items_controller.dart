@@ -1,0 +1,230 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:chatterloop_app/core/requests/map_items_api.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:maplibre_gl/maplibre_gl.dart';
+
+import 'map_feed_camera.dart';
+
+typedef ProjectedMapItem = ({MapItem item, Offset point});
+
+class MapFeedItemsController {
+  MapFeedItemsController(this.api, this.handle);
+
+  final MapItemsApi api;
+  final String? handle;
+  final projected = ValueNotifier<List<ProjectedMapItem>>([]);
+  final source = ValueNotifier<MapItemSource?>(null);
+  final unavailable = ValueNotifier(false);
+  List<MapItem> _items = [];
+  MapItem? selected;
+  Timer? _timer;
+  CancelToken? _cancel;
+  String? _boundsKey;
+  int _request = 0;
+  int _markerRevision = 0;
+  bool _disposed = false;
+  bool _projecting = false;
+  VoidCallback? _nextProjection;
+
+  void refresh(MapLibreMapController? map, VoidCallback onChanged,
+      {bool invalidate = false, Size? viewSize, double scale = 1}) {
+    if (invalidate) {
+      _cancel?.cancel();
+      _boundsKey = null;
+    }
+    _timer?.cancel();
+    if (map == null || _disposed) return;
+    _timer = Timer(const Duration(milliseconds: 320),
+        () => unawaited(_fetch(map, onChanged, viewSize, scale)));
+  }
+
+  Future<void> _fetch(MapLibreMapController map, VoidCallback onChanged,
+      Size? size, double scale) async {
+    final request = ++_request;
+    try {
+      final camera = map.cameraPosition;
+      if (camera == null) return;
+      final zoom = camera.zoom;
+      final bounds = await map.getVisibleRegion();
+      if (_disposed || request != _request) return;
+      final south = bounds.southwest;
+      final north = bounds.northeast;
+      final longitudeSpan = (north.longitude - south.longitude + 360) % 360;
+      double mercator(double latitude) =>
+          math.log(math.tan(math.pi / 4 + latitude * math.pi / 360)) *
+          180 /
+          math.pi;
+      final wide = longitudeSpan > .25 ||
+          mercator(north.latitude) - mercator(south.latitude) > .25;
+      final overview = zoom < 15 || wide;
+      if (overview && handle == null) {
+        _cancel?.cancel();
+        _boundsKey = null;
+        _replace([], onChanged);
+        return;
+      }
+      final key = overview
+          ? 'scope'
+          : [
+              south.latitude,
+              south.longitude,
+              north.latitude,
+              north.longitude,
+              camera.bearing,
+              camera.tilt
+            ].map((value) => value.toStringAsFixed(5)).join(',');
+      if (key == _boundsKey) return;
+      _cancel?.cancel();
+      _boundsKey = key;
+      final cancel = _cancel = CancelToken();
+      if (overview) _replace([], onChanged);
+      final footprint =
+          !overview && size != null && (camera.tilt != 0 || camera.bearing != 0)
+              ? await _groundFootprint(map, size, scale, bounds)
+              : null;
+      if (_disposed || cancel.isCancelled) return;
+      final result = await api.viewport(
+          bounds, wide ? math.min(zoom, 14.99) : zoom, handle, cancel,
+          footprint: footprint);
+      if (_disposed || cancel.isCancelled) return;
+      source.value = result.source;
+      unavailable.value = false;
+      _replace(result.items, onChanged);
+    } on DioException catch (error) {
+      if (!_disposed && request == _request && !CancelToken.isCancel(error)) {
+        _boundsKey = null;
+        unavailable.value = error.response?.statusCode == 404;
+        _replace([], onChanged);
+      }
+    } on PlatformException {
+      // The native map may be loading a new style.
+    } on MissingPluginException {
+      // The map may have detached.
+    }
+  }
+
+  Future<List<LatLng>?> _groundFootprint(MapLibreMapController map, Size size,
+      double scale, LatLngBounds bounds) async {
+    final width = size.width * scale;
+    final height = size.height * scale;
+    final List<LatLng> corners;
+    try {
+      corners = await Future.wait([
+        map.toLatLng(const math.Point(0.0, 0.0)),
+        map.toLatLng(math.Point(width, 0.0)),
+        map.toLatLng(math.Point(width, height)),
+        map.toLatLng(math.Point(0.0, height)),
+      ]);
+    } on PlatformException {
+      return null;
+    }
+    final west = bounds.southwest.longitude;
+    final east = bounds.northeast.longitude;
+    final distinct =
+        corners.map((point) => (point.longitude, point.latitude)).toSet();
+    final inside = corners.every((point) {
+      final longitude = point.longitude;
+      return point.latitude >= bounds.southwest.latitude &&
+          point.latitude <= bounds.northeast.latitude &&
+          (west <= east
+              ? longitude >= west && longitude <= east
+              : longitude >= west || longitude <= east);
+    });
+    return distinct.length == 4 && inside ? corners : null;
+  }
+
+  void _replace(List<MapItem> items, VoidCallback onChanged) {
+    if (_items.isEmpty && items.isEmpty) return;
+    _items = items;
+    _markerRevision++;
+    onChanged();
+  }
+
+  void remove(String id) {
+    _items = _items.where((item) => item.id != id).toList(growable: false);
+    _markerRevision++;
+  }
+
+  void reset() {
+    _timer?.cancel();
+    _cancel?.cancel();
+    _boundsKey = null;
+    _request++;
+    _markerRevision++;
+    _items = [];
+    selected = null;
+    projected.value = [];
+    source.value = null;
+    unavailable.value = false;
+  }
+
+  void project(
+      MapLibreMapController map, Size size, double scale, EdgeInsets insets) {
+    if (_disposed) return;
+    if (_projecting) {
+      _nextProjection = () => project(map, size, scale, insets);
+      return;
+    }
+    final visible = {
+      for (final item in _items) item.id: item,
+      if (selected case final item?) item.id: item,
+    }.values.toList(growable: false);
+    if (visible.isEmpty) {
+      if (projected.value.isNotEmpty) projected.value = [];
+      return;
+    }
+    unawaited(_project(map, visible, size, scale, insets));
+  }
+
+  Future<void> _project(MapLibreMapController map, List<MapItem> items,
+      Size size, double scale, EdgeInsets insets) async {
+    _projecting = true;
+    final revision = _markerRevision;
+    final camera = map.cameraPosition;
+    try {
+      final points = await map.toScreenLocationBatch(
+          items.map((item) => item.place.point).toList(growable: false));
+      if (_disposed ||
+          revision != _markerRevision ||
+          points.length != items.length) {
+        return;
+      }
+      final visible = <ProjectedMapItem>[];
+      for (var i = 0; i < items.length; i++) {
+        final raw = Offset(points[i].x / scale, points[i].y / scale);
+        final item = items[i];
+        final point = camera == null
+            ? raw
+            : mapFeedAnchorOffset(raw, item.place.point, camera, size, insets);
+        if (point != null &&
+            point.isFinite &&
+            (Offset.zero & size).contains(point)) {
+          visible.add((item: item, point: point));
+        }
+      }
+      projected.value = visible;
+    } on PlatformException {
+      // Wait for the next camera event if the map is changing style.
+    } on MissingPluginException {
+      // The native view may detach during projection.
+    } finally {
+      _projecting = false;
+      final next = _nextProjection;
+      _nextProjection = null;
+      if (!_disposed) next?.call();
+    }
+  }
+
+  void dispose() {
+    _disposed = true;
+    _timer?.cancel();
+    _cancel?.cancel();
+    projected.dispose();
+    source.dispose();
+    unavailable.dispose();
+  }
+}

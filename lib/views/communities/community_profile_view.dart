@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter/material.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
+import 'package:chatterloop_app/core/configs/mobile_map_feed.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/requests/community_api.dart';
@@ -332,6 +333,18 @@ class _CommunityProfileViewState extends State<CommunityProfileView>
                                       color: p.text2,
                                       height: 1.45)),
                               const SizedBox(height: 8),
+                              if (community.isMember &&
+                                  supportsMobileMapFeed &&
+                                  appStore.state.userAuth.user
+                                      .canAccessMobileMap) ...[
+                                CLBtn(
+                                    label: 'Open map',
+                                    iconL: Icons.map_outlined,
+                                    variant: CLBtnVariant.outline,
+                                    onPressed: () => context.push(
+                                        '/${Uri.encodeComponent(community.slug ?? community.realmId)}/map')),
+                                const SizedBox(height: 8),
+                              ],
                               CommunitySectionTabs(
                                   labels: const ['Posts', 'Members'],
                                   selected: _section,

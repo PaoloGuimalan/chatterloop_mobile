@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'map_feed_directions_controller.dart';
+import 'map_feed_menu.dart';
 import 'map_feed_mode_picker.dart';
 
 const _casualModes = [
@@ -40,6 +41,14 @@ class MapFeedDirectionsView extends StatefulWidget {
     required this.onStart,
     required this.onEnableLocation,
     required this.onLayout,
+    this.itemsPanel,
+    this.itemDetails,
+    this.onSavePlace,
+    this.itemIcon,
+    this.savingPlace = false,
+    this.editingItem = false,
+    this.onBack,
+    this.onCloseItems,
   });
 
   final MapFeedDirectionsController directions;
@@ -49,6 +58,14 @@ class MapFeedDirectionsView extends StatefulWidget {
   final VoidCallback onStart;
   final VoidCallback onEnableLocation;
   final ValueChanged<MapFeedPanelLayout> onLayout;
+  final Widget? itemsPanel;
+  final Widget? itemDetails;
+  final Widget? itemIcon;
+  final bool savingPlace;
+  final VoidCallback? onSavePlace;
+  final VoidCallback? onBack;
+  final VoidCallback? onCloseItems;
+  final bool editingItem;
 
   static double landscapeWidth(double availableWidth) => availableWidth <= 0
       ? 0
@@ -129,20 +146,31 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
                   limits.maxWidth - left - right)
               : math.max(0.0, limits.maxWidth - left - right);
           final tabInset = widget.tabProgress * MapFeedTabBar.barHeight;
-          final bottomInset = tabInset + safe.bottom * widget.tabProgress;
+          final tabBottomInset = tabInset + safe.bottom * widget.tabProgress;
+          final formKeyboard = widget.itemsPanel == null
+              ? 0.0
+              : MediaQuery.viewInsetsOf(context).bottom;
+          final bottomInset = math.max(tabBottomInset, formKeyboard);
           final docked = widget.tabProgress < .01;
           final available = limits.maxHeight - top - 52 - bottomInset;
           final panelHeight = math.max(
               0.0,
               math.min(
-                  available, landscape ? available : limits.maxHeight * .56));
+                  available,
+                  landscape
+                      ? available
+                      : limits.maxHeight * (widget.savingPlace ? .81 : .56)));
           final searchHeight = math.max(0.0,
               limits.maxHeight - top - 60 - (keyboard > 0 ? 0 : safe.bottom));
           _measure(landscape);
           return PopScope(
-            canPop: !direction.searching,
+            canPop: !direction.searching && widget.itemsPanel == null,
             onPopInvokedWithResult: (didPop, _) {
-              if (!didPop && direction.searching) _closeSearch();
+              if (!didPop && direction.searching) {
+                _closeSearch();
+              } else if (!didPop && widget.itemsPanel != null) {
+                widget.onCloseItems?.call();
+              }
             },
             child: Stack(
               children: [
@@ -173,7 +201,8 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
                     width: width,
                     child: _instruction(context),
                   ),
-                if (direction.showPanel)
+                if (!direction.searching &&
+                    (widget.itemsPanel != null || direction.showPanel))
                   Positioned(
                     bottom: bottomInset + (landscape && !docked ? 8 : 0),
                     left: landscape ? left : 0,
@@ -190,11 +219,16 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
                           constraints: BoxConstraints(maxHeight: panelHeight),
                           child: _surface(
                             context,
-                            radius: landscape && !docked
+                            radius: landscape
                                 ? const BorderRadius.all(Radius.circular(14))
                                 : const BorderRadius.vertical(
                                     top: Radius.circular(18)),
                             child: SingleChildScrollView(
+                              key: ValueKey(widget.savingPlace
+                                  ? 'save-place'
+                                  : widget.itemsPanel == null
+                                      ? 'directions'
+                                      : 'items-list'),
                               primary: false,
                               padding: EdgeInsets.fromLTRB(
                                 landscape ? 12 : left,
@@ -202,7 +236,8 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
                                 landscape ? 12 : right,
                                 10 + safe.bottom * (1 - widget.tabProgress),
                               ),
-                              child: _panel(context, landscape),
+                              child: widget.itemsPanel ??
+                                  _panel(context, landscape),
                             ),
                           ),
                         ),
@@ -231,11 +266,23 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
 
   Widget _header(BuildContext context, bool landscape) {
     final place = _directions.destination;
-    final searchLabel = place?.isDroppedPin == true ? null : place?.name;
+    final searchLabel =
+        place?.isDroppedPin == true || widget.itemDetails != null
+            ? null
+            : place?.name;
     final palette = cl(context);
     return Row(
       spacing: 8,
       children: [
+        if (widget.onBack != null)
+          _surface(context,
+              child: IconButton(
+                tooltip: 'Back',
+                onPressed: widget.onBack,
+                constraints:
+                    const BoxConstraints.tightFor(width: 44, height: 44),
+                icon: const Icon(Icons.arrow_back, size: 19),
+              )),
         MapFeedModePicker(mode: widget.mode, onChanged: widget.onModeChanged),
         Expanded(
           child: _surface(
@@ -471,16 +518,16 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
     return MenuAnchor(
       crossAxisUnconstrained: false,
       reservedPadding: const EdgeInsets.all(12),
-      style: _menuStyle(context, palette),
+      style: mapFeedMenuStyle(palette, width: _menuWidth(context)),
       menuChildren: [
-        _menuTitle(context, driving ? 'Vehicle' : 'You are on a'),
+        mapFeedMenuLabel(context, driving ? 'Vehicle' : 'You are on a'),
         for (final mode in driving ? _vehicles : _casualModes)
           MenuItemButton(
             leadingIcon: Icon(_transportIcon(mode), size: 19),
             trailingIcon: mode == selected
                 ? Icon(Icons.check_circle, size: 17, color: palette.brand)
                 : null,
-            style: _menuItemStyle(palette, mode == selected),
+            style: mapFeedMenuItemStyle(palette, mode == selected),
             onPressed: () => _directions.setTransport(mode),
             child: Text(mode.label),
           ),
@@ -513,9 +560,9 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
       useRootOverlay: true,
       crossAxisUnconstrained: false,
       reservedPadding: const EdgeInsets.all(12),
-      style: _menuStyle(context, palette),
+      style: mapFeedMenuStyle(palette, width: _menuWidth(context)),
       menuChildren: [
-        _menuTitle(context, 'Route options'),
+        mapFeedMenuLabel(context, 'Route options'),
         for (final option in MapAvoid.values
             .where((option) => option.appliesTo(_directions.transport)))
           ListenableBuilder(
@@ -527,7 +574,7 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
                 trailingIcon: active
                     ? Icon(Icons.check_circle, size: 17, color: palette.brand)
                     : null,
-                style: _menuItemStyle(palette, active),
+                style: mapFeedMenuItemStyle(palette, active),
                 onPressed: () => _directions.toggleAvoid(option),
                 child: Text(option.label),
               );
@@ -582,39 +629,6 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
     controller.open(position: Offset(left - origin.dx, top));
   }
 
-  MenuStyle _menuStyle(BuildContext context, CLPalette palette) => MenuStyle(
-        backgroundColor: WidgetStatePropertyAll(palette.surface),
-        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-        padding: const WidgetStatePropertyAll(EdgeInsets.all(4)),
-        fixedSize:
-            WidgetStatePropertyAll(Size(_menuWidth(context), double.infinity)),
-        shape: WidgetStatePropertyAll(RoundedRectangleBorder(
-          side: BorderSide(color: palette.border),
-          borderRadius: BorderRadius.circular(14),
-        )),
-      );
-
-  ButtonStyle _menuItemStyle(CLPalette palette, bool selected) =>
-      MenuItemButton.styleFrom(
-        backgroundColor: selected ? palette.brandSoft : null,
-        foregroundColor: selected ? palette.brand : palette.text,
-        minimumSize: const Size(0, 38),
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        textStyle:
-            const TextStyle(fontFamily: 'Inter', fontSize: CLType.bodySm),
-      );
-
-  Widget _menuTitle(BuildContext context, String title) => Padding(
-        padding: const EdgeInsets.fromLTRB(9, 4, 9, 3),
-        child: Text(title,
-            style: TextStyle(
-                fontSize: CLType.caption,
-                fontWeight: FontWeight.w700,
-                color: cl(context).text2)),
-      );
-
   Widget _panel(BuildContext context, bool landscape) {
     final direction = _directions;
     final palette = cl(context);
@@ -628,7 +642,21 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 8,
         children: [
-          Row(children: [
+          Row(spacing: 8, children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                  color: palette.brandSoft,
+                  borderRadius: BorderRadius.circular(9)),
+              child: SizedBox.square(
+                  dimension: 38,
+                  child: widget.itemIcon ??
+                      Icon(
+                          destination.isDroppedPin
+                              ? Icons.push_pin
+                              : Icons.flag,
+                          color: palette.brand,
+                          size: 20)),
+            ),
             Expanded(
                 child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -657,19 +685,32 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
           ]),
           if (direction.resumeAvailable && !direction.hasPosition)
             const Text('Enable location to resume this trip.'),
-          CLBtn(
-            label: !direction.resumeAvailable
-                ? 'Directions'
-                : direction.hasPosition
-                    ? 'Resume trip'
-                    : 'Enable location',
-            iconL: Icons.directions,
-            onPressed: !direction.resumeAvailable
-                ? direction.requestDirections
-                : direction.hasPosition
-                    ? widget.onStart
-                    : widget.onEnableLocation,
-          ),
+          if (widget.itemDetails != null) widget.itemDetails!,
+          Row(spacing: 8, children: [
+            Expanded(
+                child: CLBtn(
+              label: !direction.resumeAvailable
+                  ? 'Directions'
+                  : direction.hasPosition
+                      ? 'Resume trip'
+                      : 'Enable location',
+              iconL: Icons.directions,
+              onPressed: !direction.resumeAvailable
+                  ? direction.requestDirections
+                  : direction.hasPosition
+                      ? widget.onStart
+                      : widget.onEnableLocation,
+            )),
+            if (!direction.resumeAvailable && widget.onSavePlace != null)
+              Expanded(
+                  child: CLBtn(
+                label: widget.editingItem ? 'Edit place' : 'Save place',
+                iconL:
+                    widget.editingItem ? Icons.bookmark : Icons.bookmark_border,
+                variant: CLBtnVariant.soft,
+                onPressed: widget.onSavePlace,
+              )),
+          ]),
         ],
       );
     }
