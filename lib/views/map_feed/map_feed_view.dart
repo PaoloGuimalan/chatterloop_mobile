@@ -259,8 +259,17 @@ class _MapFeedViewState extends State<MapFeedView>
     final position = _position;
     final foreground = _mapVisible &&
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    final wasArrived = _directions.arrived;
     _directions.updatePosition(position, foreground: foreground);
-    if (foreground && position != null) _playNavigationCue(position);
+    if (foreground && position != null) {
+      if (!wasArrived && _directions.arrived) {
+        unawaited(_navigationAudio?.playGuidance(
+          'You’ve arrived at your destination.',
+        ));
+      } else {
+        _playNavigationCue(position);
+      }
+    }
     if (_focusMode == _FocusMode.autoFocus &&
         _autoFocusReady &&
         _mapPointers.isEmpty &&

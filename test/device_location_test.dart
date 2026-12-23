@@ -1212,6 +1212,16 @@ void main() {
       await fix(120.98882);
       expect(navigationAudio.prompts, hasLength(1));
 
+      await fix(120.9895);
+      await fix(finish.longitude);
+      expect(directions.arrived, isTrue);
+      expect(navigationAudio.prompts, [
+        endsWith('Turn right onto Fifth Avenue.'),
+        'You’ve arrived at your destination.',
+      ]);
+      await fix(finish.longitude + .00001);
+      expect(navigationAudio.prompts, hasLength(2));
+
       await tester.pumpWidget(const SizedBox.shrink());
     },
         () => MockClient((_) async =>
