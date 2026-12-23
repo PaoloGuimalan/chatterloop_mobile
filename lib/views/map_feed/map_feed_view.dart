@@ -58,7 +58,7 @@ class _MapFeedViewState extends State<MapFeedView>
   static const _display = MethodChannel('chatterloop/map_display');
   static const _initialCamera = CameraPosition(
     target: LatLng(14.5995, 120.9842),
-    zoom: 16,
+    zoom: 17,
   );
 
   final _styles = <_StyleVariant, String>{};
@@ -852,7 +852,9 @@ class _MapFeedViewState extends State<MapFeedView>
           ? EdgeInsets.zero
           : position != null && _following
               ? mapFeedFollowInsets(
-                      showProfile: _showProfile, showSpeed: _showSpeed) +
+                      showProfile: _showProfile,
+                      showSpeed: _showSpeed,
+                      floatingPin: _is3D) +
                   _followControlsInsets
               : _autoFocusPaused && position != null
                   ? _cameraInsets ?? EdgeInsets.zero
@@ -1168,7 +1170,10 @@ class _MapFeedViewState extends State<MapFeedView>
     final map = _map;
     if (!mounted || map == null || style != _style) return;
     try {
-      if (_is3D) await _syncBuildingVisibility();
+      if (_is3D) {
+        await map.setLayerVisibility(mapFeedLocationSource, false);
+        await _syncBuildingVisibility();
+      }
       if (mounted && _map == map && style == _style) {
         setState(() => _styleReady = true);
         if (_directions.destination != null) {
@@ -1199,6 +1204,8 @@ class _MapFeedViewState extends State<MapFeedView>
     try {
       if (enable) {
         // Show buildings before tilting up and hide them once back overhead.
+        await map.setLayerVisibility(mapFeedLocationSource, false);
+        if (!mounted) return;
         setState(() => _is3D = true);
         await _syncBuildingVisibility();
         if (!mounted) return;
@@ -1222,6 +1229,8 @@ class _MapFeedViewState extends State<MapFeedView>
       if (enable) {
         _show3DGestureHint();
       } else {
+        await map.setLayerVisibility(mapFeedLocationSource, true);
+        if (!mounted) return;
         setState(() => _is3D = false);
         await _syncBuildingVisibility();
       }
@@ -1472,6 +1481,8 @@ class _MapFeedViewState extends State<MapFeedView>
                     speedKmh: _locationSpeed(position),
                     showProfile: showCards && _showProfile,
                     showSpeed: showCards && _showSpeed,
+                    showFloatingPin: showCards && _is3D,
+                    following: _following,
                   );
                 },
               ),

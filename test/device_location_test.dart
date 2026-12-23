@@ -275,6 +275,10 @@ void main() {
         const EdgeInsets.only(left: 112, top: 44));
     expect(mapFeedFollowInsets(showProfile: true, showSpeed: true),
         const EdgeInsets.only(right: 78, bottom: 66));
+    expect(
+        mapFeedFollowInsets(
+            showProfile: true, showSpeed: true, floatingPin: true),
+        const EdgeInsets.only(top: 46, right: 78, bottom: 66));
   });
 
   testWidgets('map tab bar starts visible and slides over a fixed viewport',
@@ -418,8 +422,9 @@ void main() {
       await tester.tap(find.text('2D'));
       await tester.pumpAndSettle();
       expect(find.text('3D'), findsOneWidget);
-      final visibility =
-          mapCalls.where((call) => call.method == 'layer#setVisibility');
+      final visibility = mapCalls.where((call) =>
+          call.method == 'layer#setVisibility' &&
+          call.arguments['layerId'] == mapFeedBuildingsLayer);
       expect(visibility.single.arguments, {
         'layerId': mapFeedBuildingsLayer,
         'visible': true,
@@ -665,6 +670,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
       final mapFinder = find.byType(MapLibreMap);
+      expect(tester.widget<MapLibreMap>(mapFinder).initialCameraPosition.zoom, 17);
       tester.widget<MapLibreMap>(mapFinder).onStyleLoadedCallback!();
       await tester.pumpAndSettle();
       expect(find.byTooltip('Auto Focus. Tap for Free Roam.'), findsOneWidget);
@@ -1036,12 +1042,14 @@ void main() {
       await fix(120.9883);
       expect(calls.where((call) => call.method.startsWith('camera#')), isEmpty);
 
-      Iterable<(String, bool)> buildingVisibility() => calls
+      Iterable<(String, bool)> layerVisibility() => calls
           .where((call) => call.method == 'layer#setVisibility')
           .map((call) => (
                 call.arguments['layerId'] as String,
                 call.arguments['visible'] as bool,
               ));
+      Iterable<(String, bool)> buildingVisibility() =>
+          layerVisibility().where((change) => change.$1 != mapFeedLocationSource);
       const showTransparent = [
         (mapFeedBuildingsLayer, false),
         (mapFeedTransparentBuildingsLayer, true),
@@ -1083,10 +1091,17 @@ void main() {
       await tester.tap(find.text('3D'));
       await tester.pumpAndSettle();
       expect(buildingVisibility(), [(mapFeedTransparentBuildingsLayer, false)]);
+      expect(layerVisibility(), contains((mapFeedLocationSource, true)));
+      final floatingPin = find.byKey(const ValueKey('floating-location-pin'));
+      expect(floatingPin, findsNothing);
       calls.clear();
       await tester.tap(find.text('2D'));
       await tester.pumpAndSettle();
       expect(buildingVisibility(), [(mapFeedTransparentBuildingsLayer, true)]);
+      expect(layerVisibility(), contains((mapFeedLocationSource, false)));
+      expect(floatingPin, findsOneWidget);
+      expect(tester.getBottomLeft(floatingPin) + const Offset(14, 0),
+          tester.getTopLeft(mapFinder) + locationProjection);
 
       calls.clear();
       final destination = directions.destination!.point;
@@ -1233,7 +1248,7 @@ void main() {
     const start = Offset(196, 300);
     final point = ValueNotifier<Offset?>(const Offset(420, 300));
     addTearDown(point.dispose);
-    Future<void> pumpMap({bool showProfile = true}) =>
+    Future<void> pumpMap({bool showProfile = true, bool floatingPin = false}) =>
         tester.pumpWidget(MaterialApp(
           theme: buildCLTheme(Brightness.light),
           home: Center(
@@ -1247,6 +1262,7 @@ void main() {
                 speedKmh: 46,
                 showProfile: showProfile,
                 showSpeed: true,
+                showFloatingPin: floatingPin,
               ),
             ),
           ),
@@ -1284,6 +1300,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.element(profile), same(profileElement));
 
+    point.value = start;
+    await pumpMap(floatingPin: true);
+    await tester.pumpAndSettle();
+    final pin = tester.getRect(find.byKey(const ValueKey('floating-location-pin')));
+    final pinHead = pin.topLeft + const Offset(14, 13);
+    final profile3d = tester.getRect(profileCard);
+    final speed3d = tester.getRect(find.byKey(const ValueKey('location-speed')));
+    expect(profile3d.top - pinHead.dy, 14);
+    expect(pinHead.dy - speed3d.bottom, 14);
+    expect(profile3d.left - pinHead.dx, 24);
+    expect(pinHead.dx - speed3d.right, 24);
+    expect(tester.element(profile), same(profileElement));
+
+    await pumpMap();
     point.value = const Offset(410, 300);
     await tester.pump();
     expect(find.text('Maya Santos'), findsNothing);

@@ -7,22 +7,33 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 const _markerBounds = Rect.fromLTRB(-10, -10, 10, 10);
+const _floatingPinHeight = 36.0;
+const _floatingPinSize = Size(28, _floatingPinHeight);
+const _pinHeadY = 13.0;
+const _pinHeadLift = _floatingPinHeight - _pinHeadY;
+const _floatingCardSpacing = 8.0;
 const _profileBounds = Rect.fromLTWH(16, 14, 184, 106);
 const _speedBounds = Rect.fromLTWH(-122, -54, 106, 40);
 
 EdgeInsets mapFeedFollowInsets({
   required bool showProfile,
   required bool showSpeed,
+  bool floatingPin = false,
 }) {
+  final spacing = floatingPin ? _floatingCardSpacing : 0.0;
   var bounds = _markerBounds;
-  if (showProfile) bounds = bounds.expandToInclude(_profileBounds);
-  if (showSpeed) bounds = bounds.expandToInclude(_speedBounds);
+  if (showProfile) {
+    bounds = bounds.expandToInclude(_profileBounds.translate(spacing, 0));
+  }
+  if (showSpeed) {
+    bounds = bounds.expandToInclude(_speedBounds.translate(-spacing, 0));
+  }
   // Camera padding moves the marker by half the difference between each
   // pair of opposing insets. Offset it by the center of the callout group.
   final center = bounds.center;
   return EdgeInsets.fromLTRB(
     math.max(0, -2 * center.dx),
-    math.max(0, -2 * center.dy),
+    math.max(0, -2 * center.dy) + (floatingPin ? 2 * _pinHeadLift : 0),
     math.max(0, 2 * center.dx),
     math.max(0, 2 * center.dy),
   );
@@ -58,6 +69,8 @@ class MapFeedLocationOverlays extends StatefulWidget {
     required this.speedKmh,
     required this.showProfile,
     required this.showSpeed,
+    this.showFloatingPin = false,
+    this.following = false,
   });
 
   final ValueListenable<Offset?> point;
@@ -65,6 +78,8 @@ class MapFeedLocationOverlays extends StatefulWidget {
   final double? speedKmh;
   final bool showProfile;
   final bool showSpeed;
+  final bool showFloatingPin;
+  final bool following;
 
   @override
   State<MapFeedLocationOverlays> createState() =>
@@ -96,13 +111,18 @@ class _MapFeedLocationOverlaysState extends State<MapFeedLocationOverlays> {
       child: IgnorePointer(
         child: LayoutBuilder(builder: (context, constraints) {
           final viewport = Offset.zero & constraints.biggest;
+          final pin = widget.showFloatingPin;
+          final spacing = pin ? _floatingCardSpacing : 0.0;
           return ValueListenableBuilder<Offset?>(
             valueListenable: widget.point,
             child: _speed(context),
             builder: (context, point, speedCard) {
-              // These offsets are relative to the native map's projected point.
-              // The viewport clips the cards as they pan past its edges.
-              final profile = _profileBounds.shift(point ?? Offset.zero);
+              // The diagonal offsets share the center of the visible marker.
+              final anchor = point == null || !pin
+                  ? point
+                  : point - const Offset(0, _pinHeadLift);
+              final offset = anchor ?? Offset.zero;
+              final profile = _profileBounds.shift(offset + Offset(spacing, 0));
               if (widget.showProfile &&
                   point != null &&
                   viewport.overlaps(profile)) {
@@ -111,12 +131,29 @@ class _MapFeedLocationOverlaysState extends State<MapFeedLocationOverlays> {
                 );
               }
               return Stack(clipBehavior: Clip.none, children: [
+                if (widget.showFloatingPin &&
+                    point != null &&
+                    viewport.contains(point))
+                  Positioned(
+                    left: point.dx - _floatingPinSize.width / 2,
+                    top: point.dy - _floatingPinSize.height,
+                    child: CustomPaint(
+                      key: const ValueKey('floating-location-pin'),
+                      size: _floatingPinSize,
+                      painter: _FloatingLocationPin(
+                        body: palette.surface,
+                        dot: widget.following
+                            ? const Color(0xff20bd7c)
+                            : const Color(0xffe69500),
+                      ),
+                    ),
+                  ),
                 if (_profileCard != null)
                   _callout(
                     context,
                     palette,
                     viewport,
-                    point,
+                    anchor,
                     profile,
                     visible: widget.showProfile,
                     profile: true,
@@ -127,8 +164,8 @@ class _MapFeedLocationOverlaysState extends State<MapFeedLocationOverlays> {
                     context,
                     palette,
                     viewport,
-                    point,
-                    _speedBounds.shift(point ?? Offset.zero),
+                    anchor,
+                    _speedBounds.shift(offset - Offset(spacing, 0)),
                     visible: widget.showSpeed,
                     profile: false,
                     child: speedCard,
@@ -166,11 +203,12 @@ class _MapFeedLocationOverlaysState extends State<MapFeedLocationOverlays> {
                         profile ? bounds : null,
                         profile ? null : bounds,
                         palette.surface,
-                        palette.surface3),
+                        palette.surface3,
+                        tipDistance: widget.showFloatingPin ? 20 : 10),
                   ),
                 ),
               Positioned.fromRect(
-                key: profile ? const ValueKey('location-profile') : null,
+                key: ValueKey(profile ? 'location-profile' : 'location-speed'),
                 rect: bounds,
                 child:
                     Offstage(offstage: !viewport.overlaps(bounds), child: card),
@@ -278,15 +316,48 @@ Widget _card(CLPalette palette, Widget child) => Material(
       child: child,
     );
 
+class _FloatingLocationPin extends CustomPainter {
+  const _FloatingLocationPin({
+    required this.body,
+    required this.dot,
+  });
+
+  final Color body;
+  final Color dot;
+
+  static final _shape = Path()
+    ..moveTo(14, 0)
+    ..cubicTo(6.8, 0, 1, 5.8, 1, 13)
+    ..cubicTo(1, 20.5, 6.5, 26.5, 12.5, 35.2)
+    ..quadraticBezierTo(14, 36.8, 15.5, 35.2)
+    ..cubicTo(21.5, 26.5, 27, 20.5, 27, 13)
+    ..cubicTo(27, 5.8, 21.2, 0, 14, 0)
+    ..close();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawShadow(_shape, Colors.black54, 4, false);
+    canvas.drawPath(_shape, Paint()..color = body);
+    canvas.drawCircle(Offset(size.width / 2, _pinHeadY), 8,
+        Paint()..color = dot);
+  }
+
+  @override
+  bool shouldRepaint(_FloatingLocationPin oldDelegate) =>
+      body != oldDelegate.body || dot != oldDelegate.dot;
+}
+
 class _LocationPointers extends CustomPainter {
   const _LocationPointers(
-      this.marker, this.profile, this.speed, this.surface, this.cover);
+      this.marker, this.profile, this.speed, this.surface, this.cover,
+      {required this.tipDistance});
 
   final Offset marker;
   final Rect? profile;
   final Rect? speed;
   final Color surface;
   final Color cover;
+  final double tipDistance;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -304,11 +375,11 @@ class _LocationPointers extends CustomPainter {
         (marker.dy >= card.top && marker.dy <= card.bottom)) {
       return;
     }
-    final edge = marker.dy < card.top ? card.top + 1 : card.bottom - 1;
-    final base = Offset(marker.dx.clamp(card.left + 14, card.right - 14), edge);
+    final y = marker.dy < card.top ? card.top + 1 : card.bottom - 1;
+    final base = Offset(marker.dx.clamp(card.left + 14, card.right - 14), y);
     final direction = base - marker;
-    if (direction.distance <= 10) return;
-    final tip = marker + direction * (10 / direction.distance);
+    if (direction.distance <= tipDistance) return;
+    final tip = marker + direction * (tipDistance / direction.distance);
     final path = Path()
       ..moveTo(base.dx - 8, base.dy)
       ..lineTo(tip.dx, tip.dy)
@@ -323,7 +394,8 @@ class _LocationPointers extends CustomPainter {
       profile != oldDelegate.profile ||
       speed != oldDelegate.speed ||
       surface != oldDelegate.surface ||
-      cover != oldDelegate.cover;
+      cover != oldDelegate.cover ||
+      tipDistance != oldDelegate.tipDistance;
 }
 
 class _SpeedGauge extends CustomPainter {
