@@ -156,8 +156,13 @@ Future<String> loadMapFeedStyle(
   final afterRoutes = buildingsIndex + routeLayers.length;
   final markerIndex =
       lastStreetLabel >= afterRoutes ? lastStreetLabel + 1 : afterRoutes;
+  final earlierExtrusions = layers
+      .take(markerIndex)
+      .where((layer) => layer['type'] == 'fill-extrusion')
+      .toList();
+  layers.removeWhere(earlierExtrusions.contains);
   final buildingPaint = buildings['paint'];
-  layers.insertAll(markerIndex, [
+  layers.insertAll(markerIndex - earlierExtrusions.length, [
     {
       'id': mapFeedLocationSource,
       'source': mapFeedLocationSource,
@@ -170,6 +175,7 @@ Future<String> loadMapFeedStyle(
         'circle-opacity': 0.9,
       },
     },
+    ...earlierExtrusions,
     buildings,
     {
       ...buildings,

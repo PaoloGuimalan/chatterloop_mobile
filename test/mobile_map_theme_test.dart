@@ -59,6 +59,7 @@ const _themeData = {
         'paint': {'fill-extrusion-color': '#445b74'},
       },
       {'id': mapFeedLocationSource, 'type': 'circle'},
+      {'id': 'Custom towers', 'type': 'fill-extrusion'},
       {
         'id': 'highway-shield',
         'type': 'symbol',
@@ -163,18 +164,24 @@ void main() {
         );
     final cycle = setting('Day and Night cycle');
     final transparency = setting('Building transparency');
+    final locationMarker = setting('3D location marker');
     expect(tester.getBottomLeft(cycle).dy,
         lessThan(tester.getTopLeft(transparency).dy));
-    expect(tester.getBottomLeft(transparency).dy,
+    expect(tester.getBottomLeft(locationMarker).dy,
         lessThan(tester.getTopLeft(find.text('Default')).dy));
     expect(tester.widget<SwitchListTile>(transparency).value, isTrue);
     expect(tester.widget<SwitchListTile>(cycle).value, isFalse);
+    expect(tester.widget<SwitchListTile>(locationMarker).value, isFalse);
     await tester.tap(find.text('Day and Night cycle'));
     await tester.pumpAndSettle();
     expect(tester.widget<SwitchListTile>(cycle).value, isTrue);
     await tester.tap(find.text('Building transparency'));
     await tester.pumpAndSettle();
     expect(tester.widget<SwitchListTile>(transparency).value, isFalse);
+    await tester.tap(locationMarker);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(locationMarker).value, isTrue);
+    await tester.ensureVisible(find.byTooltip('Download Test theme'));
     await tester.tap(find.byTooltip('Download Test theme'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Download Test theme'), findsNothing);
@@ -190,6 +197,7 @@ void main() {
     expect(restored.mode, ThemeMode.dark);
     expect(restored.mapDayNightCycle, isTrue);
     expect(restored.mapBuildingTransparency, isFalse);
+    expect(restored.mapLocationMarker3D, isTrue);
     await tester.tap(find.text('Default'));
     await tester.pumpAndSettle();
     await restored.load();
@@ -234,6 +242,7 @@ void main() {
               mapFeedRouteSelectedLayer,
               'Road labels',
               mapFeedLocationSource,
+              if (style == dark) 'Custom towers',
               mapFeedBuildingsLayer,
               mapFeedTransparentBuildingsLayer,
               'City labels',

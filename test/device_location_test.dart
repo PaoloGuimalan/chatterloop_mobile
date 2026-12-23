@@ -1091,17 +1091,39 @@ void main() {
       await tester.tap(find.text('3D'));
       await tester.pumpAndSettle();
       expect(buildingVisibility(), [(mapFeedTransparentBuildingsLayer, false)]);
-      expect(layerVisibility(), contains((mapFeedLocationSource, true)));
       final floatingPin = find.byKey(const ValueKey('floating-location-pin'));
       expect(floatingPin, findsNothing);
       calls.clear();
       await tester.tap(find.text('2D'));
       await tester.pumpAndSettle();
       expect(buildingVisibility(), [(mapFeedTransparentBuildingsLayer, true)]);
+      expect(layerVisibility(), isNot(contains((mapFeedLocationSource, false))));
+      expect(floatingPin, findsNothing);
+
+      calls.clear();
+      await theme.setMapLocationMarker3D(true);
+      await tester.pumpAndSettle();
       expect(layerVisibility(), contains((mapFeedLocationSource, false)));
       expect(floatingPin, findsOneWidget);
       expect(tester.getBottomLeft(floatingPin) + const Offset(14, 0),
           tester.getTopLeft(mapFinder) + locationProjection);
+      expect(tester.widget<MapLibreMap>(mapFinder).styleString, same(style));
+
+      calls.clear();
+      await theme.setMapLocationMarker3D(false);
+      await tester.pumpAndSettle();
+      expect(layerVisibility(), contains((mapFeedLocationSource, true)));
+      expect(floatingPin, findsNothing);
+
+      await theme.setMapLocationMarker3D(true);
+      await tester.pumpAndSettle();
+      calls.clear();
+      await tester.tap(find.text('3D'));
+      await tester.pumpAndSettle();
+      expect(layerVisibility(), contains((mapFeedLocationSource, true)));
+      expect(floatingPin, findsNothing);
+      await tester.tap(find.text('2D'));
+      await tester.pumpAndSettle();
 
       calls.clear();
       final destination = directions.destination!.point;

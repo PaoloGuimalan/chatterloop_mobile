@@ -104,6 +104,7 @@ class _MapFeedViewState extends State<MapFeedView>
   String? _style;
   Timer? _clockTimer;
   bool _dayNightCycle = false;
+  bool _locationMarker3D = false;
   ThemeController? _themePreferences;
   String? _visibleBuildingsLayer;
   Future<void>? _buildingLayerUpdate;
@@ -115,6 +116,7 @@ class _MapFeedViewState extends State<MapFeedView>
   bool _styleReady = false;
   bool _styleFailed = false;
   bool _is3D = false;
+  bool get _showFloatingLocationPin => _is3D && _locationMarker3D;
   bool _changingDimension = false;
   bool _hasShown3DGestureHint = false;
   late final MapFeedDirectionsController _directions;
@@ -854,7 +856,7 @@ class _MapFeedViewState extends State<MapFeedView>
               ? mapFeedFollowInsets(
                       showProfile: _showProfile,
                       showSpeed: _showSpeed,
-                      floatingPin: _is3D) +
+                      floatingPin: _showFloatingLocationPin) +
                   _followControlsInsets
               : _autoFocusPaused && position != null
                   ? _cameraInsets ?? EdgeInsets.zero
@@ -1075,6 +1077,14 @@ class _MapFeedViewState extends State<MapFeedView>
     final preferences = ThemeScope.maybeOf(context);
     _themePreferences = preferences;
     _dayNightCycle = preferences?.mapDayNightCycle ?? false;
+    final locationMarker3D = preferences?.mapLocationMarker3D ?? false;
+    if (_locationMarker3D != locationMarker3D) {
+      _locationMarker3D = locationMarker3D;
+      final map = _map;
+      if (_styleReady && map != null && _is3D) {
+        unawaited(_applyLocationMarkerPreference(map));
+      }
+    }
     if (_styleReady && _is3D) unawaited(_syncBuildingVisibility());
     final brightness = mapFeedBrightness(Theme.of(context).brightness, now,
         source: _dayNightCycle
@@ -1166,12 +1176,25 @@ class _MapFeedViewState extends State<MapFeedView>
     }
   }
 
+  Future<void> _applyLocationMarkerPreference(MapLibreMapController map) async {
+    try {
+      await map.setLayerVisibility(
+          mapFeedLocationSource, !_showFloatingLocationPin);
+      if (mounted && _map == map) await _updatePosition();
+    } on PlatformException {
+      // The next style load applies the current marker preference.
+    } on MissingPluginException {
+      // The map can detach while the preference is being applied.
+    }
+  }
+
   Future<void> _onStyleLoaded(String style) async {
     final map = _map;
     if (!mounted || map == null || style != _style) return;
     try {
       if (_is3D) {
-        await map.setLayerVisibility(mapFeedLocationSource, false);
+        await map.setLayerVisibility(
+            mapFeedLocationSource, !_showFloatingLocationPin);
         await _syncBuildingVisibility();
       }
       if (mounted && _map == map && style == _style) {
@@ -1204,9 +1227,11 @@ class _MapFeedViewState extends State<MapFeedView>
     try {
       if (enable) {
         // Show buildings before tilting up and hide them once back overhead.
-        await map.setLayerVisibility(mapFeedLocationSource, false);
-        if (!mounted) return;
         setState(() => _is3D = true);
+        if (_locationMarker3D) {
+          await map.setLayerVisibility(mapFeedLocationSource, false);
+          if (!mounted) return;
+        }
         await _syncBuildingVisibility();
         if (!mounted) return;
       }
@@ -1229,9 +1254,11 @@ class _MapFeedViewState extends State<MapFeedView>
       if (enable) {
         _show3DGestureHint();
       } else {
-        await map.setLayerVisibility(mapFeedLocationSource, true);
-        if (!mounted) return;
         setState(() => _is3D = false);
+        if (_locationMarker3D) {
+          await map.setLayerVisibility(mapFeedLocationSource, true);
+          if (!mounted) return;
+        }
         await _syncBuildingVisibility();
       }
     } on PlatformException {
@@ -1481,7 +1508,7 @@ class _MapFeedViewState extends State<MapFeedView>
                     speedKmh: _locationSpeed(position),
                     showProfile: showCards && _showProfile,
                     showSpeed: showCards && _showSpeed,
-                    showFloatingPin: showCards && _is3D,
+                    showFloatingPin: showCards && _showFloatingLocationPin,
                   );
                 },
               ),
