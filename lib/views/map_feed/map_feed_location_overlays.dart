@@ -70,7 +70,6 @@ class MapFeedLocationOverlays extends StatefulWidget {
     required this.showProfile,
     required this.showSpeed,
     this.showFloatingPin = false,
-    this.following = false,
   });
 
   final ValueListenable<Offset?> point;
@@ -79,7 +78,6 @@ class MapFeedLocationOverlays extends StatefulWidget {
   final bool showProfile;
   final bool showSpeed;
   final bool showFloatingPin;
-  final bool following;
 
   @override
   State<MapFeedLocationOverlays> createState() =>
@@ -140,12 +138,7 @@ class _MapFeedLocationOverlaysState extends State<MapFeedLocationOverlays> {
                     child: CustomPaint(
                       key: const ValueKey('floating-location-pin'),
                       size: _floatingPinSize,
-                      painter: _FloatingLocationPin(
-                        body: palette.surface,
-                        dot: widget.following
-                            ? const Color(0xff20bd7c)
-                            : const Color(0xffe69500),
-                      ),
+                      painter: const _FloatingLocationPin(),
                     ),
                   ),
                 if (_profileCard != null)
@@ -317,13 +310,7 @@ Widget _card(CLPalette palette, Widget child) => Material(
     );
 
 class _FloatingLocationPin extends CustomPainter {
-  const _FloatingLocationPin({
-    required this.body,
-    required this.dot,
-  });
-
-  final Color body;
-  final Color dot;
+  const _FloatingLocationPin();
 
   static final _shape = Path()
     ..moveTo(14, 0)
@@ -337,14 +324,13 @@ class _FloatingLocationPin extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.drawShadow(_shape, Colors.black54, 4, false);
-    canvas.drawPath(_shape, Paint()..color = body);
-    canvas.drawCircle(Offset(size.width / 2, _pinHeadY), 8,
-        Paint()..color = dot);
+    canvas.drawPath(_shape, Paint()..color = const Color(0xff20bd7c));
+    canvas.drawCircle(
+        Offset(size.width / 2, _pinHeadY), 8, Paint()..color = Colors.white);
   }
 
   @override
-  bool shouldRepaint(_FloatingLocationPin oldDelegate) =>
-      body != oldDelegate.body || dot != oldDelegate.dot;
+  bool shouldRepaint(_FloatingLocationPin oldDelegate) => false;
 }
 
 class _LocationPointers extends CustomPainter {

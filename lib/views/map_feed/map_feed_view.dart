@@ -1482,7 +1482,6 @@ class _MapFeedViewState extends State<MapFeedView>
                     showProfile: showCards && _showProfile,
                     showSpeed: showCards && _showSpeed,
                     showFloatingPin: showCards && _is3D,
-                    following: _following,
                   );
                 },
               ),
