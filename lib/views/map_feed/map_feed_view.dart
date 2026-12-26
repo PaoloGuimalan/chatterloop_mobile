@@ -28,6 +28,8 @@ import 'map_feed_directions_view.dart';
 import 'map_feed_location_overlays.dart';
 import 'map_feed_items_controller.dart';
 import 'map_feed_items_widgets.dart';
+import 'map_feed_place_pins.dart';
+import 'map_place_icon.dart';
 import 'map_feed_mode_picker.dart';
 import 'map_feed_pin_gesture.dart';
 import 'map_feed_road_snap.dart';
@@ -459,7 +461,8 @@ class _MapFeedViewState extends State<MapFeedView>
     final size = _routeViewport;
     if (map == null || size == null || !_styleReady) return;
     _items.project(
-        map, size, _mapScreenScale, _cameraInsets ?? EdgeInsets.zero);
+        map, size, _mapScreenScale, _cameraInsets ?? EdgeInsets.zero,
+        focusedPlace: _destination);
   }
 
   void _closeItems() {
@@ -1674,12 +1677,25 @@ class _MapFeedViewState extends State<MapFeedView>
               ),
             ),
           if (_styleReady)
+            Positioned.fill(child: MapPlacePins(
+              controller: _items, viewportInsets: viewportInsets,
+              rightControls: rightControls, focused: item == null ? destination : null,
+              onTap: (place, edge) {
+                if (_directions.guiding || edge) {
+                  _inspectMapPoint(place.point, viewportInsets, minZoom: 16);
+                } else {
+                  _directions.selectPlace(place);
+                }
+              },
+            )),
+          if (_styleReady)
             Positioned.fill(
                 child: MapItemPins(
                     controller: _items,
                     viewportInsets: viewportInsets,
                     rightControls: rightControls,
                     destinationId: item == null ? destination?.itemId : null,
+                    focusedPlaceId: destination?.placeId,
                     onTap: (pin, edge) {
                       if (_directions.guiding || (edge && pin.id == item?.id)) {
                         _inspectMapPoint(pin.place.point, viewportInsets,
@@ -1690,6 +1706,7 @@ class _MapFeedViewState extends State<MapFeedView>
                     })),
           if (_styleReady &&
               destination != null &&
+              destination.placeId == null &&
               item == null &&
               !_directionsLayout.searching)
             Positioned.fill(
@@ -1727,7 +1744,7 @@ class _MapFeedViewState extends State<MapFeedView>
               child: MapFeedEdgeMarkers(
                 viewportInsets: viewportInsets,
                 rightControls: rightControls,
-                destination: item == null ? destination : null,
+                destination: item == null && destination?.placeId == null ? destination : null,
                 destinationIcon: destinationArt,
                 destinationPoint: _destinationOnScreen,
                 onDestinationTap: destination == null
@@ -1902,9 +1919,8 @@ class _MapFeedViewState extends State<MapFeedView>
                       },
                 onCloseItems: showItemPanel ? _closeItems : null,
                 savingPlace: _savingPlace,
-                itemIcon: item == null
-                    ? null
-                    : MapItemArt(item.icon, color: palette.brand),
+                itemIcon: item != null ? MapItemArt(item.icon, color: palette.brand) :
+                    destination?.placeId != null ? const MapPlaceIcon() : null,
                 onSavePlace: item == null || item.canEdit
                     ? () {
                         setState(() {
@@ -1914,9 +1930,7 @@ class _MapFeedViewState extends State<MapFeedView>
                       }
                     : null,
                 editingItem: item != null,
-                itemDetails: item == null
-                    ? null
-                    : MapItemDetails(
+                itemDetails: item == null ? null : MapItemDetails(
                         item: item,
                         onSource: item.source.isRealm &&
                                 item.source.handle != widget.scopeHandle

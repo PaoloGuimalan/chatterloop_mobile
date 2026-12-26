@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
+import 'package:chatterloop_app/core/requests/profile_api.dart';
 import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -70,6 +71,7 @@ class MapFeedLocationOverlays extends StatefulWidget {
     required this.showProfile,
     required this.showSpeed,
     this.showFloatingPin = false,
+    this.profileApi,
   });
 
   final ValueListenable<Offset?> point;
@@ -78,6 +80,7 @@ class MapFeedLocationOverlays extends StatefulWidget {
   final bool showProfile;
   final bool showSpeed;
   final bool showFloatingPin;
+  final ProfileApi? profileApi;
 
   @override
   State<MapFeedLocationOverlays> createState() =>
@@ -92,11 +95,10 @@ class _MapFeedLocationOverlaysState extends State<MapFeedLocationOverlays> {
     super.didUpdateWidget(oldWidget);
     final before = oldWidget.user;
     final after = widget.user;
-    if (before.id != after.id ||
-        before.personalEntityId != after.personalEntityId ||
-        before.personalDisplayName != after.personalDisplayName ||
-        before.username != after.username ||
-        before.profile != after.profile ||
+    if (before.entityId != after.entityId ||
+        before.activeDisplayName != after.activeDisplayName ||
+        before.activeUsername != after.activeUsername ||
+        before.activeAvatarSrc != after.activeAvatarSrc ||
         before.coverphoto != after.coverphoto) {
       _profileCard = null;
     }
@@ -125,7 +127,9 @@ class _MapFeedLocationOverlaysState extends State<MapFeedLocationOverlays> {
                   point != null &&
                   viewport.overlaps(profile)) {
                 _profileCard ??= RepaintBoundary(
-                  child: _LocationProfileCard(user: widget.user),
+                  child: _LocationProfileCard(
+                    key: ValueKey(widget.user.entityId), user: widget.user, profileApi: widget.profileApi,
+                  ),
                 );
               }
               return Stack(clipBehavior: Clip.none, children: [
@@ -239,15 +243,39 @@ class _MapFeedLocationOverlaysState extends State<MapFeedLocationOverlays> {
   }
 }
 
-class _LocationProfileCard extends StatelessWidget {
-  const _LocationProfileCard({required this.user});
+class _LocationProfileCard extends StatefulWidget {
+  const _LocationProfileCard({super.key, required this.user, this.profileApi});
 
   final UserAccount user;
+  final ProfileApi? profileApi;
+
+  @override
+  State<_LocationProfileCard> createState() => _LocationProfileCardState();
+}
+
+class _LocationProfileCardState extends State<_LocationProfileCard> {
+  String? _realmCover;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.user.isActingAsEntity) _loadRealmCover();
+  }
+
+  Future<void> _loadRealmCover() async {
+    final profile = await (widget.profileApi ?? ProfileApi()).getRealmProfileRequest(widget.user.activeUsername);
+    if (mounted && profile?.entityId == widget.user.entityId) {
+      setState(() => _realmCover = profile?.coverPhoto);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final user = widget.user;
     final palette = cl(context);
-    final cover = user.coverphoto;
+    final cover = user.isActingAsEntity ? _realmCover : user.coverphoto;
+    final name = user.isActingAsEntity ? user.activeEntity?.name : user.personalDisplayName;
+    final displayName = name?.isNotEmpty == true ? name! : user.activeUsername;
     return _card(
         palette,
         Stack(children: [
@@ -258,7 +286,7 @@ class _LocationProfileCard extends StatelessWidget {
               height: 58,
               child: ColoredBox(
                 color: palette.surface3,
-                child: cover != null && cover.isNotEmpty && cover != 'none'
+                child: cover != null && cover.isNotEmpty && cover != 'none' && cover != 'N/A'
                     ? CLNetworkImage(
                         src: cover, height: 58, placeholderHeight: 58)
                     : null,
@@ -272,10 +300,10 @@ class _LocationProfileCard extends StatelessWidget {
                 child: Padding(
                     padding: const EdgeInsets.all(2),
                     child: CLAvatar(
-                      id: user.id,
-                      entityId: user.personalEntityId ?? user.id,
-                      name: user.personalDisplayName,
-                      src: user.profile == 'none' ? null : user.profile,
+                      id: user.activeAvatarSeed,
+                      entityId: user.entityId,
+                      name: displayName,
+                      src: user.activeAvatarSrc == 'N/A' ? null : user.activeAvatarSrc,
                       size: 37,
                     )),
               )),
@@ -286,12 +314,12 @@ class _LocationProfileCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(user.personalDisplayName,
+                  Text(displayName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                           fontSize: 13, fontWeight: FontWeight.w700)),
-                  Text('@${user.username} (You)',
+                  Text('${user.activeHandle} (You)',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 11, color: palette.text2)),

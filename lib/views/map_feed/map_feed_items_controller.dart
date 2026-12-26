@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:chatterloop_app/core/requests/map_items_api.dart';
+import 'package:chatterloop_app/core/requests/map_directions_api.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -10,6 +11,7 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 import 'map_feed_camera.dart';
 
 typedef ProjectedMapItem = ({MapItem item, Offset point});
+typedef ProjectedMapPlace = ({MapPlace place, Offset point});
 
 class MapFeedItemsController {
   MapFeedItemsController(this.api, this.handle);
@@ -17,9 +19,11 @@ class MapFeedItemsController {
   final MapItemsApi api;
   final String? handle;
   final projected = ValueNotifier<List<ProjectedMapItem>>([]);
+  final projectedPlaces = ValueNotifier<List<ProjectedMapPlace>>([]);
   final source = ValueNotifier<MapItemSource?>(null);
   final unavailable = ValueNotifier(false);
   List<MapItem> _items = [];
+  List<MapPlace> _places = [];
   MapItem? _selected;
   MapItem? get selected => _selected;
   set selected(MapItem? item) {
@@ -83,12 +87,12 @@ class MapFeedItemsController {
       if (_disposed || cancel.isCancelled) return;
       source.value = result.source;
       unavailable.value = false;
-      _replace(result.items, onChanged);
+      _replace(result.items, result.places, onChanged);
     } on DioException catch (error) {
       if (!_disposed && request == _request && !CancelToken.isCancel(error)) {
         _boundsKey = null;
         unavailable.value = error.response?.statusCode == 404;
-        _replace([], onChanged);
+        _replace([], [], onChanged);
       }
     } on PlatformException {
       // The native map may be loading a new style.
@@ -127,9 +131,12 @@ class MapFeedItemsController {
     return distinct.length == 4 && inside ? corners : null;
   }
 
-  void _replace(List<MapItem> items, VoidCallback onChanged) {
-    if (_items.isEmpty && items.isEmpty) return;
+  void _replace(
+      List<MapItem> items, List<MapPlace> places, VoidCallback onChanged) {
+    if (_items.isEmpty && items.isEmpty && _places.isEmpty && places.isEmpty)
+      return;
     _items = items;
+    _places = places;
     _markerRevision++;
     onChanged();
   }
@@ -174,41 +181,68 @@ class MapFeedItemsController {
     _invalidateViewport();
     _markerRevision++;
     _items = [];
+    _places = [];
     selected = null;
     projected.value = [];
+    projectedPlaces.value = [];
     source.value = null;
     unavailable.value = false;
   }
 
   void project(
-      MapLibreMapController map, Size size, double scale, EdgeInsets insets) {
+      MapLibreMapController map, Size size, double scale, EdgeInsets insets,
+      {MapPlace? focusedPlace}) {
     if (_disposed) return;
     if (_projecting) {
-      _nextProjection = () => project(map, size, scale, insets);
+      _nextProjection =
+          () => project(map, size, scale, insets, focusedPlace: focusedPlace);
       return;
     }
     final visible = {
       for (final item in _items) item.id: item,
       if (selected case final item?) item.id: item,
     }.values.toList(growable: false);
-    if (visible.isEmpty) {
+    final bookmarked = {
+      for (final item in visible)
+        if (item.place.placeId != null) item.place.placeId
+    };
+    final places = <String, MapPlace>{
+      for (final place in _places)
+        if (place.placeId != null && !bookmarked.contains(place.placeId))
+          place.placeId!: place,
+      if (focusedPlace != null &&
+          focusedPlace.placeId != null &&
+          !bookmarked.contains(focusedPlace.placeId))
+        focusedPlace.placeId!: focusedPlace,
+    }.values.toList(growable: false);
+    if (visible.isEmpty && places.isEmpty) {
       if (projected.value.isNotEmpty) projected.value = [];
+      if (projectedPlaces.value.isNotEmpty) projectedPlaces.value = [];
       return;
     }
-    unawaited(_project(map, visible, size, scale, insets));
+    unawaited(_project(
+        map, visible, places, focusedPlace?.placeId, size, scale, insets));
   }
 
-  Future<void> _project(MapLibreMapController map, List<MapItem> items,
-      Size size, double scale, EdgeInsets insets) async {
+  Future<void> _project(
+      MapLibreMapController map,
+      List<MapItem> items,
+      List<MapPlace> places,
+      String? focusedKey,
+      Size size,
+      double scale,
+      EdgeInsets insets) async {
     _projecting = true;
     final revision = _markerRevision;
     final camera = map.cameraPosition;
     try {
-      final points = await map.toScreenLocationBatch(
-          items.map((item) => item.place.point).toList(growable: false));
+      final points = await map.toScreenLocationBatch([
+        for (final item in items) item.place.point,
+        for (final place in places) place.point,
+      ]);
       if (_disposed ||
           revision != _markerRevision ||
-          points.length != items.length) {
+          points.length != items.length + places.length) {
         return;
       }
       final visible = <ProjectedMapItem>[];
@@ -222,11 +256,28 @@ class MapFeedItemsController {
             point.isFinite &&
             ((Offset.zero & size).contains(point) ||
                 item.id == selected?.id ||
+                (focusedKey != null && item.place.placeId == focusedKey) ||
                 item.alwaysShowsAtEdge)) {
           visible.add((item: item, point: point));
         }
       }
       projected.value = visible;
+      final visiblePlaces = <ProjectedMapPlace>[];
+      for (var index = 0; index < places.length; index++) {
+        final place = places[index];
+        final screen = points[items.length + index];
+        final raw = Offset(screen.x / scale, screen.y / scale);
+        final point = camera == null
+            ? raw
+            : mapFeedAnchorOffset(raw, place.point, camera, size, insets);
+        if (point != null &&
+            point.isFinite &&
+            ((Offset.zero & size).contains(point) ||
+                place.placeId == focusedKey)) {
+          visiblePlaces.add((place: place, point: point));
+        }
+      }
+      projectedPlaces.value = visiblePlaces;
     } on PlatformException {
       // Wait for the next camera event if the map is changing style.
     } on MissingPluginException {
@@ -244,6 +295,7 @@ class MapFeedItemsController {
     _timer?.cancel();
     _cancel?.cancel();
     projected.dispose();
+    projectedPlaces.dispose();
     source.dispose();
     unavailable.dispose();
   }

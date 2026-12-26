@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
+import 'package:chatterloop_app/core/requests/profile_api.dart';
 import 'package:chatterloop_app/core/requests/map_directions_api.dart';
 import 'package:chatterloop_app/core/requests/map_items_api.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_camera.dart';
@@ -9,11 +10,15 @@ import 'package:chatterloop_app/views/map_feed/map_feed_directions_controller.da
 import 'package:chatterloop_app/views/map_feed/map_feed_directions_view.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_items_controller.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_items_widgets.dart';
+import 'package:chatterloop_app/views/map_feed/map_feed_location_overlays.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_mode_picker.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_pin_gesture.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_style.dart';
 import 'package:chatterloop_app/views/map_feed/map_palm_tree_icon.dart';
+import 'package:chatterloop_app/views/map_feed/map_place_icon.dart';
 import 'package:chatterloop_app/views/shell/map_feed_tab_bar.dart';
+import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
+import 'package:chatterloop_app/models/user_models/realm_model.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +27,14 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _origin = LatLng(14.48, 121.04);
+
+class _MapRealmProfileResponse extends ProfileApi {
+  @override
+  Future<RealmProfile?> getRealmProfileRequest(String handle, {bool forManage = false}) async =>
+      handle == 'ridersjournal' ? RealmProfile.fromJson({
+        'entity': 'page-entity', 'cover_photo': 'https://example.test/page-cover.png',
+      }) : null;
+}
 const _destination =
     MapPlace('Alabang', 'Muntinlupa, Metro Manila', LatLng(14.44, 121.04));
 const _primary = MapRoute(
@@ -290,6 +303,57 @@ void main() {
     expect(directions.searching, isFalse);
   });
 
+  testWidgets('search marks Places from the shared table and keeps provider pins',
+      (tester) async {
+    final api = _Api();
+    final directions = MapFeedDirectionsController(api);
+    addTearDown(directions.dispose);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildCLTheme(Brightness.light),
+      home: Scaffold(
+          body: MapFeedDirectionsView(
+        directions: directions,
+        mode: MapFeedMode.casual,
+        tabProgress: 0,
+        onModeChanged: (_) {},
+        onStart: () {},
+        onEnableLocation: () {},
+        onLayout: (_) {},
+      )),
+    ));
+    const verified = MapPlace('Shared verified', '', _origin,
+        placeId: 'verified', isVerified: true);
+    const unverified =
+        MapPlace('Shared unverified', '', _origin, placeId: 'unverified');
+    const provider =
+        MapPlace('Provider result', '', _origin, placeToken: 'candidate');
+
+    directions.openSearch();
+    directions.typeQuery('Shared', submit: true);
+    api.searches.single.result.complete([provider, verified, unverified]);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Suggested places'), findsOneWidget);
+    expect(find.text('More places'), findsOneWidget);
+    expect(tester.getTopLeft(find.text(unverified.name)).dy,
+        lessThan(tester.getTopLeft(find.text('More places')).dy));
+    expect(tester.getTopLeft(find.text('More places')).dy,
+        lessThan(tester.getTopLeft(find.text(provider.name)).dy));
+    Finder inResult(String name, Finder child) => find.descendant(
+          of: find.widgetWithText(InkWell, name),
+          matching: child,
+        );
+    for (final place in [verified, unverified]) {
+      expect(inResult(place.name, find.byType(MapPlaceIcon)), findsOneWidget);
+      final badge = tester.widget<MapPlaceBadge>(
+          inResult(place.name, find.byType(MapPlaceBadge)));
+      expect(badge.verified, place.isVerified);
+    }
+    expect(
+        inResult(provider.name, find.byIcon(Icons.location_on)), findsOneWidget);
+    expect(inResult(provider.name, find.byType(MapPlaceBadge)), findsNothing);
+  });
+
   testWidgets(
       'reroutes only after three reliable fixes off the path for five seconds',
       (tester) async {
@@ -460,6 +524,37 @@ void main() {
     final image = tester.widget<Image>(art);
     expect(image.color, color);
     expect(image.colorBlendMode, BlendMode.srcIn);
+  });
+
+  testWidgets('the location profile switches all identity fields to the active page', (tester) async {
+    final realm = _MapRealmProfileResponse();
+    final location = ValueNotifier<Offset?>(const Offset(200, 200));
+    addTearDown(location.dispose);
+    UserAccount user([ActiveEntity? active]) => UserAccount.fromNodeJwt({
+      '_id': 'account', 'userID': 'personal',
+      'fullname': {'firstName': 'Personal', 'lastName': 'Account'},
+      'profile': 'https://example.test/personal-photo.png',
+      'coverphoto': 'https://example.test/personal-cover.png',
+    }, personalEntityId: 'personal-entity', activeEntity: active);
+    Widget preview(UserAccount identity) => MaterialApp(
+      theme: buildCLTheme(Brightness.light),
+      home: Scaffold(body: MapFeedLocationOverlays(point: location, user: identity,
+          speedKmh: null, showProfile: true, showSpeed: false, profileApi: realm)),
+    );
+
+    await tester.pumpWidget(preview(user()));
+    await tester.pumpAndSettle();
+    expect(find.text('Personal Account'), findsOneWidget);
+    expect(find.text('@personal (You)'), findsOneWidget);
+    await tester.pumpWidget(preview(user(const ActiveEntity(id: 'page-entity', type: 'realm',
+        realmType: 'page', name: 'Riders Journal', slug: 'ridersjournal', profile: 'https://example.test/page-photo.png'))));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Riders Journal'), findsOneWidget);
+    expect(find.text('@ridersjournal (You)'), findsOneWidget);
+    expect(find.text('@personal (You)'), findsNothing);
+    expect(tester.widget<CLAvatar>(find.byType(CLAvatar)).src, 'https://example.test/page-photo.png');
+    expect(tester.widget<CLNetworkImage>(find.byType(CLNetworkImage)).src, 'https://example.test/page-cover.png');
   });
 
   testWidgets('map pins distinguish realm types from shared personal pins',

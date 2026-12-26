@@ -33,7 +33,12 @@ enum MapAvoid {
 
 class MapPlace {
   const MapPlace(this.name, this.address, this.point,
-      {this.isDroppedPin = false, this.itemId, this.itemIcon});
+      {this.isDroppedPin = false,
+      this.itemId,
+      this.itemIcon,
+      this.placeId,
+      this.placeToken,
+      this.isVerified = false});
 
   factory MapPlace.droppedPin(LatLng point) => MapPlace(
         'Dropped pin',
@@ -49,6 +54,11 @@ class MapPlace {
             _coordinate(json['longitude'], 180)),
         isDroppedPin: json['is_dropped_pin'] == true,
         itemId: json['item_id'] as String?,
+        placeId: json['place_id'] as String?,
+        placeToken: json['place_token'] as String?,
+        isVerified: json['is_verified'] == true ||
+            (json['place'] is Map &&
+                (json['place'] as Map)['is_verified'] == true),
         itemIcon: json['item_icon'] is Map<String, dynamic>
             ? MapItemIcon.fromJson(json['item_icon'] as Map<String, dynamic>)
             : null,
@@ -60,6 +70,9 @@ class MapPlace {
   final bool isDroppedPin;
   final String? itemId;
   final MapItemIcon? itemIcon;
+  final String? placeId;
+  final String? placeToken;
+  final bool isVerified;
 
   Map<String, Object> toJson() => {
         'name': name,
@@ -69,6 +82,8 @@ class MapPlace {
         if (isDroppedPin) 'is_dropped_pin': true,
         if (itemId != null) 'item_id': itemId!,
         if (itemIcon != null) 'item_icon': itemIcon!.toJson(),
+        if (placeId != null) 'place_id': placeId!,
+        if (isVerified) 'is_verified': true,
       };
 }
 

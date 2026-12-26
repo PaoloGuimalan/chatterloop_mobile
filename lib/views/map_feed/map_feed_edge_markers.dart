@@ -40,6 +40,8 @@ class MapFeedEdgeMarkers extends StatelessWidget {
     final destination = this.destination;
     final onDestinationTap = this.onDestinationTap;
     final onLocationTap = this.onLocationTap;
+    final name = user.isActingAsEntity
+        ? (user.activeEntity?.name ?? user.activeUsername) : user.personalDisplayName;
     final avatar = Material(
       color: cl(context).surface,
       elevation: 3,
@@ -48,9 +50,9 @@ class MapFeedEdgeMarkers extends StatelessWidget {
         padding: const EdgeInsets.all(3),
         child: CLAvatar(
           id: user.activeAvatarSeed,
-          name: user.activeDisplayName,
-          src: user.activeAvatarSrc,
-          kind: user.activeDisplayName.isEmpty ? 'anonymous' : null,
+          name: name,
+          src: user.activeAvatarSrc == 'N/A' ? null : user.activeAvatarSrc,
+          kind: name.isEmpty ? 'anonymous' : null,
           size: 32,
         ),
       ),

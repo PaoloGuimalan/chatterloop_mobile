@@ -128,7 +128,7 @@ class _EditableMapItems extends MapItemsApi {
       LatLngBounds bounds, double zoom, String? handle, CancelToken cancel,
       {List<LatLng>? footprint}) async {
     if (delayViewport) return viewportReply.future;
-    return (items: [if (item case final value?) value], source: source);
+    return (items: [if (item case final value?) value], places: const <MapPlace>[], source: source);
   }
 
   @override
@@ -259,7 +259,7 @@ void main() {
       expect(newPin, findsNothing);
       expect(editor, findsNothing);
       api.viewportReply
-          .complete((items: <MapItem>[], source: _EditableMapItems.source));
+          .complete((items: <MapItem>[], places: const <MapPlace>[], source: _EditableMapItems.source));
       await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox.shrink());
     },

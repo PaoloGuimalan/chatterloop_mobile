@@ -101,12 +101,12 @@ class MapItem {
       canEdit && !source.isRealm && priority == MapItemPriority.main;
 
   MapPlace get destination => MapPlace(place.name, place.address, place.point,
-      itemId: id, itemIcon: icon);
+      itemId: id, itemIcon: icon, placeId: place.placeId, isVerified: place.isVerified);
 }
 
 typedef MapItemPage = ({List<MapItem> items, bool more});
 typedef MapItemSources = ({MapItemSource personal, List<MapItemSource> realms});
-typedef MapItemsViewport = ({List<MapItem> items, MapItemSource? source});
+typedef MapItemsViewport = ({List<MapItem> items, List<MapPlace> places, MapItemSource? source});
 
 class MapItemsApi {
   MapItemsApi({Dio? client}) : _client = client ?? ApiClient.userService.dio;
@@ -171,6 +171,9 @@ class MapItemsApi {
     final source = json['source'] as Json?;
     return (
       items: _readItems(json['items']),
+      places: [
+        for (final place in (json['places'] as List? ?? const []).cast<Json>()) MapPlace.fromJson(place),
+      ],
       source: source == null ? null : MapItemSource.fromJson(source),
     );
   }
@@ -201,8 +204,11 @@ class MapItemsApi {
             ...fields,
             'id': requestId,
             if (owner != null) 'entity_id': owner,
-            'latitude': place.point.latitude,
-            'longitude': place.point.longitude,
+            if (place.placeId != null) 'place_id': place.placeId,
+            if (place.placeToken != null && place.placeId == null) 'place_token': place.placeToken,
+            if (place.placeId == null && place.placeToken == null) ...{
+              'latitude': place.point.latitude, 'longitude': place.point.longitude,
+            },
           })
         : await _client.patch<Json>('$_root/items/${existing.id}/',
             options: _options, data: fields);

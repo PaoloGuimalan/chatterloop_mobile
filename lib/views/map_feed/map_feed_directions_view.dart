@@ -10,6 +10,7 @@ import 'package:flutter/scheduler.dart';
 import 'map_feed_directions_controller.dart';
 import 'map_feed_menu.dart';
 import 'map_feed_mode_picker.dart';
+import 'map_place_icon.dart';
 
 const _casualModes = [
   MapTransport.walk,
@@ -395,6 +396,12 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
     final palette = cl(context);
     final direction = _directions;
     final loading = direction.searchLoading;
+    final suggested = direction.places.where((place) => place.placeId != null);
+    final other = direction.places.where((place) => place.placeId == null);
+    final groups = {
+      'Suggested places': suggested,
+      suggested.isNotEmpty ? 'More places' : 'Places': other,
+    };
     return _surface(
       context,
       radius: const BorderRadius.all(Radius.circular(14)),
@@ -403,28 +410,10 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
         shrinkWrap: true,
         padding: const EdgeInsets.all(8),
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
-            child: Row(
-              spacing: 8,
-              children: [
-                if (loading)
-                  const SizedBox.square(
-                    dimension: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                Expanded(
-                  child: Text(loading ? 'Searching places…' : 'Places',
-                      style: TextStyle(
-                          color: palette.text2,
-                          fontSize: CLType.caption,
-                          fontWeight: FontWeight.w700)),
-                ),
-              ],
-            ),
-          ),
-          if (loading)
+          if (loading) ...[
+            _searchHeading(context, 'Searching places…', loading: true),
             for (var row = 0; row < 3; row++) _searchSkeleton(context),
+          ],
           if (!loading && direction.places.isEmpty)
             Padding(
               padding: const EdgeInsets.all(8),
@@ -437,50 +426,96 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
               onPressed: () => direction.typeQuery(_query.text, submit: true),
               child: const Text('Retry'),
             ),
-          for (final place in direction.places)
-            InkWell(
-              onTap: () => _selectPlace(place),
-              borderRadius: BorderRadius.circular(8),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-                child: Row(
-                  spacing: 9,
-                  children: [
-                    Container(
-                      width: 32,
-                      height: 32,
+          for (final group in groups.entries)
+            if (group.value.isNotEmpty) ...[
+              _searchHeading(context, group.key),
+              for (final place in group.value) _searchResult(context, place),
+            ],
+        ],
+      ),
+    );
+  }
+
+  Widget _searchHeading(BuildContext context, String label,
+      {bool loading = false}) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
+      child: Row(spacing: 8, children: [
+        if (loading)
+          const SizedBox.square(
+            dimension: 14,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        Expanded(
+          child: Semantics(
+            header: true,
+            child: Text(label,
+                style: TextStyle(
+                    color: cl(context).text2,
+                    fontSize: CLType.caption,
+                    fontWeight: FontWeight.w700)),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _searchResult(BuildContext context, MapPlace place) {
+    final palette = cl(context);
+    return InkWell(
+      onTap: () => _selectPlace(place),
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+        child: Row(
+          spacing: 9,
+          children: [
+            SizedBox.square(
+              dimension: 32,
+              child: place.placeId == null
+                  ? DecoratedBox(
                       decoration: BoxDecoration(
                           color: palette.brandSoft,
                           borderRadius: BorderRadius.circular(8)),
                       child: Icon(Icons.location_on,
                           color: palette.brand, size: 17),
-                    ),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(place.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  fontSize: CLType.title,
-                                  fontWeight: FontWeight.w600)),
-                          if (place.address != place.name)
-                            Text(place.address,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    fontSize: CLType.caption,
-                                    color: palette.text2)),
-                        ],
+                    )
+                  : Stack(clipBehavior: Clip.none, children: [
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                              color: mapPlaceBackground(context),
+                            borderRadius: BorderRadius.circular(8)),
+                          child: const MapPlaceIcon(size: 18),
+                        ),
                       ),
-                    ),
-                    Icon(Icons.chevron_right, size: 17, color: palette.text2),
-                  ],
-                ),
+                      Positioned(
+                          top: -3,
+                          right: -3,
+                          child: MapPlaceBadge(verified: place.isVerified)),
+                    ]),
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(place.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: CLType.title, fontWeight: FontWeight.w600)),
+                  if (place.address != place.name)
+                    Text(place.address,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: CLType.caption, color: palette.text2)),
+                ],
               ),
             ),
-        ],
+            Icon(Icons.chevron_right, size: 17, color: palette.text2),
+          ],
+        ),
       ),
     );
   }
@@ -704,7 +739,11 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
             if (!direction.resumeAvailable && widget.onSavePlace != null)
               Expanded(
                   child: CLBtn(
-                label: widget.editingItem ? 'Edit place' : 'Save place',
+                label: widget.editingItem
+                    ? 'Edit place'
+                    : destination.isDroppedPin
+                        ? 'Save place'
+                        : 'Bookmark',
                 iconL:
                     widget.editingItem ? Icons.bookmark : Icons.bookmark_border,
                 variant: CLBtnVariant.soft,

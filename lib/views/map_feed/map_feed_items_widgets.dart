@@ -21,6 +21,7 @@ import 'map_feed_items_controller.dart';
 import 'map_feed_edge_markers.dart';
 import 'map_feed_menu.dart';
 import 'map_palm_tree_icon.dart';
+import 'map_place_icon.dart';
 
 class MapItemArt extends StatelessWidget {
   const MapItemArt(this.item, {super.key, this.size = 21, this.color});
@@ -85,12 +86,14 @@ class MapItemPins extends StatelessWidget {
       required this.onTap,
       required this.viewportInsets,
       required this.rightControls,
-      this.destinationId});
+      this.destinationId,
+      this.focusedPlaceId});
   final MapFeedItemsController controller;
   final void Function(MapItem, bool edge) onTap;
   final EdgeInsets viewportInsets;
   final List<Rect> rightControls;
   final String? destinationId;
+  final String? focusedPlaceId;
 
   @override
   Widget build(BuildContext context) {
@@ -100,15 +103,16 @@ class MapItemPins extends StatelessWidget {
       return ValueListenableBuilder(
         valueListenable: controller.projected,
         builder: (context, projected, _) {
-          final selected = controller.selected?.id;
+          bool selected(MapItem item) => item.id == controller.selected?.id ||
+              (focusedPlaceId != null && item.place.placeId == focusedPlaceId);
           final markers = [
-            ...projected.where((value) => value.item.id != selected),
-            ...projected.where((value) => value.item.id == selected),
+            ...projected.where((value) => !selected(value.item)),
+            ...projected.where((value) => selected(value.item)),
           ];
           return Stack(fit: StackFit.expand, children: [
             for (final marker in markers)
               if (marker.item.id != destinationId)
-                _pin(context, marker, marker.item.id == selected, view,
+                _pin(context, marker, selected(marker.item), view,
                     viewport),
           ]);
         },
@@ -210,6 +214,9 @@ class MapItemPins extends StatelessWidget {
                           ),
                         ),
                       ),
+                    if (item.place.placeId != null)
+                      Positioned(top: -4, right: -4,
+                        child: MapPlaceBadge(verified: item.place.isVerified)),
                     if (showOwnerAvatar)
                       Positioned(
                         bottom: -4,
@@ -986,6 +993,7 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
     ];
     final selectedTarget = owner ??
         (sources?.personal.canCreate == true ? sources?.personal : null);
+    final saveLabel = widget.place.isDroppedPin ? 'Save place' : 'Save Map Item';
     return PopScope(
       canPop: !_busy,
       child: Column(
@@ -993,7 +1001,7 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
         spacing: 10,
         children: [
           _ItemPanelHeader(
-            title: existing == null ? 'Save place' : 'Edit place',
+            title: existing == null ? saveLabel : 'Edit place',
             onClose: _busy ? null : widget.onClose,
             subtitle: Text(
               widget.place.isDroppedPin
@@ -1182,7 +1190,7 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
                 label: _busy
                     ? 'Working…'
                     : existing == null
-                        ? 'Save place'
+                        ? saveLabel
                         : 'Save changes',
                 iconL: Icons.bookmark,
                 onPressed: canSave ? () => unawaited(_save()) : null),
