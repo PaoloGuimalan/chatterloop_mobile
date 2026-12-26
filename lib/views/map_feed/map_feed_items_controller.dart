@@ -197,7 +197,7 @@ class MapFeedItemsController {
             point.isFinite &&
             ((Offset.zero & size).contains(point) ||
                 item.id == selected?.id ||
-                item.priority == MapItemPriority.main)) {
+                item.alwaysShowsAtEdge)) {
           visible.add((item: item, point: point));
         }
       }

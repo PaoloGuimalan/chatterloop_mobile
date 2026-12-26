@@ -1812,7 +1812,9 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
               GallerySaver.fileNameFor(DateTime.now(), still ? 'jpg' : 'mp4'),
           mimeType: still ? 'image/jpeg' : 'video/mp4',
         );
-        if (saved && mounted) _toast("Saved to your gallery");
+        if (saved && mounted) {
+          _toast("Saved to your gallery", type: CLAlertType.success);
+        }
       }
     } on RenderCancelled {
       // Cancellation returns to editing and keeps the draft.

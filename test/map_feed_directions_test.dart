@@ -81,10 +81,15 @@ class _Api extends MapDirectionsApi {
 }
 
 class _ItemsApi extends MapItemsApi {
-  _ItemsApi(this.sourceCount) : super(client: Dio());
+  _ItemsApi(this.sourceCount, {this.canCreate = false}) : super(client: Dio());
 
   final int sourceCount;
+  final bool canCreate;
   Map<String, Object>? filter;
+
+  @override
+  Future<List<MapItemIcon>> icons(CancelToken cancel) async =>
+      const [MapItemIcon('pin', 'Pin', 'location_on', null)];
 
   @override
   Future<MapItemSources> sources(CancelToken cancel) async => (
@@ -93,7 +98,7 @@ class _ItemsApi extends MapItemsApi {
         realms: [
           for (var number = 1; number <= sourceCount; number++)
             MapItemSource('community-$number', 'Community $number',
-                'community-$number', null, true, false, false,
+                'community-$number', null, true, canCreate, false,
                 realmType: 'community'),
         ],
       );
@@ -334,14 +339,56 @@ void main() {
         {'route': 1, 'selected': true, 'dotted': false});
     expect(
         mapFeedRouteData(routes, 1, guiding: true)['features'], hasLength(1));
-    final walking = mapFeedRouteData(routes, 1,
-        guiding: true,
-        dotted: true,
-        progress: (completed: _primary.points, remaining: _alternative.points));
-    expect(walking['features'].map((feature) => feature['properties']), [
-      {'route': 1, 'selected': true, 'dotted': true},
-      {'completed': true, 'dotted': true},
-    ]);
+    for (final mode in [MapTransport.walk, MapTransport.hike]) {
+      final preview = mapFeedRouteData(routes, 1, transport: mode);
+      expect(preview['features'].map((feature) => feature['properties']), [
+        {'route': 0, 'selected': false, 'dotted': true},
+        {'route': 1, 'selected': true, 'dotted': true},
+      ]);
+      final active = mapFeedRouteData(routes, 1,
+          guiding: true,
+          transport: mode,
+          progress: (
+            completed: _primary.points,
+            remaining: _alternative.points
+          ));
+      expect(active['features'].map((feature) => feature['properties']), [
+        {'route': 1, 'selected': true, 'dotted': true},
+        {'completed': true, 'dotted': true},
+      ]);
+    }
+  });
+
+  testWidgets('choosing a community caps the priority at High', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: buildCLTheme(Brightness.light),
+      home: Scaffold(
+          body: SingleChildScrollView(
+        padding: const EdgeInsets.all(12),
+        child: SaveMapPlacePanel(
+          api: _ItemsApi(1, canCreate: true),
+          place: _destination,
+          onClose: () {},
+          onSaved: (_) {},
+          onDeleted: () {},
+        ),
+      )),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Low'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(MenuItemButton, 'Main'));
+    await tester.pumpAndSettle();
+    expect(find.text('Main'), findsOneWidget);
+    await tester.tap(find.text('Save to'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Community 1', findRichText: true));
+    await tester.pumpAndSettle();
+    expect(find.text('Main'), findsNothing);
+    await tester.tap(find.text('High'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(MenuItemButton, 'Main'), findsNothing);
+    expect(find.widgetWithText(MenuItemButton, 'High'), findsOneWidget);
   });
 
   testWidgets('only Main and focused items get edge markers', (tester) async {

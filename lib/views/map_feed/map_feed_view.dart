@@ -591,8 +591,7 @@ class _MapFeedViewState extends State<MapFeedView>
             mapFeedRouteSource,
             mapFeedRouteData(_directions.routes, _directions.selected,
                 guiding: _directions.guiding || _directions.arrived,
-                dotted: (_directions.guiding || _directions.arrived) &&
-                    _directions.transport == MapTransport.walk,
+                transport: _directions.transport,
                 progress: _directions.pathProgress),
           );
         } on PlatformException {
@@ -620,7 +619,12 @@ class _MapFeedViewState extends State<MapFeedView>
     try {
       final features = await map.queryRenderedFeatures(
           Point(point.x.toDouble(), point.y.toDouble()),
-          const [mapFeedRouteSelectedLayer, mapFeedRouteAlternativesLayer],
+          const [
+            mapFeedRouteSelectedLayer,
+            mapFeedRouteAlternativesLayer,
+            mapFeedDottedRouteSelectedLayer,
+            mapFeedDottedRouteAlternativesLayer,
+          ],
           null);
       if (!mounted ||
           _map != map ||

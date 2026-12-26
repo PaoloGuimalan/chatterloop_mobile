@@ -18,47 +18,53 @@ const mapFeedLocationSource = 'chatterloop-current-location';
 const mapFeedRouteSource = 'chatterloop-directions';
 const mapFeedRouteSelectedLayer = 'chatterloop-route-selected';
 const mapFeedRouteAlternativesLayer = 'chatterloop-route-alternatives';
+const mapFeedDottedRouteSelectedLayer = 'chatterloop-route-walking';
+const mapFeedDottedRouteAlternativesLayer =
+    'chatterloop-route-alternatives-walking';
 
 Map<String, dynamic> mapFeedRouteData(List<MapRoute> routes, int selected,
-        {bool guiding = false,
-        bool dotted = false,
-        ({List<LatLng> completed, List<LatLng> remaining})? progress}) =>
-    {
-      'type': 'FeatureCollection',
-      'features': [
-        for (final (index, route) in routes.indexed)
-          if (!guiding || index == selected)
-            {
-              'type': 'Feature',
-              'geometry': {
-                'type': 'LineString',
-                'coordinates': [
-                  for (final point
-                      in (index == selected ? progress?.remaining : null) ??
-                          route.points)
-                    [point.longitude, point.latitude],
-                ],
-              },
-              'properties': {
-                'route': index,
-                'selected': index == selected,
-                'dotted': dotted
-              },
-            },
-        if (progress != null)
+    {bool guiding = false,
+    MapTransport transport = MapTransport.car,
+    ({List<LatLng> completed, List<LatLng> remaining})? progress}) {
+  final dotted =
+      transport == MapTransport.walk || transport == MapTransport.hike;
+  return {
+    'type': 'FeatureCollection',
+    'features': [
+      for (final (index, route) in routes.indexed)
+        if (!guiding || index == selected)
           {
             'type': 'Feature',
             'geometry': {
               'type': 'LineString',
               'coordinates': [
-                for (final point in progress.completed)
-                  [point.longitude, point.latitude]
+                for (final point
+                    in (index == selected ? progress?.remaining : null) ??
+                        route.points)
+                  [point.longitude, point.latitude],
               ],
             },
-            'properties': {'completed': true, 'dotted': dotted},
+            'properties': {
+              'route': index,
+              'selected': index == selected,
+              'dotted': dotted
+            },
           },
-      ],
-    };
+      if (progress != null)
+        {
+          'type': 'Feature',
+          'geometry': {
+            'type': 'LineString',
+            'coordinates': [
+              for (final point in progress.completed)
+                [point.longitude, point.latitude]
+            ],
+          },
+          'properties': {'completed': true, 'dotted': dotted},
+        },
+    ],
+  };
+}
 
 Map<String, dynamic> mapFeedLocationData({
   double? latitude,
@@ -145,14 +151,21 @@ Future<String> loadMapFeedStyle(
           5,
           property: 'completed',
           dotted: dotted),
-    _routeLine(
-        mapFeedRouteAlternativesLayer, false, dark ? '#7594ba' : '#91b6eb', 5),
+    for (final dotted in [false, true])
+      _routeLine(
+          dotted
+              ? mapFeedDottedRouteAlternativesLayer
+              : mapFeedRouteAlternativesLayer,
+          false,
+          dark ? '#7594ba' : '#91b6eb',
+          5,
+          dotted: dotted),
     _routeLine(
         'chatterloop-route-outline', true, dark ? '#151a23' : '#ffffff', 8),
     _routeLine(
         mapFeedRouteSelectedLayer, true, dark ? '#6aa6fa' : '#1769d1', 5.5),
-    _routeLine(
-        'chatterloop-route-walking', true, dark ? '#6aa6fa' : '#1769d1', 5.5,
+    _routeLine(mapFeedDottedRouteSelectedLayer, true,
+        dark ? '#6aa6fa' : '#1769d1', 5.5,
         dotted: true),
   ];
   layers.insertAll(buildingsIndex, routeLayers);

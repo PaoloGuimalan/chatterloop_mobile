@@ -100,7 +100,7 @@ class MapItemPins extends StatelessWidget {
   Widget _pin(BuildContext context, ProjectedMapItem marker, bool selected,
       Rect view, Rect viewport) {
     final item = marker.item;
-    final edge = selected || item.priority == MapItemPriority.main
+    final edge = selected || item.alwaysShowsAtEdge
         ? mapFeedEdgeMarkerBounds(viewport, marker.point, rightControls)
         : null;
     if (edge == null && !view.contains(marker.point)) {
@@ -803,6 +803,9 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
         ];
         if (widget.item case final item?) {
           _owner = item.source.id;
+          if (item.source.isRealm && _priority == MapItemPriority.main) {
+            _priority = MapItemPriority.high;
+          }
         } else {
           final owner = sources.realms
               .where((source) =>
@@ -981,6 +984,10 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
                           identity.isRealm ? 'Community map' : 'Personal map',
                       onPressed: () => setState(() {
                         _owner = target.value.isEmpty ? null : target.value;
+                        if (identity.isRealm &&
+                            _priority == MapItemPriority.main) {
+                          _priority = MapItemPriority.high;
+                        }
                         _audience = _owner == null
                             ? MapItemAudience.private
                             : MapItemAudience.members;
@@ -1056,21 +1063,23 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
                 selection: Text(_priority.label),
                 options: [
                   for (final priority in MapItemPriority.values)
-                    _pickerOption(
-                      selected: priority == _priority,
-                      title: Text(priority.label),
-                      detail: switch (priority) {
-                        MapItemPriority.main =>
-                          'Visible at any zoom, with an edge marker when off-screen.',
-                        MapItemPriority.high =>
-                          'Visible at any zoom while this place is in view.',
-                        MapItemPriority.scheduled => 'Coming soon.',
-                        MapItemPriority.low => 'Uses the usual map visibility.',
-                      },
-                      onPressed: priority == MapItemPriority.scheduled
-                          ? null
-                          : () => setState(() => _priority = priority),
-                    ),
+                    if (!realm || priority != MapItemPriority.main)
+                      _pickerOption(
+                        selected: priority == _priority,
+                        title: Text(priority.label),
+                        detail: switch (priority) {
+                          MapItemPriority.main =>
+                            'Visible at any zoom, with an edge marker when off-screen.',
+                          MapItemPriority.high =>
+                            'Visible at any zoom while this place is in view.',
+                          MapItemPriority.scheduled => 'Coming soon.',
+                          MapItemPriority.low =>
+                            'Uses the usual map visibility.',
+                        },
+                        onPressed: priority == MapItemPriority.scheduled
+                            ? null
+                            : () => setState(() => _priority = priority),
+                      ),
                 ],
               ),
             ),

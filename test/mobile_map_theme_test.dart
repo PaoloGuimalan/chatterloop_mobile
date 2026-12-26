@@ -232,6 +232,12 @@ void main() {
         'fill-extrusion-opacity': .75,
       });
       expect(layers[mapFeedLocationSource]['type'], 'circle');
+      for (final id in [
+        mapFeedDottedRouteAlternativesLayer,
+        mapFeedDottedRouteSelectedLayer,
+      ]) {
+        expect(layers[id]['paint']['line-dasharray'], [0.1, 2]);
+      }
       for (final style in [light, dark]) {
         final ids =
             (style['layers'] as List).map((layer) => layer['id']).toList();
@@ -239,7 +245,9 @@ void main() {
             ids,
             containsAllInOrder([
               mapFeedRouteAlternativesLayer,
+              mapFeedDottedRouteAlternativesLayer,
               mapFeedRouteSelectedLayer,
+              mapFeedDottedRouteSelectedLayer,
               'Road labels',
               mapFeedLocationSource,
               if (style == dark) 'Custom towers',
