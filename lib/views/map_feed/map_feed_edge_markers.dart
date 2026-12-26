@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 
 import 'map_feed_destination_overlay.dart';
 
+const mapFeedEdgeMarkerOpacity = .6;
+
 class MapFeedEdgeMarkers extends StatelessWidget {
   const MapFeedEdgeMarkers({
     super.key,
@@ -97,7 +99,9 @@ class MapFeedEdgeMarkers extends StatelessWidget {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: onTap,
-            child: Center(child: marker),
+            child: Center(
+              child: Opacity(opacity: mapFeedEdgeMarkerOpacity, child: marker),
+            ),
           ),
         ),
       ),

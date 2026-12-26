@@ -982,6 +982,15 @@ void main() {
           .onCameraMove!(const CameraPosition(target: LatLng(14.42, 121.04)));
       await tester.pumpAndSettle();
       expect(tester.getRect(destinationEdge), tester.getRect(locationEdge));
+      for (final marker in [destinationEdge, locationEdge]) {
+        expect(
+          find.descendant(
+              of: marker,
+              matching: find.byWidgetPredicate(
+                  (widget) => widget is Opacity && widget.opacity == .6)),
+          findsOneWidget,
+        );
+      }
       expect(
         find.descendant(
             of: locationEdge, matching: find.byIcon(Icons.person_outline)),

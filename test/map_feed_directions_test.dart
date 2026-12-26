@@ -391,6 +391,53 @@ void main() {
     expect(find.widgetWithText(MenuItemButton, 'High'), findsOneWidget);
   });
 
+  testWidgets('saved pin categories render their exact glyphs without images',
+      (tester) async {
+    const glyphs = {
+      'content_cut': Icons.content_cut,
+      'terrain': Icons.terrain,
+      'route': Icons.route,
+      'shopping_bag': Icons.shopping_bag,
+    };
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Row(children: [
+          for (final name in glyphs.keys)
+            MapItemArt(MapItemIcon(name, name, name, null)),
+        ]),
+      ),
+    ));
+    for (final glyph in glyphs.values) {
+      expect(find.byIcon(glyph), findsOneWidget);
+    }
+    expect(find.byType(Image), findsNothing);
+  });
+
+  testWidgets('image pin art keeps the icon size and tint inside a picker tile',
+      (tester) async {
+    const tileSize = 42.0;
+    const iconSize = 20.0;
+    const color = Color(0xFF5B606B);
+    await tester.pumpWidget(const MaterialApp(
+      home: Center(
+        child: SizedBox.square(
+          dimension: tileSize,
+          child: MapItemArt(
+            MapItemIcon('barber', 'Barber shop', 'storefront',
+                'https://example.test/barber.png'),
+            size: iconSize,
+            color: color,
+          ),
+        ),
+      ),
+    ));
+    final art = find.byType(Image);
+    expect(tester.getSize(art), const Size.square(iconSize * .85));
+    final image = tester.widget<Image>(art);
+    expect(image.color, color);
+    expect(image.colorBlendMode, BlendMode.srcIn);
+  });
+
   testWidgets('only Main and focused items get edge markers', (tester) async {
     final controller = MapFeedItemsController(_ItemsApi(0), null);
     addTearDown(controller.dispose);
@@ -428,13 +475,24 @@ void main() {
     expect(tester.getCenter(find.byTooltip('Main pin')).dx, lessThan(50));
     expect(
         tester.getCenter(find.byTooltip('Focused pin')).dx, greaterThan(750));
+    for (final label in ['Main pin', 'Focused pin']) {
+      final opacity = find.descendant(
+          of: find.byTooltip(label), matching: find.byType(Opacity));
+      expect(tester.widget<Opacity>(opacity).opacity, .6);
+    }
     await tester.tap(find.byTooltip('Focused pin'));
     expect(edgeTap, focused.id);
     controller.projected.value = [(item: high, point: const Offset(400, 250))];
     await tester.pump();
     final pin = find.descendant(
         of: find.byTooltip('High pin'), matching: find.byType(Material));
-    expect(tester.widget<Material>(pin).color!.a, 1);
+    expect(tester.widget<Material>(pin).color, CLPalette.dark.surface);
+    final opacity = find.descendant(
+        of: find.byTooltip('High pin'), matching: find.byType(Opacity));
+    expect(tester.widget<Opacity>(opacity).opacity, 1);
+    final art = find.descendant(
+        of: find.byTooltip('High pin'), matching: find.byType(MapItemArt));
+    expect(tester.widget<MapItemArt>(art).color, CLPalette.dark.text2);
   });
 
   testWidgets(

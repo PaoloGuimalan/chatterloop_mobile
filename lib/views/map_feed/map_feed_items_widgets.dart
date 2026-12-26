@@ -37,6 +37,9 @@ class MapItemArt extends StatelessWidget {
         'restaurant' => Icons.restaurant,
         'shopping_bag' => Icons.shopping_bag,
         'storefront' => Icons.storefront,
+        'content_cut' => Icons.content_cut,
+        'terrain' => Icons.terrain,
+        'route' => Icons.route,
         'hiking' => Icons.hiking,
         'flag' => Icons.flag,
         'push_pin' => Icons.push_pin,
@@ -49,13 +52,25 @@ class MapItemArt extends StatelessWidget {
   Widget build(BuildContext context) {
     final glyph = Icon(_glyph(item.glyph), color: color, size: size);
     final image = item.image;
-    return image == null || image.isEmpty
-        ? glyph
-        : Image.network(image,
-            height: size,
-            width: size,
-            fit: BoxFit.contain,
-            errorBuilder: (_, __, ___) => glyph);
+    if (image == null || image.isEmpty) return glyph;
+
+    final iconTheme = IconTheme.of(context);
+    final tint = color ?? iconTheme.color ?? cl(context).text2;
+    // Center loosens the pin or picker tile's constraints. A font glyph has
+    // space around its painted shape, so inset image artwork within that size.
+    return Center(
+      widthFactor: 1,
+      heightFactor: 1,
+      child: Image.network(
+        image,
+        width: size * .85,
+        height: size * .85,
+        fit: BoxFit.contain,
+        color: tint.withValues(alpha: tint.a * (iconTheme.opacity ?? 1)),
+        colorBlendMode: BlendMode.srcIn,
+        errorBuilder: (_, __, ___) => glyph,
+      ),
+    );
   }
 }
 
@@ -109,9 +124,8 @@ class MapItemPins extends StatelessWidget {
     final bounds = edge ??
         Rect.fromLTWH(marker.point.dx - 18, marker.point.dy - 39, 36, 36);
     final palette = cl(context);
-    final fill = selected
-        ? palette.brand
-        : Color.alphaBlend(palette.brandSoft, palette.surface);
+    final fill = selected ? palette.brand : palette.surface;
+    final outline = selected ? palette.surface : palette.border;
     return Positioned.fromRect(
       key: ValueKey(item.id),
       rect: bounds,
@@ -124,52 +138,54 @@ class MapItemPins extends StatelessWidget {
             behavior: HitTestBehavior.opaque,
             onTap: () => onTap(item, edge != null),
             child: Center(
-              child: SizedBox.square(
-                dimension: 36,
-                child: Stack(clipBehavior: Clip.none, children: [
-                  if (edge == null)
-                    Positioned(
-                      bottom: -3,
-                      left: 14,
-                      child: Transform.rotate(
-                        angle: math.pi / 4,
-                        child: Container(
-                          width: 9,
-                          height: 9,
-                          decoration: BoxDecoration(
-                            color: fill,
-                            border:
-                                Border.all(color: palette.surface, width: 1.5),
+              child: Opacity(
+                opacity: edge == null ? 1 : mapFeedEdgeMarkerOpacity,
+                child: SizedBox.square(
+                  dimension: 36,
+                  child: Stack(clipBehavior: Clip.none, children: [
+                    if (edge == null)
+                      Positioned(
+                        bottom: -3,
+                        left: 14,
+                        child: Transform.rotate(
+                          angle: math.pi / 4,
+                          child: Container(
+                            width: 9,
+                            height: 9,
+                            decoration: BoxDecoration(
+                              color: fill,
+                              border: Border.all(color: outline, width: 1.5),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  Material(
-                    elevation: 3,
-                    color: fill,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(11),
-                      side: BorderSide(color: palette.surface, width: 2),
-                    ),
-                    child: SizedBox.expand(
-                      child: MapItemArt(item.icon,
-                          color: selected ? Colors.white : palette.brand),
-                    ),
-                  ),
-                  if (item.source.isRealm)
-                    Positioned(
-                      bottom: -4,
-                      right: -5,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                            shape: BoxShape.circle, color: palette.surface),
-                        child: Padding(
-                          padding: const EdgeInsets.all(2),
-                          child: _SourceAvatar(item.source, size: 16),
-                        ),
+                    Material(
+                      elevation: 3,
+                      color: fill,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(11),
+                        side: BorderSide(color: outline, width: 2),
+                      ),
+                      child: SizedBox.expand(
+                        child: MapItemArt(item.icon,
+                            color: selected ? Colors.white : palette.text2),
                       ),
                     ),
-                ]),
+                    if (item.source.isRealm)
+                      Positioned(
+                        bottom: -4,
+                        right: -5,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                              shape: BoxShape.circle, color: palette.surface),
+                          child: Padding(
+                            padding: const EdgeInsets.all(2),
+                            child: _SourceAvatar(item.source, size: 16),
+                          ),
+                        ),
+                      ),
+                  ]),
+                ),
               ),
             ),
           ),
