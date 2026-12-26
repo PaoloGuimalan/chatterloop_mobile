@@ -119,6 +119,19 @@ class MapItemPins extends StatelessWidget {
   Widget _pin(BuildContext context, ProjectedMapItem marker, bool selected,
       Rect view, Rect viewport) {
     final item = marker.item;
+    final showOwnerAvatar = item.source.isRealm ||
+        (item.source.type == 'user' &&
+            item.audience == MapItemAudience.connections);
+    final realmType = item.source.isRealm ? item.source.realmType : null;
+    final realmBadge = switch (realmType) {
+      'community' => (
+          icon: Icons.groups_outlined,
+          label: 'Community',
+          size: 15.0,
+        ),
+      'page' => (icon: Icons.flag_outlined, label: 'Page', size: 13.0),
+      _ => null,
+    };
     final edge = selected || item.alwaysShowsAtEdge
         ? mapFeedEdgeMarkerBounds(viewport, marker.point, rightControls)
         : null;
@@ -177,7 +190,26 @@ class MapItemPins extends StatelessWidget {
                             color: selected ? Colors.white : palette.brand),
                       ),
                     ),
-                    if (item.source.isRealm)
+                    if (realmBadge != null)
+                      Positioned(
+                        bottom: -4,
+                        left: -5,
+                        child: Material(
+                          elevation: 2,
+                          color: palette.input,
+                          shape: CircleBorder(
+                            side: BorderSide(color: palette.surface, width: 2),
+                          ),
+                          child: SizedBox.square(
+                            dimension: 20,
+                            child: Icon(realmBadge.icon,
+                                color: palette.text3,
+                                semanticLabel: realmBadge.label,
+                                size: realmBadge.size),
+                          ),
+                        ),
+                      ),
+                    if (showOwnerAvatar)
                       Positioned(
                         bottom: -4,
                         right: -5,

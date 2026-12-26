@@ -98,7 +98,7 @@ class MapItem {
   final MapItemPriority priority;
 
   bool get alwaysShowsAtEdge =>
-      !source.isRealm && priority == MapItemPriority.main;
+      canEdit && !source.isRealm && priority == MapItemPriority.main;
 
   MapPlace get destination => MapPlace(place.name, place.address, place.point,
       itemId: id, itemIcon: icon);

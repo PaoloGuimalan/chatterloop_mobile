@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:chatterloop_app/core/design/tokens.dart';
+import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/requests/map_directions_api.dart';
 import 'package:chatterloop_app/core/requests/map_items_api.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_camera.dart';
@@ -461,24 +462,96 @@ void main() {
     expect(image.colorBlendMode, BlendMode.srcIn);
   });
 
-  testWidgets('only Main and focused items get edge markers', (tester) async {
+  testWidgets('map pins distinguish realm types from shared personal pins',
+      (tester) async {
     final controller = MapFeedItemsController(_ItemsApi(0), null);
     addTearDown(controller.dispose);
-    MapItem item(String name, MapItemPriority priority) => MapItem(
+    const owner = MapItemSource('owner', 'Pin Owner', 'pin-owner', null,
+        false, true, false);
+    MapItem pin(String name, MapItemAudience audience) => MapItem(
         name,
         MapPlace(name, '', _origin),
         '',
-        const MapItemIcon('pin', 'Pin', 'pin', null),
-        MapItemAudience.private,
-        const MapItemSource('self', 'Self', 'self', null, false, true, false),
-        true,
-        priority: priority);
+        const MapItemIcon('home', 'Home', 'home', null),
+        audience,
+        owner,
+        true);
+    MapItem realmPin(String name, String type) => MapItem(
+        name,
+        MapPlace(name, '', _origin),
+        '',
+        const MapItemIcon('home', 'Home', 'home', null),
+        MapItemAudience.members,
+        MapItemSource(type, name, type, null, true, false, false,
+            realmType: type),
+        false);
+    controller.projected.value = [
+      (
+        item: pin('Shared home', MapItemAudience.connections),
+        point: const Offset(100, 150),
+      ),
+      (
+        item: pin('Private home', MapItemAudience.private),
+        point: const Offset(200, 150),
+      ),
+      (item: realmPin('Clubhouse', 'community'), point: const Offset(300, 150)),
+      (item: realmPin('Office', 'page'), point: const Offset(400, 150)),
+      (item: realmPin('Server', 'server'), point: const Offset(500, 150)),
+    ];
+    await tester.pumpWidget(MaterialApp(
+      theme: buildCLTheme(Brightness.light),
+      home: Scaffold(
+        body: MapItemPins(
+          controller: controller,
+          onTap: (_, __) {},
+          viewportInsets: EdgeInsets.zero,
+          rightControls: const [],
+        ),
+      ),
+    ));
+    final avatar = find.descendant(
+        of: find.byTooltip('Shared home'), matching: find.byType(CLAvatar));
+    expect(tester.widget<CLAvatar>(avatar).name, owner.name);
+    expect(find.byType(CLAvatar), findsNWidgets(4));
+    final badges = {
+      'Clubhouse': Icons.groups_outlined,
+      'Office': Icons.flag_outlined,
+    };
+    for (final entry in badges.entries) {
+      final pin = find.byTooltip(entry.key);
+      final badge = find.descendant(of: pin, matching: find.byIcon(entry.value));
+      final ownerAvatar =
+          find.descendant(of: pin, matching: find.byType(CLAvatar));
+      expect(tester.getCenter(badge).dx, lessThan(tester.getCenter(pin).dx));
+      expect(tester.getCenter(ownerAvatar).dx, greaterThan(tester.getCenter(pin).dx));
+      expect(find.byIcon(entry.value), findsOneWidget);
+    }
+  });
+
+  testWidgets('only owned Main and focused items get edge markers in the feed',
+      (tester) async {
+    final controller = MapFeedItemsController(_ItemsApi(0), null);
+    addTearDown(controller.dispose);
+    MapItem item(String name, MapItemPriority priority, {bool owned = true}) =>
+        MapItem(
+          name,
+          MapPlace(name, '', _origin),
+          '',
+          const MapItemIcon('pin', 'Pin', 'pin', null),
+          owned ? MapItemAudience.private : MapItemAudience.connections,
+          const MapItemSource('owner', 'Owner', 'owner', null, false, true, false),
+          owned,
+          priority: priority,
+        );
     final main = item('Main pin', MapItemPriority.main);
+    final sharedMain =
+        item('Shared Main pin', MapItemPriority.main, owned: false);
     final high = item('High pin', MapItemPriority.high);
     final focused = item('Focused pin', MapItemPriority.low);
     controller.selected = focused;
     controller.projected.value = [
       (item: main, point: const Offset(-100, 250)),
+      (item: sharedMain, point: const Offset(-100, 300)),
       (item: high, point: const Offset(900, 250)),
       (item: focused, point: const Offset(900, 250)),
     ];
@@ -495,6 +568,7 @@ void main() {
           },
         ))));
     expect(find.byTooltip('High pin'), findsNothing);
+    expect(find.byTooltip('Shared Main pin'), findsNothing);
     expect(tester.getCenter(find.byTooltip('Main pin')).dx, lessThan(50));
     expect(
         tester.getCenter(find.byTooltip('Focused pin')).dx, greaterThan(750));
