@@ -468,14 +468,14 @@ void main() {
     addTearDown(controller.dispose);
     const owner = MapItemSource('owner', 'Pin Owner', 'pin-owner', null,
         false, true, false);
-    MapItem pin(String name, MapItemAudience audience) => MapItem(
+    MapItem pin(String name, MapItemAudience audience, {bool owned = true}) => MapItem(
         name,
         MapPlace(name, '', _origin),
         '',
         const MapItemIcon('home', 'Home', 'home', null),
         audience,
         owner,
-        true);
+        owned);
     MapItem realmPin(String name, String type) => MapItem(
         name,
         MapPlace(name, '', _origin),
@@ -487,7 +487,7 @@ void main() {
         false);
     controller.projected.value = [
       (
-        item: pin('Shared home', MapItemAudience.connections),
+        item: pin('Shared home', MapItemAudience.connections, owned: false),
         point: const Offset(100, 150),
       ),
       (
@@ -497,6 +497,10 @@ void main() {
       (item: realmPin('Clubhouse', 'community'), point: const Offset(300, 150)),
       (item: realmPin('Office', 'page'), point: const Offset(400, 150)),
       (item: realmPin('Server', 'server'), point: const Offset(500, 150)),
+      (
+        item: pin('My shared home', MapItemAudience.connections),
+        point: const Offset(600, 150),
+      ),
     ];
     await tester.pumpWidget(MaterialApp(
       theme: buildCLTheme(Brightness.light),
@@ -512,6 +516,10 @@ void main() {
     final avatar = find.descendant(
         of: find.byTooltip('Shared home'), matching: find.byType(CLAvatar));
     expect(tester.widget<CLAvatar>(avatar).name, owner.name);
+    expect(
+        find.descendant(
+            of: find.byTooltip('My shared home'), matching: find.byType(CLAvatar)),
+        findsNothing);
     expect(find.byType(CLAvatar), findsNWidgets(4));
     final badges = {
       'Clubhouse': Icons.groups_outlined,

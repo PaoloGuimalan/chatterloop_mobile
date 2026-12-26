@@ -121,7 +121,8 @@ class MapItemPins extends StatelessWidget {
     final item = marker.item;
     final showOwnerAvatar = item.source.isRealm ||
         (item.source.type == 'user' &&
-            item.audience == MapItemAudience.connections);
+            item.audience == MapItemAudience.connections &&
+            !item.canEdit);
     final realmType = item.source.isRealm ? item.source.realmType : null;
     final realmBadge = switch (realmType) {
       'community' => (
