@@ -18,6 +18,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import 'map_feed_items_controller.dart';
+import 'map_feed_edge_markers.dart';
 import 'map_feed_menu.dart';
 
 class MapItemArt extends StatelessWidget {
@@ -63,34 +64,70 @@ class MapItemPins extends StatelessWidget {
       {super.key,
       required this.controller,
       required this.onTap,
-      this.hideSelected = false});
+      required this.viewportInsets,
+      required this.rightControls,
+      this.destinationId});
   final MapFeedItemsController controller;
-  final ValueChanged<MapItem> onTap;
-  final bool hideSelected;
+  final void Function(MapItem, bool edge) onTap;
+  final EdgeInsets viewportInsets;
+  final List<Rect> rightControls;
+  final String? destinationId;
 
   @override
   Widget build(BuildContext context) {
-    final palette = cl(context);
-    return ValueListenableBuilder(
-      valueListenable: controller.projected,
-      builder: (context, projected, _) {
-        final selected = controller.selected?.id;
-        final markers = [
-          ...projected.where((value) => value.item.id != selected),
-          if (!hideSelected)
+    return LayoutBuilder(builder: (context, constraints) {
+      final view = Offset.zero & constraints.biggest;
+      final viewport = viewportInsets.deflateRect(view);
+      return ValueListenableBuilder(
+        valueListenable: controller.projected,
+        builder: (context, projected, _) {
+          final selected = controller.selected?.id;
+          final markers = [
+            ...projected.where((value) => value.item.id != selected),
             ...projected.where((value) => value.item.id == selected),
-        ];
-        return Stack(
-          clipBehavior: Clip.hardEdge,
-          children: [
+          ];
+          return Stack(fit: StackFit.expand, children: [
             for (final marker in markers)
-              Positioned(
-                key: ValueKey(marker.item.id),
-                left: marker.point.dx - 18,
-                top: marker.point.dy - 39,
-                child: Tooltip(
-                  message: marker.item.place.name,
-                  child: Stack(clipBehavior: Clip.none, children: [
+              if (marker.item.id != destinationId)
+                _pin(context, marker, marker.item.id == selected, view,
+                    viewport),
+          ]);
+        },
+      );
+    });
+  }
+
+  Widget _pin(BuildContext context, ProjectedMapItem marker, bool selected,
+      Rect view, Rect viewport) {
+    final item = marker.item;
+    final edge = selected || item.priority == MapItemPriority.main
+        ? mapFeedEdgeMarkerBounds(viewport, marker.point, rightControls)
+        : null;
+    if (edge == null && !view.contains(marker.point)) {
+      return const SizedBox.shrink();
+    }
+    final bounds = edge ??
+        Rect.fromLTWH(marker.point.dx - 18, marker.point.dy - 39, 36, 36);
+    final palette = cl(context);
+    final fill = selected
+        ? palette.brand
+        : Color.alphaBlend(palette.brandSoft, palette.surface);
+    return Positioned.fromRect(
+      key: ValueKey(item.id),
+      rect: bounds,
+      child: Tooltip(
+        message: item.place.name,
+        child: Semantics(
+          button: true,
+          selected: selected,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => onTap(item, edge != null),
+            child: Center(
+              child: SizedBox.square(
+                dimension: 36,
+                child: Stack(clipBehavior: Clip.none, children: [
+                  if (edge == null)
                     Positioned(
                       bottom: -3,
                       left: 14,
@@ -100,58 +137,44 @@ class MapItemPins extends StatelessWidget {
                           width: 9,
                           height: 9,
                           decoration: BoxDecoration(
-                            color: marker.item.id == selected
-                                ? palette.brand
-                                : palette.brandSoft,
+                            color: fill,
                             border:
                                 Border.all(color: palette.surface, width: 1.5),
                           ),
                         ),
                       ),
                     ),
-                    Material(
-                      elevation: 3,
-                      color: marker.item.id == selected
-                          ? palette.brand
-                          : palette.brandSoft,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(11),
-                        side: BorderSide(color: palette.surface, width: 2),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: () => onTap(marker.item),
-                        child: SizedBox.square(
-                          dimension: 36,
-                          child: MapItemArt(marker.item.icon,
-                              color: marker.item.id == selected
-                                  ? Colors.white
-                                  : palette.brand),
+                  Material(
+                    elevation: 3,
+                    color: fill,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(11),
+                      side: BorderSide(color: palette.surface, width: 2),
+                    ),
+                    child: SizedBox.expand(
+                      child: MapItemArt(item.icon,
+                          color: selected ? Colors.white : palette.brand),
+                    ),
+                  ),
+                  if (item.source.isRealm)
+                    Positioned(
+                      bottom: -4,
+                      right: -5,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                            shape: BoxShape.circle, color: palette.surface),
+                        child: Padding(
+                          padding: const EdgeInsets.all(2),
+                          child: _SourceAvatar(item.source, size: 16),
                         ),
                       ),
                     ),
-                    if (marker.item.source.isRealm)
-                      Positioned(
-                        bottom: -4,
-                        right: -5,
-                        child: IgnorePointer(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                                shape: BoxShape.circle, color: palette.surface),
-                            child: Padding(
-                              padding: const EdgeInsets.all(2),
-                              child:
-                                  _SourceAvatar(marker.item.source, size: 16),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ]),
-                ),
+                ]),
               ),
-          ],
-        );
-      },
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -732,6 +755,7 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
   late final _id = _newId();
   late MapItemAudience _audience =
       widget.item?.audience ?? MapItemAudience.private;
+  late MapItemPriority _priority = widget.item?.priority ?? MapItemPriority.low;
   late String _icon = widget.item?.icon.key ?? 'pin';
   MapItemSources? _sources;
   CancelToken? _request;
@@ -824,6 +848,7 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
         description: _description.text.trim(),
         icon: _icon,
         audience: _audience,
+        priority: _priority,
         owner: _owner,
         existing: widget.item,
       );
@@ -923,64 +948,45 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
           ),
           if (_loading) const _ItemSkeleton(),
           if (sources != null) ...[
-            DropdownButtonFormField<String>(
-              initialValue: _owner ?? '',
-              isExpanded: true,
-              isDense: false,
-              itemHeight: null,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: palette.text,
-                  fontSize: CLType.title,
-                  fontWeight: FontWeight.w600),
-              decoration: _decoration(
-                  leading: selectedTarget == null
-                      ? const Icon(Icons.map_outlined, size: 18)
-                      : Center(
-                          widthFactor: 1,
-                          child: _SourceAvatar(selectedTarget, size: 31))),
-              items: [
+            _picker(
+              label: 'Save to',
+              enabled: !_busy && existing == null,
+              leading: selectedTarget == null
+                  ? const Icon(Icons.map_outlined, size: 18)
+                  : Center(
+                      widthFactor: 1,
+                      child: _SourceAvatar(selectedTarget, size: 31)),
+              selection: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Save to',
+                      style: TextStyle(
+                          fontSize: CLType.caption, color: palette.text2)),
+                  if (selectedTarget != null)
+                    _SourceName(selectedTarget,
+                        label: realm ? null : 'Your map')
+                  else
+                    const Text('Choose a map'),
+                ],
+              ),
+              options: [
                 for (final target in targets)
-                  DropdownMenuItem(
-                    value: target.value,
-                    enabled: target.identity != null,
-                    child: target.identity != null
-                        ? Row(spacing: 8, children: [
-                            _SourceAvatar(target.identity!),
-                            Expanded(
-                                child: _SourceName(target.identity!,
-                                    label: target.label)),
-                          ])
-                        : const Text('Choose a map'),
-                  ),
-              ],
-              selectedItemBuilder: (_) => [
-                for (final target in targets)
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Save to',
-                          style: TextStyle(
-                            fontSize: CLType.caption,
-                            color: palette.text2,
-                          )),
-                      if (target.identity case final identity?)
-                        _SourceName(identity, label: target.label)
-                      else
-                        const Text('Choose a map'),
-                    ],
-                  ),
-              ],
-              onChanged: _busy || existing != null
-                  ? null
-                  : (value) {
-                      setState(() {
-                        _owner = value == null || value.isEmpty ? null : value;
+                  if (target.identity case final identity?)
+                    _pickerOption(
+                      selected: target.value == (_owner ?? ''),
+                      leading: _SourceAvatar(identity),
+                      title: _SourceName(identity, label: target.label),
+                      detail:
+                          identity.isRealm ? 'Community map' : 'Personal map',
+                      onPressed: () => setState(() {
+                        _owner = target.value.isEmpty ? null : target.value;
                         _audience = _owner == null
                             ? MapItemAudience.private
                             : MapItemAudience.members;
-                      });
-                    },
+                      }),
+                    ),
+              ],
             ),
             _field(
                 'Name',
@@ -1043,30 +1049,58 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
                             )),
                     ])),
             _field(
-                'Audience',
-                DropdownButtonFormField<MapItemAudience>(
-                  key: ValueKey(_owner),
-                  initialValue: _audience,
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodyMedium
-                      ?.copyWith(color: palette.text, fontSize: CLType.title),
-                  isExpanded: true,
-                  decoration: _decoration(
-                      prefix: _audience == MapItemAudience.private
-                          ? Icons.lock_outline
-                          : Icons.groups_outlined),
-                  items: [
-                    for (final audience in audiences)
-                      DropdownMenuItem(
-                          value: audience, child: Text(audience.label(realm)))
-                  ],
-                  onChanged: _busy
-                      ? null
-                      : (value) {
-                          if (value != null) setState(() => _audience = value);
-                        },
-                )),
+              'Priority',
+              _picker(
+                label: 'Priority',
+                enabled: !_busy,
+                selection: Text(_priority.label),
+                options: [
+                  for (final priority in MapItemPriority.values)
+                    _pickerOption(
+                      selected: priority == _priority,
+                      title: Text(priority.label),
+                      detail: switch (priority) {
+                        MapItemPriority.main =>
+                          'Visible at any zoom, with an edge marker when off-screen.',
+                        MapItemPriority.high =>
+                          'Visible at any zoom while this place is in view.',
+                        MapItemPriority.scheduled => 'Coming soon.',
+                        MapItemPriority.low => 'Uses the usual map visibility.',
+                      },
+                      onPressed: priority == MapItemPriority.scheduled
+                          ? null
+                          : () => setState(() => _priority = priority),
+                    ),
+                ],
+              ),
+            ),
+            _field(
+              'Audience',
+              _picker(
+                label: 'Audience',
+                enabled: !_busy,
+                leading: Icon(_audienceIcon(_audience), size: 18),
+                selection: Text(_audience.label(realm)),
+                options: [
+                  for (final audience in audiences)
+                    _pickerOption(
+                      selected: audience == _audience,
+                      leading: Icon(_audienceIcon(audience), size: 18),
+                      title: Text(audience.label(realm)),
+                      detail: switch (audience) {
+                        MapItemAudience.private => realm
+                            ? 'Visible to community owners and admins.'
+                            : 'Only you can see this place.',
+                        MapItemAudience.connections =>
+                          'Visible to your connections.',
+                        MapItemAudience.members =>
+                          'Visible to members of this community.',
+                      },
+                      onPressed: () => setState(() => _audience = audience),
+                    ),
+                ],
+              ),
+            ),
           ],
           if (_error case final error?)
             Text(error,
@@ -1138,8 +1172,110 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
         ],
       );
 
-  InputDecoration _decoration(
-      {String? hint, IconData? prefix, Widget? leading}) {
+  IconData _audienceIcon(MapItemAudience audience) => switch (audience) {
+        MapItemAudience.private => Icons.lock_outline,
+        MapItemAudience.connections => Icons.people_outline,
+        MapItemAudience.members => Icons.groups_outlined,
+      };
+
+  Widget _picker({
+    required String label,
+    required bool enabled,
+    required Widget selection,
+    required List<Widget> options,
+    Widget? leading,
+  }) {
+    final palette = cl(context);
+    final safe = MediaQuery.viewPaddingOf(context);
+    final tabs = MapFeedTabBar.panelLayoutOf(context) == null
+        ? 0.0
+        : MapFeedTabBar.progressOf(context).value * MapFeedTabBar.barHeight;
+    return LayoutBuilder(builder: (context, constraints) {
+      return MenuAnchor(
+        useRootOverlay: true,
+        crossAxisUnconstrained: false,
+        alignmentOffset: const Offset(0, 5),
+        reservedPadding: EdgeInsets.fromLTRB(safe.left + 12, safe.top + 12,
+            safe.right + 12, safe.bottom + tabs + 12),
+        style: mapFeedMenuStyle(palette,
+            width: constraints.maxWidth, maxHeight: 270),
+        menuChildren: options,
+        builder: (context, controller, _) => Semantics(
+          button: enabled,
+          label: label == 'Save to' ? null : label,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(CLRadii.sm),
+            onTap: !enabled || options.isEmpty
+                ? null
+                : () {
+                    if (controller.isOpen) {
+                      controller.close();
+                    } else {
+                      controller.open();
+                    }
+                  },
+            child: InputDecorator(
+              decoration:
+                  _decoration(leading: leading).copyWith(enabled: enabled),
+              child: DefaultTextStyle.merge(
+                style: TextStyle(color: palette.text, fontSize: CLType.title),
+                child: Row(children: [
+                  Expanded(child: selection),
+                  if (enabled)
+                    Icon(Icons.keyboard_arrow_down,
+                        size: 18, color: palette.text2),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
+  }
+
+  Widget _pickerOption({
+    required Widget title,
+    required String detail,
+    required bool selected,
+    VoidCallback? onPressed,
+    Widget? leading,
+  }) {
+    final palette = cl(context);
+    return Semantics(
+      selected: selected,
+      child: MenuItemButton(
+        style: mapFeedMenuItemStyle(palette, selected),
+        onPressed: onPressed,
+        child: Row(spacing: 8, children: [
+          if (leading != null) leading,
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 3,
+                children: [
+                  DefaultTextStyle.merge(
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                      child: title),
+                  Text(detail,
+                      style: TextStyle(
+                        color:
+                            onPressed == null ? palette.text3 : palette.text2,
+                        fontSize: CLType.caption,
+                      )),
+                ],
+              ),
+            ),
+          ),
+          if (selected)
+            Icon(Icons.check_circle, size: 17, color: palette.brand),
+        ]),
+      ),
+    );
+  }
+
+  InputDecoration _decoration({String? hint, Widget? leading}) {
     final palette = cl(context);
     return InputDecoration(
       hintText: hint,
@@ -1147,7 +1283,7 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
       isDense: true,
       filled: true,
       fillColor: palette.input,
-      prefixIcon: leading ?? (prefix == null ? null : Icon(prefix, size: 18)),
+      prefixIcon: leading,
       contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
       enabledBorder: OutlineInputBorder(

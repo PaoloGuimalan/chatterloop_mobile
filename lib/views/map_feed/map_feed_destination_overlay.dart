@@ -13,6 +13,7 @@ class MapFeedDestinationOverlay extends StatelessWidget {
     required this.showDetails,
     required this.viewportInsets,
     this.isDroppedPin = false,
+    this.icon,
   });
 
   final ValueListenable<Offset?> point;
@@ -21,6 +22,7 @@ class MapFeedDestinationOverlay extends StatelessWidget {
   final bool showDetails;
   final EdgeInsets viewportInsets;
   final bool isDroppedPin;
+  final Widget? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -56,6 +58,7 @@ class MapFeedDestinationOverlay extends StatelessWidget {
                   padding: const EdgeInsets.only(bottom: 7),
                   child: MapFeedDestinationCard(
                     isDroppedPin: isDroppedPin,
+                    icon: icon,
                     details: showDetails
                         ? Padding(
                             padding: const EdgeInsets.fromLTRB(7, 2, 5, 2),
@@ -125,10 +128,12 @@ class MapFeedDestinationCard extends StatelessWidget {
     super.key,
     required this.isDroppedPin,
     this.details,
+    this.icon,
   });
 
   final bool isDroppedPin;
   final Widget? details;
+  final Widget? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -149,11 +154,14 @@ class MapFeedDestinationCard extends StatelessWidget {
               ),
               child: SizedBox.square(
                 dimension: 25,
-                child: Icon(
-                  isDroppedPin ? Icons.push_pin_rounded : Icons.flag_rounded,
-                  color: palette.brand,
-                  size: 17,
-                ),
+                child: icon ??
+                    Icon(
+                      isDroppedPin
+                          ? Icons.push_pin_rounded
+                          : Icons.flag_rounded,
+                      color: palette.brand,
+                      size: 17,
+                    ),
               ),
             ),
             if (details != null) details!,

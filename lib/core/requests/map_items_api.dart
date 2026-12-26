@@ -5,23 +5,11 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 
 import 'api_client.dart';
 import 'map_directions_api.dart';
+import 'map_item_icon.dart';
+
+export 'map_item_icon.dart';
 
 typedef Json = Map<String, dynamic>;
-
-class MapItemIcon {
-  const MapItemIcon(this.key, this.label, this.glyph, this.image);
-  factory MapItemIcon.fromJson(Json json) => MapItemIcon(
-        json['key'] as String,
-        json['label'] as String,
-        json['glyph'] as String? ?? '',
-        json['image_url'] as String?,
-      );
-
-  final String key;
-  final String label;
-  final String glyph;
-  final String? image;
-}
 
 class MapItemSource {
   const MapItemSource(this.id, this.name, this.handle, this.avatar,
@@ -71,9 +59,20 @@ enum MapItemAudience {
       };
 }
 
+enum MapItemPriority {
+  main('Main'),
+  high('High'),
+  scheduled('Scheduled'),
+  low('Low');
+
+  const MapItemPriority(this.label);
+  final String label;
+}
+
 class MapItem {
   const MapItem(this.id, this.place, this.description, this.icon, this.audience,
-      this.source, this.canEdit);
+      this.source, this.canEdit,
+      {this.priority = MapItemPriority.low});
 
   factory MapItem.fromJson(Json json) => MapItem(
         json['id'] as String,
@@ -83,6 +82,10 @@ class MapItem {
         MapItemAudience.values.byName(json['audience'] as String),
         MapItemSource.fromJson(json['source'] as Json),
         json['can_edit'] == true,
+        priority: MapItemPriority.values
+                .where((value) => value.name == json['priority'])
+                .firstOrNull ??
+            MapItemPriority.low,
       );
 
   final String id;
@@ -92,6 +95,10 @@ class MapItem {
   final MapItemAudience audience;
   final MapItemSource source;
   final bool canEdit;
+  final MapItemPriority priority;
+
+  MapPlace get destination => MapPlace(place.name, place.address, place.point,
+      itemId: id, itemIcon: icon);
 }
 
 typedef MapItemPage = ({List<MapItem> items, bool more});
@@ -143,9 +150,12 @@ class MapItemsApi {
   Future<MapItemsViewport> viewport(
       LatLngBounds bounds, double zoom, String? handle, CancelToken cancel,
       {List<LatLng>? footprint}) async {
+    final west = bounds.southwest.longitude;
+    final east = bounds.northeast.longitude;
+    final fullWorld = east - west >= 360 || east == west;
     final json = await _get('items/viewport/', cancel, {
-      'west': bounds.southwest.longitude,
-      'east': bounds.northeast.longitude,
+      'west': fullWorld ? -180 : west,
+      'east': fullWorld ? 180 : east,
       'south': bounds.southwest.latitude,
       'north': bounds.northeast.latitude,
       'zoom': zoom,
@@ -169,6 +179,7 @@ class MapItemsApi {
     required String description,
     required String icon,
     required MapItemAudience audience,
+    MapItemPriority priority = MapItemPriority.low,
     String? owner,
     MapItem? existing,
   }) async {
@@ -180,6 +191,7 @@ class MapItemsApi {
           : String.fromCharCodes(place.address.runes.take(500)),
       'icon_key': icon,
       'audience': audience.name,
+      'priority': priority.name,
     };
     final response = existing == null
         ? await _client.post<Json>('$_root/items/', options: _options, data: {

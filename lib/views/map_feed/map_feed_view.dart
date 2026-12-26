@@ -375,7 +375,7 @@ class _MapFeedViewState extends State<MapFeedView>
     _showDestinationDetails = showDestinationDetails;
     if (destinationChanged) {
       _destination = _directions.destination;
-      if (_items.selected?.place != _destination) _items.selected = null;
+      if (_items.selected?.id != _destination?.itemId) _items.selected = null;
       _savingPlace = false;
       if (_destination != null) _itemsOpen = false;
       _projectItems();
@@ -478,7 +478,7 @@ class _MapFeedViewState extends State<MapFeedView>
       _itemsOpen = false;
       _savingPlace = false;
     });
-    _directions.selectPlace(item.place);
+    _directions.selectPlace(item.destination);
     final safe = MediaQuery.paddingOf(context);
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
@@ -591,6 +591,8 @@ class _MapFeedViewState extends State<MapFeedView>
             mapFeedRouteSource,
             mapFeedRouteData(_directions.routes, _directions.selected,
                 guiding: _directions.guiding || _directions.arrived,
+                dotted: (_directions.guiding || _directions.arrived) &&
+                    _directions.transport == MapTransport.walk,
                 progress: _directions.pathProgress),
           );
         } on PlatformException {
@@ -1057,6 +1059,10 @@ class _MapFeedViewState extends State<MapFeedView>
   void _focusEdgeDestination(EdgeInsets insets, {double minZoom = 0}) {
     final destination = _destination;
     if (destination == null) return;
+    _inspectMapPoint(destination.point, insets, minZoom: minZoom);
+  }
+
+  void _inspectMapPoint(LatLng point, EdgeInsets insets, {double minZoom = 0}) {
     if (_following) {
       if (_focusMode == _FocusMode.autoFocus) {
         _pauseAutoFocus();
@@ -1066,7 +1072,7 @@ class _MapFeedViewState extends State<MapFeedView>
         unawaited(_renderLocationFrame());
       }
     }
-    unawaited(_focusEdgePoint(destination.point, insets, minZoom: minZoom));
+    unawaited(_focusEdgePoint(point, insets, minZoom: minZoom));
   }
 
   void _focusEdgeLocation(EdgeInsets insets) {
@@ -1495,7 +1501,7 @@ class _MapFeedViewState extends State<MapFeedView>
     final locationEnabled = location?.enabled ?? false;
     final viewportInsets = EdgeInsets.fromLTRB(
       safeInsets.left +
-          (landscape && destination != null
+          (landscape && _directionsLayout.landscape
               ? landscapeDirectionsWidth + _controlsMargin
               : 0),
       safeInsets.top +
@@ -1504,6 +1510,27 @@ class _MapFeedViewState extends State<MapFeedView>
       safeInsets.right,
       bottomControlInset + panelLift,
     );
+    final rightControls = [
+      if (!landscape && !_savingPlace) ...[
+        Rect.fromLTWH(
+          rightControlsLeft,
+          controlsTop,
+          _controlSize,
+          math.min(portraitControlsHeight,
+              math.max(0.0, screen.height - controlsTop - controlsBottom)),
+        ),
+        Rect.fromLTWH(
+          rightControlsLeft,
+          screen.height - themeButtonBottom - _controlSize,
+          _controlSize,
+          _controlSize,
+        ),
+      ],
+    ];
+    final savedDestinationIcon = destination?.itemIcon;
+    final destinationArt = savedDestinationIcon == null
+        ? null
+        : MapItemArt(savedDestinationIcon, size: 19, color: palette.brand);
     final (locationLabel, locationIcon) = switch (location) {
       DeviceLocationController(backgroundEnabled: true) => (
           'Background location on. Tap to turn off location.',
@@ -1615,11 +1642,20 @@ class _MapFeedViewState extends State<MapFeedView>
             Positioned.fill(
                 child: MapItemPins(
                     controller: _items,
-                    onTap: _selectItem,
-                    hideSelected: _directions.guiding)),
+                    viewportInsets: viewportInsets,
+                    rightControls: rightControls,
+                    destinationId: item == null ? destination?.itemId : null,
+                    onTap: (pin, edge) {
+                      if (_directions.guiding || (edge && pin.id == item?.id)) {
+                        _inspectMapPoint(pin.place.point, viewportInsets,
+                            minZoom: 16);
+                      } else {
+                        _selectItem(pin);
+                      }
+                    })),
           if (_styleReady &&
               destination != null &&
-              (item == null || _directions.guiding) &&
+              item == null &&
               !_directionsLayout.searching)
             Positioned.fill(
               child: MapFeedDestinationOverlay(
@@ -1629,6 +1665,7 @@ class _MapFeedViewState extends State<MapFeedView>
                 showDetails: _showDestinationDetails,
                 viewportInsets: viewportInsets,
                 isDroppedPin: destination.isDroppedPin,
+                icon: destinationArt,
               ),
             ),
           if (location != null)
@@ -1654,24 +1691,9 @@ class _MapFeedViewState extends State<MapFeedView>
             Positioned.fill(
               child: MapFeedEdgeMarkers(
                 viewportInsets: viewportInsets,
-                rightControls: [
-                  if (!landscape) ...[
-                    Rect.fromLTWH(
-                      rightControlsLeft,
-                      controlsTop,
-                      _controlSize,
-                      math.min(portraitControlsHeight,
-                          screen.height - controlsTop - controlsBottom),
-                    ),
-                    Rect.fromLTWH(
-                      rightControlsLeft,
-                      screen.height - themeButtonBottom - _controlSize,
-                      _controlSize,
-                      _controlSize,
-                    ),
-                  ],
-                ],
-                destination: destination,
+                rightControls: rightControls,
+                destination: item == null ? destination : null,
+                destinationIcon: destinationArt,
                 destinationPoint: _destinationOnScreen,
                 onDestinationTap: destination == null
                     ? null

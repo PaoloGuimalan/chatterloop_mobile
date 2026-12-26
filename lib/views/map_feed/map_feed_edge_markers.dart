@@ -20,10 +20,8 @@ class MapFeedEdgeMarkers extends StatelessWidget {
     required this.locationPoint,
     required this.user,
     required this.onLocationTap,
+    this.destinationIcon,
   });
-
-  static const _touchSize = 44.0;
-  static const _margin = 8.0;
 
   final EdgeInsets viewportInsets;
   final List<Rect> rightControls;
@@ -33,6 +31,7 @@ class MapFeedEdgeMarkers extends StatelessWidget {
   final ValueListenable<Offset?> locationPoint;
   final UserAccount user;
   final VoidCallback? onLocationTap;
+  final Widget? destinationIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -61,11 +60,12 @@ class MapFeedEdgeMarkers extends StatelessWidget {
         animation: Listenable.merge([destinationPoint, locationPoint]),
         child: avatar,
         builder: (context, avatar) {
-          final destinationBounds =
-              _markerBounds(viewport, destinationPoint.value);
+          final destinationBounds = mapFeedEdgeMarkerBounds(
+              viewport, destinationPoint.value, rightControls);
           final locationBounds = onLocationTap == null
               ? null
-              : _markerBounds(viewport, locationPoint.value);
+              : mapFeedEdgeMarkerBounds(
+                  viewport, locationPoint.value, rightControls);
           return Stack(children: [
             if (destinationBounds != null &&
                 destination != null &&
@@ -74,7 +74,9 @@ class MapFeedEdgeMarkers extends StatelessWidget {
                 destinationBounds,
                 'Focus destination',
                 onDestinationTap,
-                MapFeedDestinationCard(isDroppedPin: destination.isDroppedPin),
+                MapFeedDestinationCard(
+                    isDroppedPin: destination.isDroppedPin,
+                    icon: destinationIcon),
               ),
             if (locationBounds != null)
               _button(
@@ -83,34 +85,6 @@ class MapFeedEdgeMarkers extends StatelessWidget {
         },
       );
     });
-  }
-
-  Rect? _markerBounds(Rect viewport, Offset? point) {
-    if (point == null || !point.isFinite || viewport.contains(point)) {
-      return null;
-    }
-    final bounds = viewport.deflate(_touchSize / 2 + _margin);
-    if (bounds.isEmpty) return null;
-
-    // Intersect the ray from the visible map center with the marker bounds.
-    final direction = point - bounds.center;
-    final horizontal = direction.dx.abs() / (bounds.width / 2);
-    final vertical = direction.dy.abs() / (bounds.height / 2);
-    final center = bounds.center + direction / math.max(horizontal, vertical);
-    final rect =
-        Rect.fromCenter(center: center, width: _touchSize, height: _touchSize);
-    return _clearRightControls(rect, viewport);
-  }
-
-  Rect _clearRightControls(Rect badge, Rect viewport) {
-    for (final control in rightControls) {
-      if (badge.overlaps(control.inflate(_margin))) {
-        final left = math.max(
-            viewport.left + _margin, control.left - badge.width - _margin);
-        badge = badge.shift(Offset(left - badge.left, 0));
-      }
-    }
-    return badge;
   }
 
   Widget _button(Rect bounds, String label, VoidCallback onTap, Widget marker) {
@@ -129,4 +103,29 @@ class MapFeedEdgeMarkers extends StatelessWidget {
       ),
     );
   }
+}
+
+Rect? mapFeedEdgeMarkerBounds(
+    Rect viewport, Offset? point, List<Rect> rightControls) {
+  const touchSize = 44.0;
+  const margin = 8.0;
+  if (point == null || !point.isFinite || viewport.contains(point)) return null;
+  final bounds = viewport.deflate(touchSize / 2 + margin);
+  if (bounds.isEmpty) return null;
+
+  // Intersect the ray from the visible map center with the marker bounds.
+  final direction = point - bounds.center;
+  final horizontal = direction.dx.abs() / (bounds.width / 2);
+  final vertical = direction.dy.abs() / (bounds.height / 2);
+  final center = bounds.center + direction / math.max(horizontal, vertical);
+  var badge =
+      Rect.fromCenter(center: center, width: touchSize, height: touchSize);
+  for (final control in rightControls) {
+    if (badge.overlaps(control.inflate(margin))) {
+      final left =
+          math.max(viewport.left + margin, control.left - badge.width - margin);
+      badge = badge.shift(Offset(left - badge.left, 0));
+    }
+  }
+  return badge;
 }

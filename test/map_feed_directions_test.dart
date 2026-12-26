@@ -6,6 +6,7 @@ import 'package:chatterloop_app/core/requests/map_items_api.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_camera.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_directions_controller.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_directions_view.dart';
+import 'package:chatterloop_app/views/map_feed/map_feed_items_controller.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_items_widgets.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_mode_picker.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_pin_gesture.dart';
@@ -327,10 +328,66 @@ void main() {
       () {
     final routes = [_primary, _alternative];
     final features = mapFeedRouteData(routes, 1)['features'] as List;
-    expect((features[0] as Map)['properties'], {'route': 0, 'selected': false});
-    expect((features[1] as Map)['properties'], {'route': 1, 'selected': true});
+    expect(features[0]['properties'],
+        {'route': 0, 'selected': false, 'dotted': false});
+    expect(features[1]['properties'],
+        {'route': 1, 'selected': true, 'dotted': false});
     expect(
         mapFeedRouteData(routes, 1, guiding: true)['features'], hasLength(1));
+    final walking = mapFeedRouteData(routes, 1,
+        guiding: true,
+        dotted: true,
+        progress: (completed: _primary.points, remaining: _alternative.points));
+    expect(walking['features'].map((feature) => feature['properties']), [
+      {'route': 1, 'selected': true, 'dotted': true},
+      {'completed': true, 'dotted': true},
+    ]);
+  });
+
+  testWidgets('only Main and focused items get edge markers', (tester) async {
+    final controller = MapFeedItemsController(_ItemsApi(0), null);
+    addTearDown(controller.dispose);
+    MapItem item(String name, MapItemPriority priority) => MapItem(
+        name,
+        MapPlace(name, '', _origin),
+        '',
+        const MapItemIcon('pin', 'Pin', 'pin', null),
+        MapItemAudience.private,
+        const MapItemSource('self', 'Self', 'self', null, false, true, false),
+        true,
+        priority: priority);
+    final main = item('Main pin', MapItemPriority.main);
+    final high = item('High pin', MapItemPriority.high);
+    final focused = item('Focused pin', MapItemPriority.low);
+    controller.selected = focused;
+    controller.projected.value = [
+      (item: main, point: const Offset(-100, 250)),
+      (item: high, point: const Offset(900, 250)),
+      (item: focused, point: const Offset(900, 250)),
+    ];
+    String? edgeTap;
+    await tester.pumpWidget(MaterialApp(
+        theme: buildCLTheme(Brightness.dark),
+        home: Scaffold(
+            body: MapItemPins(
+          controller: controller,
+          rightControls: const [],
+          viewportInsets: EdgeInsets.zero,
+          onTap: (item, edge) {
+            if (edge) edgeTap = item.id;
+          },
+        ))));
+    expect(find.byTooltip('High pin'), findsNothing);
+    expect(tester.getCenter(find.byTooltip('Main pin')).dx, lessThan(50));
+    expect(
+        tester.getCenter(find.byTooltip('Focused pin')).dx, greaterThan(750));
+    await tester.tap(find.byTooltip('Focused pin'));
+    expect(edgeTap, focused.id);
+    controller.projected.value = [(item: high, point: const Offset(400, 250))];
+    await tester.pump();
+    final pin = find.descendant(
+        of: find.byTooltip('High pin'), matching: find.byType(Material));
+    expect(tester.widget<Material>(pin).color!.a, 1);
   });
 
   testWidgets(

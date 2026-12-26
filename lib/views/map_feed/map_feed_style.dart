@@ -21,6 +21,7 @@ const mapFeedRouteAlternativesLayer = 'chatterloop-route-alternatives';
 
 Map<String, dynamic> mapFeedRouteData(List<MapRoute> routes, int selected,
         {bool guiding = false,
+        bool dotted = false,
         ({List<LatLng> completed, List<LatLng> remaining})? progress}) =>
     {
       'type': 'FeatureCollection',
@@ -38,7 +39,11 @@ Map<String, dynamic> mapFeedRouteData(List<MapRoute> routes, int selected,
                     [point.longitude, point.latitude],
                 ],
               },
-              'properties': {'route': index, 'selected': index == selected},
+              'properties': {
+                'route': index,
+                'selected': index == selected,
+                'dotted': dotted
+              },
             },
         if (progress != null)
           {
@@ -50,7 +55,7 @@ Map<String, dynamic> mapFeedRouteData(List<MapRoute> routes, int selected,
                   [point.longitude, point.latitude]
               ],
             },
-            'properties': {'completed': true},
+            'properties': {'completed': true, 'dotted': dotted},
           },
       ],
     };
@@ -130,24 +135,25 @@ Future<String> loadMapFeedStyle(
     'data': mapFeedRouteData(const [], 0)
   };
   final routeLayers = [
-    {
-      'id': 'chatterloop-route-completed',
-      'type': 'line',
-      'source': mapFeedRouteSource,
-      'filter': [
-        '==',
-        ['get', 'completed'],
-        true
-      ],
-      'layout': {'line-cap': 'round', 'line-join': 'round'},
-      'paint': {'line-color': dark ? '#6586b6' : '#92b3e1', 'line-width': 5},
-    },
+    for (final dotted in [false, true])
+      _routeLine(
+          dotted
+              ? 'chatterloop-route-completed-walking'
+              : 'chatterloop-route-completed',
+          true,
+          dark ? '#6586b6' : '#92b3e1',
+          5,
+          property: 'completed',
+          dotted: dotted),
     _routeLine(
         mapFeedRouteAlternativesLayer, false, dark ? '#7594ba' : '#91b6eb', 5),
     _routeLine(
         'chatterloop-route-outline', true, dark ? '#151a23' : '#ffffff', 8),
     _routeLine(
         mapFeedRouteSelectedLayer, true, dark ? '#6aa6fa' : '#1769d1', 5.5),
+    _routeLine(
+        'chatterloop-route-walking', true, dark ? '#6aa6fa' : '#1769d1', 5.5,
+        dotted: true),
   ];
   layers.insertAll(buildingsIndex, routeLayers);
 
@@ -203,7 +209,8 @@ bool _isStreetLabel(dynamic layer) {
 }
 
 Map<String, dynamic> _routeLine(
-        String id, bool selected, String color, double width) =>
+        String id, bool selected, String color, double width,
+        {String property = 'selected', bool dotted = false}) =>
     {
       'id': id,
       'type': 'line',
@@ -217,12 +224,21 @@ Map<String, dynamic> _routeLine(
         ],
         [
           '==',
-          ['get', 'selected'],
+          ['get', property],
           selected
-        ]
+        ],
+        [
+          '==',
+          ['get', 'dotted'],
+          dotted
+        ],
       ],
       'layout': {'line-cap': 'round', 'line-join': 'round'},
-      'paint': {'line-color': color, 'line-width': width},
+      'paint': {
+        'line-color': color,
+        'line-width': width,
+        if (dotted) 'line-dasharray': [0.1, 2],
+      },
     };
 
 void _addBuildingLayer(

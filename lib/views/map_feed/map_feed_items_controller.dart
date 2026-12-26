@@ -20,7 +20,14 @@ class MapFeedItemsController {
   final source = ValueNotifier<MapItemSource?>(null);
   final unavailable = ValueNotifier(false);
   List<MapItem> _items = [];
-  MapItem? selected;
+  MapItem? _selected;
+  MapItem? get selected => _selected;
+  set selected(MapItem? item) {
+    if (identical(_selected, item)) return;
+    _selected = item;
+    _markerRevision++;
+  }
+
   Timer? _timer;
   CancelToken? _cancel;
   String? _boundsKey;
@@ -53,42 +60,28 @@ class MapFeedItemsController {
       if (_disposed || request != _request) return;
       final south = bounds.southwest;
       final north = bounds.northeast;
-      final longitudeSpan = (north.longitude - south.longitude + 360) % 360;
-      double mercator(double latitude) =>
-          math.log(math.tan(math.pi / 4 + latitude * math.pi / 360)) *
-          180 /
-          math.pi;
-      final wide = longitudeSpan > .25 ||
-          mercator(north.latitude) - mercator(south.latitude) > .25;
-      final overview = zoom < 15 || wide;
-      if (overview && handle == null) {
-        _cancel?.cancel();
-        _boundsKey = null;
-        _replace([], onChanged);
-        return;
-      }
-      final key = overview
-          ? 'scope'
-          : [
-              south.latitude,
-              south.longitude,
-              north.latitude,
-              north.longitude,
-              camera.bearing,
-              camera.tilt
-            ].map((value) => value.toStringAsFixed(5)).join(',');
+      final key = [
+        south.latitude,
+        south.longitude,
+        north.latitude,
+        north.longitude,
+        camera.bearing,
+        camera.tilt,
+        zoom,
+      ].map((value) => value.toStringAsFixed(5)).join(',');
       if (key == _boundsKey) return;
       _cancel?.cancel();
       _boundsKey = key;
       final cancel = _cancel = CancelToken();
-      if (overview) _replace([], onChanged);
-      final footprint =
-          !overview && size != null && (camera.tilt != 0 || camera.bearing != 0)
-              ? await _groundFootprint(map, size, scale, bounds)
-              : null;
+      final fullWorld = north.longitude - south.longitude >= 360 ||
+          north.longitude == south.longitude;
+      final footprint = !fullWorld &&
+              size != null &&
+              (camera.tilt != 0 || camera.bearing != 0)
+          ? await _groundFootprint(map, size, scale, bounds)
+          : null;
       if (_disposed || cancel.isCancelled) return;
-      final result = await api.viewport(
-          bounds, wide ? math.min(zoom, 14.99) : zoom, handle, cancel,
+      final result = await api.viewport(bounds, zoom, handle, cancel,
           footprint: footprint);
       if (_disposed || cancel.isCancelled) return;
       source.value = result.source;
@@ -202,7 +195,9 @@ class MapFeedItemsController {
             : mapFeedAnchorOffset(raw, item.place.point, camera, size, insets);
         if (point != null &&
             point.isFinite &&
-            (Offset.zero & size).contains(point)) {
+            ((Offset.zero & size).contains(point) ||
+                item.id == selected?.id ||
+                item.priority == MapItemPriority.main)) {
           visible.add((item: item, point: point));
         }
       }

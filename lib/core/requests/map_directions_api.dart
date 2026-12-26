@@ -2,6 +2,8 @@ import 'package:chatterloop_app/core/requests/api_client.dart';
 import 'package:dio/dio.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
+import 'map_item_icon.dart';
+
 enum MapTransport {
   car('drive', 'Car'),
   motorcycle('motorcycle', 'Motorcycle'),
@@ -31,7 +33,7 @@ enum MapAvoid {
 
 class MapPlace {
   const MapPlace(this.name, this.address, this.point,
-      {this.isDroppedPin = false});
+      {this.isDroppedPin = false, this.itemId, this.itemIcon});
 
   factory MapPlace.droppedPin(LatLng point) => MapPlace(
         'Dropped pin',
@@ -46,12 +48,18 @@ class MapPlace {
         LatLng(_coordinate(json['latitude'], 90),
             _coordinate(json['longitude'], 180)),
         isDroppedPin: json['is_dropped_pin'] == true,
+        itemId: json['item_id'] as String?,
+        itemIcon: json['item_icon'] is Map<String, dynamic>
+            ? MapItemIcon.fromJson(json['item_icon'] as Map<String, dynamic>)
+            : null,
       );
 
   final String name;
   final String address;
   final LatLng point;
   final bool isDroppedPin;
+  final String? itemId;
+  final MapItemIcon? itemIcon;
 
   Map<String, Object> toJson() => {
         'name': name,
@@ -59,6 +67,8 @@ class MapPlace {
         'latitude': point.latitude,
         'longitude': point.longitude,
         if (isDroppedPin) 'is_dropped_pin': true,
+        if (itemId != null) 'item_id': itemId!,
+        if (itemIcon != null) 'item_icon': itemIcon!.toJson(),
       };
 }
 
