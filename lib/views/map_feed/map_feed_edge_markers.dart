@@ -9,7 +9,7 @@ import 'package:flutter/material.dart';
 
 import 'map_feed_destination_overlay.dart';
 
-const mapFeedEdgeMarkerOpacity = .6;
+const mapFeedEdgeMarkerOpacity = .7;
 
 class MapFeedEdgeMarkers extends StatelessWidget {
   const MapFeedEdgeMarkers({

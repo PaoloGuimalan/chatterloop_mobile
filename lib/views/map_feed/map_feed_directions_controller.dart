@@ -186,6 +186,13 @@ class MapFeedDirectionsController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void updateSavedDestination(MapPlace place) {
+    if (place.itemId == null || destination?.itemId != place.itemId) return;
+    destination = place;
+    if (guiding || resumeAvailable) _persistTrip();
+    notifyListeners();
+  }
+
   void requestDirections() {
     if (destination == null || directionsRequested) return;
     directionsRequested = true;

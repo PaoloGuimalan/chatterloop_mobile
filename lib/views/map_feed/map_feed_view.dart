@@ -374,12 +374,17 @@ class _MapFeedViewState extends State<MapFeedView>
         _showDestinationDetails != showDestinationDetails;
     _showDestinationDetails = showDestinationDetails;
     if (destinationChanged) {
+      final previous = _destination;
       _destination = _directions.destination;
       if (_items.selected?.id != _destination?.itemId) _items.selected = null;
-      _savingPlace = false;
-      if (_destination != null) _itemsOpen = false;
+      final sameSavedPlace =
+          previous?.itemId != null && previous?.itemId == _destination?.itemId;
+      if (!sameSavedPlace) {
+        _savingPlace = false;
+        if (_destination != null) _itemsOpen = false;
+        _destinationOnScreen.value = null;
+      }
       _projectItems();
-      _destinationOnScreen.value = null;
       if (_destination != null) _projectPosition();
     }
     if (previewing && !_lastPreviewing) {
@@ -419,7 +424,7 @@ class _MapFeedViewState extends State<MapFeedView>
     if (!mounted || layout == _directionsLayout) return;
     setState(() => _directionsLayout = layout);
     _shellPanelLayout?.value = layout;
-    if (!layout.searching && _directions.previewing) {
+    if (!layout.searching && !_savingPlace && _directions.previewing) {
       _scheduleRouteFit();
     }
   }
@@ -491,6 +496,31 @@ class _MapFeedViewState extends State<MapFeedView>
     final bottom = landscape ? 18.0 : math.max(_directionsLayout.height, 165.0);
     _focusEdgeDestination(safe + EdgeInsets.fromLTRB(left, 58, 52, bottom),
         minZoom: 16);
+  }
+
+  void _applySavedItem(MapItem item, MapPlace editedPlace) {
+    final editorIsCurrent =
+        _savingPlace && identical(_destination, editedPlace);
+    _items.applySavedItem(item);
+    if (_destination?.itemId == item.id) {
+      if (editorIsCurrent) setState(() => _savingPlace = false);
+      _directions.updateSavedDestination(item.destination);
+    } else if (editorIsCurrent) {
+      _selectItem(item);
+    }
+    _refreshItems();
+  }
+
+  void _removeSavedItem(MapItem item) {
+    _items.remove(item.id);
+    if (!_directions.guiding && _destination?.itemId == item.id) {
+      _directions.clearDestination();
+      setState(() {
+        _itemsOpen = true;
+        _savingPlace = false;
+      });
+    }
+    _refreshItems();
   }
 
   void _openItemSource(MapItemSource source) {
@@ -1501,6 +1531,7 @@ class _MapFeedViewState extends State<MapFeedView>
     final location = _location;
     final destination = _destination;
     final item = _items.selected;
+    final itemAccount = _itemAccount;
     final showItemPanel = (_savingPlace && destination != null) || _itemsOpen;
     final locationEnabled = location?.enabled ?? false;
     final viewportInsets = EdgeInsets.fromLTRB(
@@ -1894,23 +1925,23 @@ class _MapFeedViewState extends State<MapFeedView>
                       ),
                 itemsPanel: _savingPlace && destination != null
                     ? SaveMapPlacePanel(
+                        key: ValueKey(item?.id ?? destination),
                         api: _items.api,
                         place: destination,
                         item: item,
                         handle: widget.scopeHandle,
                         onClose: _closeItems,
                         onSaved: (saved) {
-                          _selectItem(saved);
-                          _refreshItems(invalidate: true);
+                          if (mounted && _itemAccount == itemAccount) {
+                            _applySavedItem(saved, destination);
+                          }
                         },
                         onDeleted: () {
-                          if (item != null) _items.remove(item.id);
-                          _directions.clearDestination();
-                          setState(() {
-                            _itemsOpen = true;
-                            _savingPlace = false;
-                          });
-                          _refreshItems(invalidate: true);
+                          if (mounted &&
+                              _itemAccount == itemAccount &&
+                              item != null) {
+                            _removeSavedItem(item);
+                          }
                         },
                       )
                     : _itemsOpen

@@ -39,10 +39,7 @@ class MapFeedItemsController {
 
   void refresh(MapLibreMapController? map, VoidCallback onChanged,
       {bool invalidate = false, Size? viewSize, double scale = 1}) {
-    if (invalidate) {
-      _cancel?.cancel();
-      _boundsKey = null;
-    }
+    if (invalidate) _invalidateViewport();
     _timer?.cancel();
     if (map == null || _disposed) return;
     _timer = Timer(const Duration(milliseconds: 320),
@@ -138,15 +135,43 @@ class MapFeedItemsController {
   }
 
   void remove(String id) {
+    _invalidateViewport();
     _items = _items.where((item) => item.id != id).toList(growable: false);
+    if (_selected?.id == id) _selected = null;
     _markerRevision++;
+    if (projected.value.any((marker) => marker.item.id == id)) {
+      projected.value = projected.value
+          .where((marker) => marker.item.id != id)
+          .toList(growable: false);
+    }
+  }
+
+  void applySavedItem(MapItem item) {
+    _invalidateViewport();
+    _items = [
+      for (final previous in _items) previous.id == item.id ? item : previous,
+    ];
+    if (_selected?.id == item.id) _selected = item;
+    _markerRevision++;
+    if (projected.value.any((marker) => marker.item.id == item.id)) {
+      projected.value = [
+        for (final marker in projected.value)
+          marker.item.id == item.id
+              ? (item: item, point: marker.point)
+              : marker,
+      ];
+    }
+  }
+
+  void _invalidateViewport() {
+    _cancel?.cancel();
+    _request++;
+    _boundsKey = null;
   }
 
   void reset() {
     _timer?.cancel();
-    _cancel?.cancel();
-    _boundsKey = null;
-    _request++;
+    _invalidateViewport();
     _markerRevision++;
     _items = [];
     selected = null;

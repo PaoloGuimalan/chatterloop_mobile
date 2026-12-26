@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:maplibre_gl/maplibre_gl.dart' show LatLng;
 
+import 'map_palm_tree_icon.dart';
+
 // MapTiler's public client key also serves the web Map Feed. Builds can
 // supply a platform-specific public key using --dart-define.
 const _mapTilerClientKey = String.fromEnvironment(
@@ -128,7 +130,8 @@ Future<String> loadMapFeedStyle(
   }
   sources[mapFeedLocationSource] = {
     'type': 'geojson',
-    'data': mapFeedLocationData()
+    'data': mapFeedLocationData(),
+    'attribution': mapPalmTreeAttribution,
   };
   layers.removeWhere((layer) =>
       layer['id'] == mapFeedLocationSource ||

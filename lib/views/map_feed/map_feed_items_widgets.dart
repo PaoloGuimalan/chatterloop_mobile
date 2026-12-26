@@ -20,6 +20,7 @@ import 'package:flutter/material.dart';
 import 'map_feed_items_controller.dart';
 import 'map_feed_edge_markers.dart';
 import 'map_feed_menu.dart';
+import 'map_palm_tree_icon.dart';
 
 class MapItemArt extends StatelessWidget {
   const MapItemArt(this.item, {super.key, this.size = 21, this.color});
@@ -50,12 +51,15 @@ class MapItemArt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final glyph = Icon(_glyph(item.glyph), color: color, size: size);
+    final iconTheme = IconTheme.of(context);
+    final tint = color ?? iconTheme.color ?? cl(context).text2;
+    final iconColor = tint.withValues(alpha: tint.a * (iconTheme.opacity ?? 1));
+    final glyph = item.glyph == 'palm_tree'
+        ? MapPalmTreeIcon(size: size, color: iconColor)
+        : Icon(_glyph(item.glyph), color: color, size: size);
     final image = item.image;
     if (image == null || image.isEmpty) return glyph;
 
-    final iconTheme = IconTheme.of(context);
-    final tint = color ?? iconTheme.color ?? cl(context).text2;
     // Center loosens the pin or picker tile's constraints. A font glyph has
     // space around its painted shape, so inset image artwork within that size.
     return Center(
@@ -66,7 +70,7 @@ class MapItemArt extends StatelessWidget {
         width: size * .85,
         height: size * .85,
         fit: BoxFit.contain,
-        color: tint.withValues(alpha: tint.a * (iconTheme.opacity ?? 1)),
+        color: iconColor,
         colorBlendMode: BlendMode.srcIn,
         errorBuilder: (_, __, ___) => glyph,
       ),
@@ -124,8 +128,9 @@ class MapItemPins extends StatelessWidget {
     final bounds = edge ??
         Rect.fromLTWH(marker.point.dx - 18, marker.point.dy - 39, 36, 36);
     final palette = cl(context);
-    final fill = selected ? palette.brand : palette.surface;
-    final outline = selected ? palette.surface : palette.border;
+    final fill = selected
+        ? palette.brand
+        : Color.alphaBlend(palette.brandSoft, palette.surface);
     return Positioned.fromRect(
       key: ValueKey(item.id),
       rect: bounds,
@@ -154,7 +159,8 @@ class MapItemPins extends StatelessWidget {
                             height: 9,
                             decoration: BoxDecoration(
                               color: fill,
-                              border: Border.all(color: outline, width: 1.5),
+                              border: Border.all(
+                                  color: palette.surface, width: 1.5),
                             ),
                           ),
                         ),
@@ -164,11 +170,11 @@ class MapItemPins extends StatelessWidget {
                       color: fill,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(11),
-                        side: BorderSide(color: outline, width: 2),
+                        side: BorderSide(color: palette.surface, width: 2),
                       ),
                       child: SizedBox.expand(
                         child: MapItemArt(item.icon,
-                            color: selected ? Colors.white : palette.text2),
+                            color: selected ? Colors.white : palette.brand),
                       ),
                     ),
                     if (item.source.isRealm)
@@ -855,6 +861,7 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
 
   Future<void> _save() async {
     if (_busy || _name.text.trim().isEmpty) return;
+    final onSaved = widget.onSaved;
     setState(() {
       _busy = true;
       _error = null;
@@ -871,7 +878,7 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
         owner: _owner,
         existing: widget.item,
       );
-      if (mounted) widget.onSaved(item);
+      onSaved(item);
     } catch (error) {
       if (mounted) {
         setState(() =>
@@ -885,13 +892,14 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
   Future<void> _deleteItem() async {
     final item = widget.item;
     if (item == null || _busy) return;
+    final onDeleted = widget.onDeleted;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
       await widget.api.delete(item);
-      if (mounted) widget.onDeleted();
+      onDeleted();
     } catch (error) {
       if (mounted) {
         setState(() =>

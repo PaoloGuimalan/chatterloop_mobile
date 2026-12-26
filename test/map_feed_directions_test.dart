@@ -11,6 +11,7 @@ import 'package:chatterloop_app/views/map_feed/map_feed_items_widgets.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_mode_picker.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_pin_gesture.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_style.dart';
+import 'package:chatterloop_app/views/map_feed/map_palm_tree_icon.dart';
 import 'package:chatterloop_app/views/shell/map_feed_tab_bar.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -413,6 +414,28 @@ void main() {
     expect(find.byType(Image), findsNothing);
   });
 
+  testWidgets('bundled palm artwork uses the map item size and icon theme',
+      (tester) async {
+    const color = Color(0xFF99A1B1);
+    await tester.pumpWidget(const MaterialApp(
+      home: Center(
+        child: IconTheme(
+          data: IconThemeData(color: color),
+          child: SizedBox.square(
+            dimension: 42,
+            child: MapItemArt(
+                MapItemIcon('palm_tree', 'Palm tree', 'palm_tree', null)),
+          ),
+        ),
+      ),
+    ));
+    final palm = find.byType(MapPalmTreeIcon);
+    expect(tester.widget<MapPalmTreeIcon>(palm).color, color);
+    final art = find.descendant(of: palm, matching: find.byType(CustomPaint));
+    expect(tester.getSize(art), const Size.square(21));
+    expect(find.byType(Image), findsNothing);
+  });
+
   testWidgets('image pin art keeps the icon size and tint inside a picker tile',
       (tester) async {
     const tileSize = 42.0;
@@ -478,7 +501,7 @@ void main() {
     for (final label in ['Main pin', 'Focused pin']) {
       final opacity = find.descendant(
           of: find.byTooltip(label), matching: find.byType(Opacity));
-      expect(tester.widget<Opacity>(opacity).opacity, .6);
+      expect(tester.widget<Opacity>(opacity).opacity, .7);
     }
     await tester.tap(find.byTooltip('Focused pin'));
     expect(edgeTap, focused.id);
@@ -486,13 +509,14 @@ void main() {
     await tester.pump();
     final pin = find.descendant(
         of: find.byTooltip('High pin'), matching: find.byType(Material));
-    expect(tester.widget<Material>(pin).color, CLPalette.dark.surface);
+    expect(tester.widget<Material>(pin).color,
+        Color.alphaBlend(CLPalette.dark.brandSoft, CLPalette.dark.surface));
     final opacity = find.descendant(
         of: find.byTooltip('High pin'), matching: find.byType(Opacity));
     expect(tester.widget<Opacity>(opacity).opacity, 1);
     final art = find.descendant(
         of: find.byTooltip('High pin'), matching: find.byType(MapItemArt));
-    expect(tester.widget<MapItemArt>(art).color, CLPalette.dark.text2);
+    expect(tester.widget<MapItemArt>(art).color, CLPalette.dark.brand);
   });
 
   testWidgets(

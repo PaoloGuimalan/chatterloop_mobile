@@ -8,17 +8,20 @@ import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/location/device_location.dart';
 import 'package:chatterloop_app/core/location/map_navigation_audio.dart';
 import 'package:chatterloop_app/core/requests/map_directions_api.dart';
+import 'package:chatterloop_app/core/requests/map_items_api.dart';
 import 'package:chatterloop_app/core/utils/map_feed_prefs.dart';
 import 'package:chatterloop_app/core/utils/map_theme_store.dart';
 import 'package:chatterloop_app/models/map_theme.dart';
 import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_destination_overlay.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_directions_view.dart';
+import 'package:chatterloop_app/views/map_feed/map_feed_items_widgets.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_location_overlays.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_road_snap.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_style.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_view.dart';
 import 'package:chatterloop_app/views/shell/map_feed_tab_bar.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -87,8 +90,183 @@ class _RecordingNavigationAudio extends MapNavigationAudio {
   }
 }
 
+class _EditableMapItems extends MapItemsApi {
+  _EditableMapItems() : super(client: Dio());
+
+  static const source =
+      MapItemSource('maya', 'Maya Santos', 'maya', null, false, true, false);
+  static const cafe = MapItemIcon('cafe', 'Café', 'local_cafe', null);
+  static const mountain = MapItemIcon('mountain', 'Mountain', 'terrain', null);
+
+  MapItem? item = const MapItem(
+    'pin-a',
+    MapPlace('Old stop', 'Manila', LatLng(14.6, 121)),
+    'Old description',
+    cafe,
+    MapItemAudience.private,
+    source,
+    true,
+  );
+  bool failNextSave = true;
+  bool delayViewport = false;
+  final viewportReply = Completer<MapItemsViewport>();
+
+  @override
+  Future<MapItemSources> sources(CancelToken cancel) async =>
+      (personal: source, realms: <MapItemSource>[]);
+
+  @override
+  Future<List<MapItemIcon>> icons(CancelToken cancel) async => [cafe, mountain];
+
+  @override
+  Future<MapItemPage> list(
+          Map<String, Object> filter, int page, CancelToken cancel) async =>
+      (items: [if (item case final value?) value], more: false);
+
+  @override
+  Future<MapItemsViewport> viewport(
+      LatLngBounds bounds, double zoom, String? handle, CancelToken cancel,
+      {List<LatLng>? footprint}) async {
+    if (delayViewport) return viewportReply.future;
+    return (items: [if (item case final value?) value], source: source);
+  }
+
+  @override
+  Future<MapItem> save({
+    required MapPlace place,
+    required String requestId,
+    required String name,
+    required String description,
+    required String icon,
+    required MapItemAudience audience,
+    MapItemPriority priority = MapItemPriority.low,
+    String? owner,
+    MapItem? existing,
+  }) async {
+    if (failNextSave) {
+      failNextSave = false;
+      throw StateError('Simulated save failure');
+    }
+    return item = MapItem(
+      existing!.id,
+      MapPlace(name, place.address, place.point),
+      description,
+      icon == mountain.key ? mountain : cafe,
+      audience,
+      source,
+      true,
+      priority: priority,
+    );
+  }
+
+  @override
+  Future<void> delete(MapItem value) async => item = null;
+}
+
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('a saved edit replaces the focused pin and closes the editor',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 850);
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final original = MapLibrePlatform.createInstance;
+    MapLibrePlatform.createInstance = _MapPlatform.new;
+    addTearDown(() => MapLibrePlatform.createInstance = original);
+    final api = _EditableMapItems();
+    const channel = MethodChannel('plugins.flutter.io/maplibre_gl_0');
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel,
+        (call) async {
+      return switch (call.method) {
+        'map#update' => {
+            'bearing': 0.0,
+            'tilt': 0.0,
+            'zoom': 17.0,
+            'target': [14.6, 121.0]
+          },
+        'map#getVisibleRegion' => {
+            'sw': [14.58, 120.98],
+            'ne': [14.62, 121.02]
+          },
+        'map#toScreenLocation' => {'x': 190.0, 'y': 365.0},
+        'map#toScreenLocationBatch' => Float64List.fromList([
+            for (var i = 0;
+                i < (call.arguments['coordinates'] as Float64List).length;
+                i += 2) ...[190.0, 365.0],
+          ]),
+        _ => null,
+      };
+    });
+    addTearDown(() =>
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+
+    await http.runWithClient(() async {
+      await tester.pumpWidget(MaterialApp(
+        theme: buildCLTheme(Brightness.light),
+        home: MapFeedView(itemsApi: api, scopeHandle: 'maya'),
+      ));
+      await tester.pumpAndSettle();
+      tester
+          .widget<MapLibreMap>(find.byType(MapLibreMap))
+          .onStyleLoadedCallback!();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Old stop'));
+      await tester.pumpAndSettle();
+      final oldPin = find.byTooltip('Old stop');
+      expect(oldPin, findsOneWidget);
+      await tester.tap(find.text('Edit place'));
+      await tester.pumpAndSettle();
+      final editor = find.byType(SaveMapPlacePanel);
+      final fields =
+          find.descendant(of: editor, matching: find.byType(TextField));
+      await tester.enterText(fields.first, 'Updated stop');
+      await tester.enterText(fields.last, 'Updated description');
+      await tester.tap(find.byTooltip('Mountain'));
+      await tester.pumpAndSettle();
+      final save = find.text('Save changes');
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(editor, findsOneWidget);
+      expect(find.text('Couldn’t save this place.'), findsOneWidget);
+      expect(oldPin, findsOneWidget);
+
+      api.delayViewport = true;
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(editor, findsNothing);
+      expect(find.text('Updated stop'), findsOneWidget);
+      expect(find.text('Updated description'), findsOneWidget);
+      final newPin = find.byTooltip('Updated stop');
+      expect(find.descendant(of: newPin, matching: find.byIcon(Icons.terrain)),
+          findsOneWidget);
+      expect(oldPin, findsNothing);
+
+      await tester.tap(find.text('Edit place'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(TextField, 'Updated stop'), findsOneWidget);
+      final delete = find.text('Delete place');
+      await tester.ensureVisible(delete);
+      await tester.tap(delete);
+      await tester.pumpAndSettle();
+      final confirm = find.text('Delete');
+      await tester.ensureVisible(confirm);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(newPin, findsNothing);
+      expect(editor, findsNothing);
+      api.viewportReply
+          .complete((items: <MapItem>[], source: _EditableMapItems.source));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+        () => MockClient((_) async =>
+            http.Response('{"version":8,"sources":{},"layers":[]}', 200)));
+  }, variant: const TargetPlatformVariant({TargetPlatform.android}));
+
   test('restores only valid permission and clears location when disabled',
       () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -987,7 +1165,7 @@ void main() {
           find.descendant(
               of: marker,
               matching: find.byWidgetPredicate(
-                  (widget) => widget is Opacity && widget.opacity == .6)),
+                  (widget) => widget is Opacity && widget.opacity == .7)),
           findsOneWidget,
         );
       }
