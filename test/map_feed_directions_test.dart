@@ -461,7 +461,7 @@ void main() {
     }
   });
 
-  testWidgets('choosing a community caps the priority at High', (tester) async {
+  testWidgets('priority picker explains personal and community visibility', (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: buildCLTheme(Brightness.light),
       home: Scaffold(
@@ -479,6 +479,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Low'));
     await tester.pumpAndSettle();
+    expect(
+        find.text(
+            'Visible at any zoom while in view, for everyone in its audience.'),
+        findsOneWidget);
+    expect(
+        find.text(
+            'Any zoom for you while in view. If shared with Connections, they need to zoom in.'),
+        findsOneWidget);
     await tester.tap(find.widgetWithText(MenuItemButton, 'Main'));
     await tester.pumpAndSettle();
     expect(find.text('Main'), findsOneWidget);
@@ -491,6 +499,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.widgetWithText(MenuItemButton, 'Main'), findsNothing);
     expect(find.widgetWithText(MenuItemButton, 'High'), findsOneWidget);
+    expect(find.text('Visible only when zoomed in and the item is in view.'),
+        findsOneWidget);
+    expect(find.textContaining('If shared with Connections'), findsNothing);
   });
 
   testWidgets('saved pin categories render their exact glyphs without images',

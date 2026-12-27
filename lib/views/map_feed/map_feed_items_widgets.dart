@@ -927,8 +927,9 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
         sources?.realms.where((source) => source.id == _owner).firstOrNull ??
         sources?.personal;
     final realm = owner?.isRealm ?? false;
+    final community = owner?.realmType == 'community';
     final page = owner?.realmType == 'page';
-    final audiences = owner?.realmType == 'community'
+    final audiences = community
         ? [
             MapItemAudience.members,
             if (existing != null || owner!.canSavePrivate)
@@ -1091,10 +1092,11 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
                           MapItemPriority.main =>
                             'Visible at any zoom, with an edge marker when off-screen.',
                           MapItemPriority.high =>
-                            'Visible at any zoom while this place is in view.',
+                            'Visible at any zoom while in view, for everyone in its audience.',
                           MapItemPriority.scheduled => 'Coming soon.',
-                          MapItemPriority.low =>
-                            'Uses the usual map visibility.',
+                          MapItemPriority.low => community
+                              ? 'Visible only when zoomed in and the item is in view.'
+                              : 'Any zoom for you while in view. If shared with Connections, they need to zoom in.',
                         },
                         onPressed: priority == MapItemPriority.scheduled
                             ? null
