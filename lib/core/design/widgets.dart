@@ -1773,10 +1773,9 @@ class CLBrandPanel extends StatelessWidget {
                       color: const Color(0x2EFFFFFF),
                       borderRadius: BorderRadius.circular(14),
                     ),
-                    child: Image.asset(
-                      'assets/images/chatterloop.png',
-                      color: Colors.white,
-                      colorBlendMode: BlendMode.srcIn,
+                    child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: ClipOval(child: Image.asset(clLogoAsset(context))),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -1835,13 +1834,8 @@ class CLBrandPanel extends StatelessWidget {
 
 /// The app icon as it opens the app, as a rounded square.
 ///
-/// Light: chatterloop.png is a white disc with the arrows on it, which is why
-/// the icon read as a circle everywhere it was shown bare. Drawn edge to edge
-/// on a white tile, the disc disappears into it and the square remains.
-///
-/// Dark: chatterloop-dark.png, the orange arrows on a square of the dark
-/// theme's own background (CLColors.bgDark) - so on a dark screen only the
-/// arrows show, as the dark icon always has.
+/// The white tile absorbs the light icon's white disc. The dark icon uses
+/// CLColors.bgDark so Junction blends into the welcome screen's background.
 ///
 /// The corner radius (20% of the side) matches the native launch tile in
 /// android/app/src/main/res/drawable/splash_tile.xml, so the native splash and

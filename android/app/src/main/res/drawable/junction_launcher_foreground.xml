@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="192"
+    android:viewportHeight="192">
+    <!-- Fit the centered mark inside Android's 66dp safe zone. -->
+    <group android:pivotX="96" android:pivotY="96"
+        android:scaleX="0.64" android:scaleY="0.64">
+        <group android:translateX="8.4375" android:translateY="-0.5625">
+            <group>
+                <clip-path
+                    android:pathData="M0,0 H192 V192 H0 Z M166,141 A27,27 0,1 0,112,141 A27,27 0,1 0,166,141 Z" />
+                <path android:fillColor="@color/junction_body"
+                    android:pathData="M134,29 C145,28 154,35 156,46 C160,64 146,72 132,83 C119,92 117,104 125,115 C116,118 111,128 109,137 C107,147 111,156 117,161 C103,159 94,150 87,138 C81,127 73,118 63,115 C52,111 41,112 31,112 C20,112 13,103 13,93 C13,80 24,71 37,71 C49,71 62,78 75,77 C91,77 102,71 108,60 C112,53 112,45 120,36 C124,31 129,29 134,29 Z" />
+            </group>
+            <path android:fillColor="@color/junction_point"
+                android:pathData="M162,141 A23,23 0,1 1,116,141 A23,23 0,1 1,162,141 Z" />
+        </group>
+    </group>
+</vector>

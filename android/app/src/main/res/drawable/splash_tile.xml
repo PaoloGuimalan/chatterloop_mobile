@@ -4,11 +4,8 @@
      (Android 12+), so the corner radius is a fixed dp: 24dp, the same 20% of
      the side as the in-app CLLogoTile.
 
-     Light: splash_logo is a white disc with the arrows on it - laid edge to
-     edge on the white square, the disc vanishes and the square shows.
-     Dark: drawable-night-nodpi/splash_logo is the dark logo, the arrows on the
-     dark background, and @color/splash_tile turns that same colour - so, like
-     the welcome screen, only the arrows show. -->
+     The dark tile and the launch background use the same color, matching
+     the Junction mark on the Flutter welcome screen. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="rectangle">
