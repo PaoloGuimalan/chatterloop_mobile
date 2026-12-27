@@ -131,93 +131,177 @@ class _PlaceField extends StatelessWidget {
 }
 
 String _bookmarkCount(int count, bool realms) => realms
-    ? '$count ${count == 1 ? 'bookmark' : 'bookmarks'}'
+    ? '$count ${count == 1 ? 'community' : 'communities'}'
     : '$count ${count == 1 ? 'connection' : 'connections'}';
 
-class PlaceConnectionDetails extends StatelessWidget {
-  const PlaceConnectionDetails(
-      {super.key,
-      required this.place,
-      required this.bookmarks,
-      required this.api,
-      this.realms = false,
-      this.handle});
+class PlaceBookmarkDetails extends StatelessWidget {
+  const PlaceBookmarkDetails(this.place,
+      {super.key, required this.api, this.handle});
 
   final MapPlace place;
-  final MapPlaceBookmarks bookmarks;
   final MapItemsApi api;
-  final bool realms;
   final String? handle;
 
   @override
   Widget build(BuildContext context) {
     final palette = cl(context);
-    final people = bookmarks.people;
-    if (people.isEmpty) return const SizedBox.shrink();
+    final realms = place.realmBookmarks;
+    final connections = place.connectionBookmarks;
+    final groups = [
+      if (realms != null && realms.people.isNotEmpty)
+        (bookmarks: realms, realms: true),
+      if (connections != null && connections.people.isNotEmpty)
+        (bookmarks: connections, realms: false),
+    ];
+    final subjects = [
+      if (place.isSavedByViewer)
+        (name: 'You', people: const <MapPlaceBookmarker>[]),
+      for (final group in groups)
+        (
+          name: group.bookmarks.count == 1
+              ? group.bookmarks.people.first.name
+              : _bookmarkCount(group.bookmarks.count, group.realms),
+          people: group.bookmarks.people.take(3).toList(),
+        ),
+    ];
+    if (subjects.isEmpty) return const SizedBox.shrink();
+    final bold = TextStyle(color: palette.text, fontWeight: FontWeight.w700);
+    final menus = [
+      if (place.placeId != null)
+        for (final group in groups)
+          if (group.bookmarks.count > 1) group,
+    ];
+    final menuButtons = [
+      for (final menu in menus)
+        _PlaceBookmarkListButton(
+          place: place,
+          count: menu.bookmarks.count,
+          api: api,
+          realms: menu.realms,
+          handle: menu.realms ? handle : null,
+          label: menus.length == 1
+              ? 'See all'
+              : menu.realms
+                  ? 'See communities'
+                  : 'See connections',
+        ),
+    ];
     return DecoratedBox(
       decoration:
           BoxDecoration(border: Border(top: BorderSide(color: palette.border))),
       child: Padding(
         padding: const EdgeInsets.only(top: 8),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(realms ? 'Bookmarked by' : 'Bookmarked by connections',
-              style: const TextStyle(
-                  fontSize: CLType.caption, fontWeight: FontWeight.w700)),
-          Row(spacing: 6, children: [
-            ExcludeSemantics(
-              child: SizedBox(
-                width: people.length * 16 + 4,
-                height: 20,
-                child: Stack(children: [
-                  for (final (index, person) in people.indexed)
-                    Positioned(
-                        left: index * 16, child: PlaceConnectionAvatar(person)),
-                ]),
-              ),
-            ),
-            Expanded(
-                child: Text(
-                    bookmarks.count == 1
-                        ? people.first.name
-                        : _bookmarkCount(bookmarks.count, realms),
+        child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 4,
+            children: [
+              const Text('Bookmarked by',
+                  style: TextStyle(
+                      fontSize: CLType.caption, fontWeight: FontWeight.w700)),
+              Row(spacing: 6, children: [
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(children: [
+                      for (final (index, subject) in subjects.indexed) ...[
+                        if (index > 0)
+                          TextSpan(
+                              text: index == subjects.length - 1
+                                  ? subjects.length == 3
+                                      ? ', and '
+                                      : ' and '
+                                  : ', '),
+                        if (subject.people.isNotEmpty)
+                          WidgetSpan(
+                              alignment: PlaceholderAlignment.middle,
+                              child: ExcludeSemantics(
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsetsDirectional.only(end: 6),
+                                  child: SizedBox(
+                                    width: subject.people.length * 16 + 4,
+                                    height: 20,
+                                    child: Stack(children: [
+                                      for (final (index, person)
+                                          in subject.people.indexed)
+                                        Positioned(
+                                            left: index * 16,
+                                            child:
+                                                PlaceConnectionAvatar(person)),
+                                    ]),
+                                  ),
+                                ),
+                              )),
+                        TextSpan(text: subject.name, style: bold),
+                      ],
+                      if (subjects.length > 1) const TextSpan(text: '.'),
+                    ]),
                     style: TextStyle(
-                        color: palette.text2, fontSize: CLType.caption))),
-            if (bookmarks.count > 1 && place.placeId != null)
-              TextButton(
-                style: TextButton.styleFrom(
-                  foregroundColor: palette.brand,
-                  minimumSize: const Size(0, 32),
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                ),
-                onPressed: () => showModalBottomSheet<void>(
-                  context: context,
-                  useRootNavigator: true,
-                  isScrollControlled: true,
-                  useSafeArea: true,
-                  backgroundColor: palette.surface,
-                  constraints: const BoxConstraints(maxWidth: 520),
-                  shape: const RoundedRectangleBorder(
-                    borderRadius:
-                        BorderRadius.vertical(top: Radius.circular(CLRadii.lg)),
+                        color: palette.text2, fontSize: CLType.caption),
                   ),
-                  builder: (_) => _PlaceConnectionsSheet(
-                      place: place,
-                      count: bookmarks.count,
-                      api: api,
-                      realms: realms,
-                      handle: handle),
                 ),
-                child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                  Text('See all',
-                      style: TextStyle(
-                          fontSize: CLType.caption,
-                          fontWeight: FontWeight.w700)),
-                  Icon(Icons.chevron_right, size: 16),
-                ]),
-              ),
-          ]),
-        ]),
+                if (menuButtons.length == 1) menuButtons.single,
+              ]),
+              if (menuButtons.length > 1)
+                Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Wrap(
+                        alignment: WrapAlignment.end,
+                        spacing: 6,
+                        children: menuButtons)),
+            ]),
       ),
+    );
+  }
+}
+
+class _PlaceBookmarkListButton extends StatelessWidget {
+  const _PlaceBookmarkListButton(
+      {required this.place,
+      required this.count,
+      required this.api,
+      required this.realms,
+      required this.label,
+      this.handle});
+
+  final MapPlace place;
+  final int count;
+  final MapItemsApi api;
+  final bool realms;
+  final String label;
+  final String? handle;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = cl(context);
+    return TextButton(
+      style: TextButton.styleFrom(
+        foregroundColor: palette.brand,
+        minimumSize: const Size(0, 32),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+      ),
+      onPressed: () => showModalBottomSheet<void>(
+        context: context,
+        useRootNavigator: true,
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor: palette.surface,
+        constraints: const BoxConstraints(maxWidth: 520),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(CLRadii.lg)),
+        ),
+        builder: (_) => _PlaceConnectionsSheet(
+            place: place,
+            count: count,
+            api: api,
+            realms: realms,
+            handle: handle),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Text(label,
+            style: const TextStyle(
+                fontSize: CLType.caption, fontWeight: FontWeight.w700)),
+        const Icon(Icons.chevron_right, size: 16),
+      ]),
     );
   }
 }
@@ -324,11 +408,8 @@ class _PlaceConnectionsSheetState extends State<_PlaceConnectionsSheet> {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                  Text(
-                      widget.realms
-                          ? 'Bookmarked by'
-                          : 'Bookmarked by connections',
-                      style: const TextStyle(
+                  const Text('Bookmarked by',
+                      style: TextStyle(
                           fontSize: CLType.screenTitle,
                           fontWeight: FontWeight.w700)),
                   Text(

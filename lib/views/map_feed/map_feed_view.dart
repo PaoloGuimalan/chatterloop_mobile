@@ -1584,9 +1584,15 @@ class _MapFeedViewState extends State<MapFeedView>
         (communityBookmark?.canEdit == true ? communityBookmark : ownBookmark);
     final sharedDetails = item == null ||
             item.source.isRealm ||
-            resolvedPlace?.realmBookmarks != null
+            resolvedPlace?.isSavedByViewer == true ||
+            resolvedPlace?.realmBookmarks != null ||
+            resolvedPlace?.connectionBookmarks != null
         ? resolvedPlace
         : null;
+    final showBookmarkDetails = sharedDetails != null &&
+        (sharedDetails.isSavedByViewer ||
+            sharedDetails.realmBookmarks?.people.isNotEmpty == true ||
+            sharedDetails.connectionBookmarks?.people.isNotEmpty == true);
     final showItemSource = sharedDetails == null &&
         item != null &&
         (item.source.isRealm || !item.canEdit);
@@ -2008,16 +2014,10 @@ class _MapFeedViewState extends State<MapFeedView>
                     ? null
                     : PlaceMetadata(resolvedPlace,
                         includeAddress: bookmarkHeading != null),
-                placeDetails: sharedDetails == null ? null : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (sharedDetails.realmBookmarks case final realms?)
-                      PlaceConnectionDetails(place: sharedDetails, bookmarks: realms, api: _items.api,
-                          realms: true, handle: widget.scopeHandle),
-                    if (sharedDetails.connectionBookmarks case final connections?)
-                      PlaceConnectionDetails(place: sharedDetails, bookmarks: connections, api: _items.api),
-                  ],
-                ),
+                placeDetails: showBookmarkDetails
+                    ? PlaceBookmarkDetails(sharedDetails, api: _items.api,
+                        handle: widget.scopeHandle)
+                    : null,
                 itemDetails: item != null && (item.description.isNotEmpty || showItemSource)
                     ? MapItemDetails(
                         item: item,
