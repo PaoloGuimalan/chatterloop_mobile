@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'map_feed_edge_markers.dart';
 import 'map_feed_items_controller.dart';
+import 'map_feed_place_details.dart';
 import 'map_place_icon.dart';
 
 class MapPlacePins extends StatelessWidget {
@@ -40,8 +41,13 @@ class MapPlacePins extends StatelessWidget {
     final place = marker.place;
     final palette = cl(context);
     final selected = focused?.placeId == place.placeId;
-    final edge = selected
-        ? mapFeedEdgeMarkerBounds(viewport, marker.point, rightControls)
+    final bookmarks = place.connectionBookmarks;
+    final person = bookmarks?.people.firstOrNull;
+    final count = bookmarks?.count ?? 0;
+    final badgeWidth = count > 1 ? 15.0 + '${count - 1}'.length * 6 : 0.0;
+    final edge = marker.atEdge
+        ? mapFeedEdgeMarkerBounds(viewport, marker.point, rightControls,
+            extraRight: badgeWidth)
         : null;
     final anchor = marker.point;
     final bounds =
@@ -54,6 +60,9 @@ class MapPlacePins extends StatelessWidget {
             child: Semantics(
               button: true,
               selected: selected,
+              label: count == 0
+                  ? null
+                  : 'Bookmarked by $count ${count == 1 ? 'connection' : 'connections'}',
               child: GestureDetector(
                   onTap: () => onTap(place, edge != null),
                   child: Center(
@@ -72,10 +81,44 @@ class MapPlacePins extends StatelessWidget {
                                         ? mapPlaceForeground(context)
                                         : palette.surface,
                                     width: 2)),
-                            child: const MapPlaceIcon(),
+                            child: MapPlaceIcon(type: place.type),
                           )),
-                          Positioned(top: -4, right: -4,
-                            child: MapPlaceBadge(verified: place.isVerified)),
+                          Positioned(
+                              top: -4,
+                              right: -4,
+                              child: MapPlaceBadge(verified: place.isVerified)),
+                          if (person != null)
+                            Positioned(
+                              left: 18,
+                              bottom: -6,
+                              child: ExcludeSemantics(
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    PlaceConnectionAvatar(person),
+                                    if (count > 1)
+                                      DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: palette.surface,
+                                          borderRadius:
+                                              BorderRadius.circular(9),
+                                          border:
+                                              Border.all(color: palette.border),
+                                        ),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 4),
+                                          child: Text('+${count - 1}',
+                                              style: TextStyle(
+                                                  color: palette.text,
+                                                  fontSize: 9,
+                                                  fontWeight: FontWeight.w700)),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
                         ])),
                   ))),
             )));

@@ -31,6 +31,45 @@ enum MapAvoid {
       this == ferries || mode == MapTransport.car;
 }
 
+enum MapPlaceType {
+  amenity,
+  building,
+  street,
+  suburb,
+  district,
+  postcode,
+  city,
+  county,
+  state,
+  country,
+  unknown;
+
+  static MapPlaceType fromJson(Object? value) =>
+      values.where((type) => type.name == value).firstOrNull ?? unknown;
+}
+
+typedef MapPlaceBookmarker = ({String id, String name, String? avatar});
+
+class MapPlaceBookmarks {
+  const MapPlaceBookmarks(this.count, this.people);
+
+  factory MapPlaceBookmarks.fromJson(Map<String, dynamic> json) =>
+      MapPlaceBookmarks(
+        json['count'] as int,
+        [
+          for (final person in (json['people'] as List).cast<Map>())
+            (
+              id: person['entity_id'] as String,
+              name: person['name'] as String,
+              avatar: person['avatar_url'] as String?,
+            ),
+        ],
+      );
+
+  final int count;
+  final List<MapPlaceBookmarker> people;
+}
+
 class MapPlace {
   const MapPlace(this.name, this.address, this.point,
       {this.isDroppedPin = false,
@@ -38,6 +77,8 @@ class MapPlace {
       this.itemIcon,
       this.placeId,
       this.placeToken,
+      this.type = MapPlaceType.unknown,
+      this.connectionBookmarks,
       this.isVerified = false});
 
   factory MapPlace.droppedPin(LatLng point) => MapPlace(
@@ -56,6 +97,12 @@ class MapPlace {
         itemId: json['item_id'] as String?,
         placeId: json['place_id'] as String?,
         placeToken: json['place_token'] as String?,
+        type: MapPlaceType.fromJson(json['type']),
+        connectionBookmarks:
+            json['connection_bookmarks'] is Map<String, dynamic>
+                ? MapPlaceBookmarks.fromJson(
+                    json['connection_bookmarks'] as Map<String, dynamic>)
+                : null,
         isVerified: json['is_verified'] == true ||
             (json['place'] is Map &&
                 (json['place'] as Map)['is_verified'] == true),
@@ -72,17 +119,21 @@ class MapPlace {
   final MapItemIcon? itemIcon;
   final String? placeId;
   final String? placeToken;
+  final MapPlaceType type;
   final bool isVerified;
+  final MapPlaceBookmarks? connectionBookmarks;
 
   Map<String, Object> toJson() => {
         'name': name,
         'address': address,
         'latitude': point.latitude,
         'longitude': point.longitude,
+        'type': type.name,
         if (isDroppedPin) 'is_dropped_pin': true,
         if (itemId != null) 'item_id': itemId!,
         if (itemIcon != null) 'item_icon': itemIcon!.toJson(),
         if (placeId != null) 'place_id': placeId!,
+        if (placeToken != null && placeId == null) 'place_token': placeToken!,
         if (isVerified) 'is_verified': true,
       };
 }
@@ -216,6 +267,17 @@ class MapDirectionsApi {
     return (response.data?['places'] as List<dynamic>)
         .map((place) => MapPlace.fromJson(place as Map<String, dynamic>))
         .toList(growable: false);
+  }
+
+  Future<MapPlace> saveRouteDestination(
+      String placeToken, CancelToken cancel) async {
+    final response = await _client.post<Map<String, dynamic>>(
+      '/api/maps/places/destination/',
+      data: {'place_token': placeToken},
+      options: Options(receiveTimeout: const Duration(seconds: 12)),
+      cancelToken: cancel,
+    );
+    return MapPlace.fromJson(response.data!);
   }
 
   Future<List<MapRoute>> directions({

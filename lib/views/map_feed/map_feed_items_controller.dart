@@ -11,7 +11,7 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 import 'map_feed_camera.dart';
 
 typedef ProjectedMapItem = ({MapItem item, Offset point});
-typedef ProjectedMapPlace = ({MapPlace place, Offset point});
+typedef ProjectedMapPlace = ({MapPlace place, Offset point, bool atEdge});
 
 class MapFeedItemsController {
   MapFeedItemsController(this.api, this.handle);
@@ -25,6 +25,50 @@ class MapFeedItemsController {
   List<MapItem> _items = [];
   List<MapPlace> _places = [];
   MapItem? _selected;
+  MapPlace? _focusedDetails;
+  String? _focusedId;
+  CancelToken? _detailRequest;
+
+  MapItem? ownBookmark(String? placeId, String ownerId) => placeId == null
+      ? null
+      : _items
+          .where((item) =>
+              item.place.placeId == placeId &&
+              item.canEdit &&
+              item.source.id == ownerId)
+          .firstOrNull;
+
+  MapPlaceBookmarks? bookmarksForPlace(String? id) {
+    if (id == null) return null;
+    final visible = _places.where((place) => place.placeId == id).firstOrNull;
+    if (visible != null) return visible.connectionBookmarks;
+    return _focusedDetails?.placeId == id
+        ? _focusedDetails?.connectionBookmarks
+        : null;
+  }
+
+  void focusPlace(String? id, VoidCallback onChanged, {bool refresh = false}) {
+    if (_disposed || (!refresh && _focusedId == id)) return;
+    _detailRequest?.cancel();
+    _focusedId = id;
+    _focusedDetails = null;
+    _markerRevision++;
+    if (id != null) unawaited(_loadDetails(id, onChanged));
+  }
+
+  Future<void> _loadDetails(String id, VoidCallback onChanged) async {
+    final cancel = _detailRequest = CancelToken();
+    try {
+      final detail = await api.placeDetails(id, cancel);
+      if (_disposed || cancel.isCancelled || _focusedId != id) return;
+      _focusedDetails = detail;
+      _markerRevision++;
+      onChanged();
+    } catch (_) {
+      // The viewport result and focused destination remain available offline.
+    }
+  }
+
   MapItem? get selected => _selected;
   set selected(MapItem? item) {
     if (identical(_selected, item)) return;
@@ -179,6 +223,7 @@ class MapFeedItemsController {
   void reset() {
     _timer?.cancel();
     _invalidateViewport();
+    focusPlace(null, () {});
     _markerRevision++;
     _items = [];
     _places = [];
@@ -198,36 +243,46 @@ class MapFeedItemsController {
           () => project(map, size, scale, insets, focusedPlace: focusedPlace);
       return;
     }
-    final visible = {
+    final items = {
       for (final item in _items) item.id: item,
       if (selected case final item?) item.id: item,
-    }.values.toList(growable: false);
-    final bookmarked = {
-      for (final item in visible)
-        if (item.place.placeId != null) item.place.placeId
-    };
+    }.values;
+    final catalogFocus = selected?.sharedPlace ?? focusedPlace;
+    final focusedId = catalogFocus?.placeId;
     final places = <String, MapPlace>{
       for (final place in _places)
-        if (place.placeId != null && !bookmarked.contains(place.placeId))
-          place.placeId!: place,
-      if (focusedPlace != null &&
-          focusedPlace.placeId != null &&
-          !bookmarked.contains(focusedPlace.placeId))
-        focusedPlace.placeId!: focusedPlace,
-    }.values.toList(growable: false);
+        if (place.placeId != null) place.placeId!: place,
+    };
+    if (focusedId != null && catalogFocus != null) {
+      places.putIfAbsent(
+          focusedId,
+          () => _focusedDetails?.placeId == focusedId
+              ? _focusedDetails!
+              : catalogFocus);
+    }
+    final visible = items
+        .where((item) => !places.containsKey(item.place.placeId))
+        .toList(growable: false);
+    final edgePlaces = {
+      if (focusedId != null) focusedId,
+      for (final item in items)
+        if (item.alwaysShowsAtEdge && item.place.placeId != null)
+          item.place.placeId!,
+    };
     if (visible.isEmpty && places.isEmpty) {
       if (projected.value.isNotEmpty) projected.value = [];
       if (projectedPlaces.value.isNotEmpty) projectedPlaces.value = [];
       return;
     }
-    unawaited(_project(
-        map, visible, places, focusedPlace?.placeId, size, scale, insets));
+    unawaited(_project(map, visible, places.values.toList(growable: false),
+        edgePlaces, focusedId, size, scale, insets));
   }
 
   Future<void> _project(
       MapLibreMapController map,
       List<MapItem> items,
       List<MapPlace> places,
+      Set<String> edgePlaces,
       String? focusedKey,
       Size size,
       double scale,
@@ -270,11 +325,11 @@ class MapFeedItemsController {
         final point = camera == null
             ? raw
             : mapFeedAnchorOffset(raw, place.point, camera, size, insets);
+        final atEdge = edgePlaces.contains(place.placeId);
         if (point != null &&
             point.isFinite &&
-            ((Offset.zero & size).contains(point) ||
-                place.placeId == focusedKey)) {
-          visiblePlaces.add((place: place, point: point));
+            ((Offset.zero & size).contains(point) || atEdge)) {
+          visiblePlaces.add((place: place, point: point, atEdge: atEdge));
         }
       }
       projectedPlaces.value = visiblePlaces;
@@ -294,6 +349,7 @@ class MapFeedItemsController {
     _disposed = true;
     _timer?.cancel();
     _cancel?.cancel();
+    _detailRequest?.cancel();
     projected.dispose();
     projectedPlaces.dispose();
     source.dispose();

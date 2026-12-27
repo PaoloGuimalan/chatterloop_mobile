@@ -71,6 +71,14 @@ class _Api extends MapDirectionsApi {
   })>[];
   final requests =
       <({bool reroute, MapTransport transport, Set<MapAvoid> avoid})>[];
+  final registrations = <String>[];
+
+  @override
+  Future<MapPlace> saveRouteDestination(String placeToken, CancelToken cancel) async {
+    registrations.add(placeToken);
+    return const MapPlace('Alabang', '', LatLng(14.44, 121.04),
+        placeId: 'shared-alabang');
+  }
 
   @override
   Future<List<MapPlace>> search(String query, CancelToken cancel) {
@@ -274,6 +282,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.requests, hasLength(1));
     expect(directions.routes, [_primary]);
+    directions.startGuidance();
+    await tester.pump();
+    expect(api.registrations, isEmpty);
+  });
+
+  testWidgets('an active route saves its search destination without replacing the route',
+      (tester) async {
+    final api = _Api();
+    final directions = MapFeedDirectionsController(api);
+    addTearDown(directions.dispose);
+    const searched = MapPlace('Alabang', 'Muntinlupa', LatLng(14.44, 121.04),
+        placeToken: 'signed-result');
+    directions.selectPlace(searched);
+    directions.updatePosition(_fix(DateTime.now(), _origin), foreground: true);
+    directions.requestDirections();
+    await tester.pumpAndSettle();
+    expect(api.registrations, isEmpty);
+    expect(directions.route, same(_primary));
+
+    directions.startGuidance();
+    directions.startGuidance();
+    await tester.pumpAndSettle();
+    expect(api.registrations, ['signed-result']);
+    expect(directions.guiding, isTrue);
+    expect(directions.destination?.placeId, 'shared-alabang');
+    expect(directions.destination?.point, searched.point);
+    expect(directions.destination?.placeToken, isNull);
+    expect(directions.route, same(_primary));
   });
 
   testWidgets('search debounces, cancels old work and ignores stale results',

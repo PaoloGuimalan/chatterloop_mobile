@@ -1,4 +1,5 @@
 import 'package:chatterloop_app/core/design/tokens.dart';
+import 'package:chatterloop_app/core/requests/map_directions_api.dart';
 import 'package:flutter/material.dart';
 
 const mapPlaceIconAttribution =
@@ -54,16 +55,38 @@ final _placePath = Path()
   ..addOval(Rect.fromCircle(center: const Offset(288, 112), radius: 40));
 
 class MapPlaceIcon extends StatelessWidget {
-  const MapPlaceIcon({super.key, this.size = 21});
+  const MapPlaceIcon(
+      {super.key,
+      this.type = MapPlaceType.unknown,
+      this.size = 21,
+      this.color});
 
+  final MapPlaceType type;
   final double size;
+  final Color? color;
 
   @override
-  Widget build(BuildContext context) => Center(
-          child: CustomPaint(
-        size: Size.square(size),
-        painter: _PlacePainter(mapPlaceForeground(context)),
-      ));
+  Widget build(BuildContext context) {
+    final ink = color ?? mapPlaceForeground(context);
+    final icon = switch (type) {
+      MapPlaceType.amenity => Icons.storefront,
+      MapPlaceType.building => Icons.corporate_fare,
+      MapPlaceType.street => Icons.signpost,
+      MapPlaceType.suburb => Icons.holiday_village,
+      MapPlaceType.district => Icons.grid_view,
+      MapPlaceType.postcode => Icons.markunread_mailbox,
+      MapPlaceType.city => Icons.location_city,
+      MapPlaceType.county => Icons.account_tree,
+      MapPlaceType.state => Icons.flag,
+      MapPlaceType.country => Icons.public,
+      MapPlaceType.unknown => null,
+    };
+    return icon != null
+        ? Icon(icon, size: size, color: ink)
+        : Center(
+            child: CustomPaint(
+                size: Size.square(size), painter: _PlacePainter(ink)));
+  }
 }
 
 class _PlacePainter extends CustomPainter {

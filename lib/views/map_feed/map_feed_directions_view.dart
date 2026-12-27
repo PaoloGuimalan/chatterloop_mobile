@@ -44,7 +44,10 @@ class MapFeedDirectionsView extends StatefulWidget {
     required this.onLayout,
     this.itemsPanel,
     this.itemDetails,
+    this.placeMetadata,
+    this.placeDetails,
     this.onSavePlace,
+    this.savePlaceLabel,
     this.itemIcon,
     this.savingPlace = false,
     this.editingItem = false,
@@ -61,9 +64,12 @@ class MapFeedDirectionsView extends StatefulWidget {
   final ValueChanged<MapFeedPanelLayout> onLayout;
   final Widget? itemsPanel;
   final Widget? itemDetails;
+  final Widget? placeMetadata;
+  final Widget? placeDetails;
   final Widget? itemIcon;
   final bool savingPlace;
   final VoidCallback? onSavePlace;
+  final String? savePlaceLabel;
   final VoidCallback? onBack;
   final VoidCallback? onCloseItems;
   final bool editingItem;
@@ -477,16 +483,19 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
                       decoration: BoxDecoration(
                           color: palette.brandSoft,
                           borderRadius: BorderRadius.circular(8)),
-                      child: Icon(Icons.location_on,
-                          color: palette.brand, size: 17),
+                      child: place.type == MapPlaceType.unknown
+                          ? Icon(Icons.location_on,
+                              color: palette.brand, size: 17)
+                          : MapPlaceIcon(
+                              type: place.type, size: 18, color: palette.brand),
                     )
                   : Stack(clipBehavior: Clip.none, children: [
                       Positioned.fill(
                         child: DecoratedBox(
                           decoration: BoxDecoration(
                               color: mapPlaceBackground(context),
-                            borderRadius: BorderRadius.circular(8)),
-                          child: const MapPlaceIcon(size: 18),
+                              borderRadius: BorderRadius.circular(8)),
+                          child: MapPlaceIcon(type: place.type, size: 18),
                         ),
                       ),
                       Positioned(
@@ -680,7 +689,9 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
           Row(spacing: 8, children: [
             DecoratedBox(
               decoration: BoxDecoration(
-                  color: palette.brandSoft,
+                  color: widget.placeMetadata == null
+                      ? palette.brandSoft
+                      : mapPlaceBackground(context),
                   borderRadius: BorderRadius.circular(9)),
               child: SizedBox.square(
                   dimension: 38,
@@ -721,6 +732,7 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
           if (direction.resumeAvailable && !direction.hasPosition)
             const Text('Enable location to resume this trip.'),
           if (widget.itemDetails != null) widget.itemDetails!,
+          if (widget.placeMetadata != null) widget.placeMetadata!,
           Row(spacing: 8, children: [
             Expanded(
                 child: CLBtn(
@@ -739,17 +751,19 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
             if (!direction.resumeAvailable && widget.onSavePlace != null)
               Expanded(
                   child: CLBtn(
-                label: widget.editingItem
-                    ? 'Edit place'
-                    : destination.isDroppedPin
-                        ? 'Save place'
-                        : 'Bookmark',
+                label: widget.savePlaceLabel ??
+                    (widget.editingItem
+                        ? 'Edit place'
+                        : destination.isDroppedPin
+                            ? 'Save place'
+                            : 'Bookmark'),
                 iconL:
                     widget.editingItem ? Icons.bookmark : Icons.bookmark_border,
                 variant: CLBtnVariant.soft,
                 onPressed: widget.onSavePlace,
               )),
           ]),
+          if (widget.placeDetails case final details?) details,
         ],
       );
     }

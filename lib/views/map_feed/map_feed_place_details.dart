@@ -1,0 +1,339 @@
+import 'dart:async';
+
+import 'package:chatterloop_app/core/design/tokens.dart';
+import 'package:chatterloop_app/core/design/widgets.dart';
+import 'package:chatterloop_app/core/requests/map_directions_api.dart';
+import 'package:chatterloop_app/core/requests/map_items_api.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+
+class PlaceMetadata extends StatelessWidget {
+  const PlaceMetadata(this.place, {super.key});
+
+  final MapPlace place;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = cl(context);
+    final type = switch (place.type) {
+      MapPlaceType.amenity => 'Point of interest',
+      MapPlaceType.building => 'Building',
+      MapPlaceType.street => 'Street',
+      MapPlaceType.suburb => 'Suburb',
+      MapPlaceType.district => 'District',
+      MapPlaceType.postcode => 'Postcode',
+      MapPlaceType.city => 'City',
+      MapPlaceType.county => 'County',
+      MapPlaceType.state => 'State / province',
+      MapPlaceType.country => 'Country',
+      MapPlaceType.unknown => 'Unknown',
+    };
+    final verified = place.isVerified;
+    final accent = verified ? palette.brand : palette.text2;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: palette.surface2,
+        border: Border.all(color: palette.border),
+        borderRadius: BorderRadius.circular(CLRadii.sm),
+      ),
+      child: Row(children: [
+        _PlaceField(label: 'Place type', child: Text(type)),
+        _PlaceField(
+          label: 'Verification',
+          divider: true,
+          child: Row(spacing: 5, children: [
+            Icon(Icons.verified,
+                size: 16, color: verified ? palette.brand : palette.text3),
+            Flexible(
+                child: Text(verified ? 'Verified' : 'Unverified',
+                    style: TextStyle(color: accent))),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+class _PlaceField extends StatelessWidget {
+  const _PlaceField(
+      {required this.label, required this.child, this.divider = false});
+
+  final String label;
+  final Widget child;
+  final bool divider;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = cl(context);
+    return Expanded(
+        child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: divider
+          ? BoxDecoration(
+              border: Border(left: BorderSide(color: palette.border)))
+          : null,
+      child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 3,
+          children: [
+            Text(label,
+                style:
+                    TextStyle(color: palette.text2, fontSize: CLType.caption)),
+            DefaultTextStyle.merge(
+              style: TextStyle(
+                  color: palette.text,
+                  fontSize: CLType.caption,
+                  fontWeight: FontWeight.w700),
+              child: child,
+            ),
+          ]),
+    ));
+  }
+}
+
+String _connectionCount(int count) =>
+    '$count ${count == 1 ? 'connection' : 'connections'}';
+
+class PlaceConnectionDetails extends StatelessWidget {
+  const PlaceConnectionDetails(
+      {super.key,
+      required this.place,
+      required this.bookmarks,
+      required this.api});
+
+  final MapPlace place;
+  final MapPlaceBookmarks bookmarks;
+  final MapItemsApi api;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = cl(context);
+    final people = bookmarks.people;
+    if (people.isEmpty) return const SizedBox.shrink();
+    return DecoratedBox(
+      decoration:
+          BoxDecoration(border: Border(top: BorderSide(color: palette.border))),
+      child: Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Bookmarked by connections',
+              style: TextStyle(
+                  fontSize: CLType.caption, fontWeight: FontWeight.w700)),
+          Row(spacing: 6, children: [
+            ExcludeSemantics(
+              child: SizedBox(
+                width: people.length * 16 + 4,
+                height: 20,
+                child: Stack(children: [
+                  for (final (index, person) in people.indexed)
+                    Positioned(
+                        left: index * 16, child: PlaceConnectionAvatar(person)),
+                ]),
+              ),
+            ),
+            Expanded(
+                child: Text(
+                    bookmarks.count == 1
+                        ? people.first.name
+                        : _connectionCount(bookmarks.count),
+                    style: TextStyle(
+                        color: palette.text2, fontSize: CLType.caption))),
+            if (bookmarks.count > 1 && place.placeId != null)
+              TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: palette.brand,
+                  minimumSize: const Size(0, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                ),
+                onPressed: () => showModalBottomSheet<void>(
+                  context: context,
+                  useRootNavigator: true,
+                  isScrollControlled: true,
+                  useSafeArea: true,
+                  backgroundColor: palette.surface,
+                  constraints: const BoxConstraints(maxWidth: 520),
+                  shape: const RoundedRectangleBorder(
+                    borderRadius:
+                        BorderRadius.vertical(top: Radius.circular(CLRadii.lg)),
+                  ),
+                  builder: (_) => _PlaceConnectionsSheet(
+                      place: place, count: bookmarks.count, api: api),
+                ),
+                child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text('See all',
+                      style: TextStyle(
+                          fontSize: CLType.caption,
+                          fontWeight: FontWeight.w700)),
+                  Icon(Icons.chevron_right, size: 16),
+                ]),
+              ),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
+class PlaceConnectionAvatar extends StatelessWidget {
+  const PlaceConnectionAvatar(this.person, {super.key});
+
+  final MapPlaceBookmarker person;
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: cl(context).surface,
+        elevation: 1,
+        shape: const CircleBorder(),
+        child: Padding(
+          padding: const EdgeInsets.all(2),
+          child: CLAvatar(
+              id: person.id, name: person.name, src: person.avatar, size: 16),
+        ),
+      );
+}
+
+class _PlaceConnectionsSheet extends StatefulWidget {
+  const _PlaceConnectionsSheet(
+      {required this.place, required this.count, required this.api});
+
+  final MapPlace place;
+  final int count;
+  final MapItemsApi api;
+
+  @override
+  State<_PlaceConnectionsSheet> createState() => _PlaceConnectionsSheetState();
+}
+
+class _PlaceConnectionsSheetState extends State<_PlaceConnectionsSheet> {
+  final _cancel = CancelToken();
+  final _people = <String, MapItemSource>{};
+  late int _count = widget.count;
+  int _page = 1;
+  bool _loading = false;
+  bool _error = false;
+  bool _more = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    if (_loading) return;
+    setState(() {
+      _loading = true;
+      _error = false;
+    });
+    try {
+      final result = await widget.api
+          .placeBookmarks(widget.place.placeId!, _page, _cancel);
+      if (!mounted || _cancel.isCancelled) return;
+      setState(() {
+        _count = result.count;
+        _more = result.more;
+        _people.addEntries(
+            result.people.map((person) => MapEntry(person.id, person)));
+        _page++;
+      });
+    } catch (_) {
+      if (mounted && !_cancel.isCancelled) setState(() => _error = true);
+    } finally {
+      if (mounted && !_cancel.isCancelled) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _cancel.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = cl(context);
+    return ConstrainedBox(
+      constraints:
+          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .68),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(12, 8, 12, clSheetBottomGap(context)),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+              width: 32,
+              height: 4,
+              decoration: BoxDecoration(
+                  color: palette.border2,
+                  borderRadius: BorderRadius.circular(3))),
+          Row(children: [
+            Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  const Text('Bookmarked by connections',
+                      style: TextStyle(
+                          fontSize: CLType.screenTitle,
+                          fontWeight: FontWeight.w700)),
+                  Text('${widget.place.name} · ${_connectionCount(_count)}',
+                      style: TextStyle(
+                          color: palette.text2, fontSize: CLType.caption)),
+                ])),
+            IconButton(
+                tooltip: 'Close connections',
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close, size: 18)),
+          ]),
+          Divider(height: 1, color: palette.border),
+          Flexible(
+              child: ListView(
+                  shrinkWrap: true,
+                  padding: EdgeInsets.zero,
+                  children: [
+                for (final person in _people.values) ...[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Row(spacing: 8, children: [
+                      CLAvatar(
+                          id: person.id,
+                          name: person.name,
+                          src: person.avatar,
+                          size: 28),
+                      Expanded(
+                          child: Text(person.name,
+                              style: const TextStyle(
+                                  fontSize: CLType.bodySm,
+                                  fontWeight: FontWeight.w600))),
+                    ]),
+                  ),
+                  Divider(height: 1, color: palette.border),
+                ],
+                if (_loading)
+                  const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Center(child: CircularProgressIndicator())),
+                if (_error) ...[
+                  const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Text('Couldn’t load connections.')),
+                  CLBtn(
+                      label: 'Try again',
+                      variant: CLBtnVariant.outline,
+                      onPressed: () => unawaited(_load())),
+                ],
+                if (!_loading && !_error && _people.isEmpty)
+                  const Padding(
+                      padding: EdgeInsets.all(8),
+                      child:
+                          Text('No connections have shared a bookmark here.')),
+                if (!_loading && !_error && _more)
+                  Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: CLBtn(
+                          label: 'Load more',
+                          variant: CLBtnVariant.outline,
+                          onPressed: () => unawaited(_load()))),
+              ])),
+        ]),
+      ),
+    );
+  }
+}

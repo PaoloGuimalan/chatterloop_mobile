@@ -48,6 +48,7 @@ class MapFeedDirectionsController extends ChangeNotifier {
   LatLng? _origin;
   Timer? _routeTimer;
   CancelToken? _routeRequest;
+  CancelToken? _placeRegistration;
   bool _disposed = false;
   String? _account;
   Future<void> _tripWrites = Future<void>.value();
@@ -55,6 +56,7 @@ class MapFeedDirectionsController extends ChangeNotifier {
   LatLng? snappedPosition;
 
   bool guiding = false;
+  bool _destinationReleased = false;
   bool rerouting = false;
   bool arrived = false;
   String? guidanceNotice;
@@ -69,6 +71,8 @@ class MapFeedDirectionsController extends ChangeNotifier {
   bool get previewing => destination != null && !guiding && !arrived;
   bool get hasPosition => _position != null;
   bool get showPanel => destination != null && !searching;
+  bool get showsDestinationMarker =>
+      destination != null && !arrived && !_destinationReleased;
   bool get canStart => route != null && hasPosition && !routeLoading;
   ({List<LatLng> completed, List<LatLng> remaining})? get pathProgress =>
       (guiding || arrived) && _traveled > 0
@@ -178,6 +182,7 @@ class MapFeedDirectionsController extends ChangeNotifier {
     arrived = false;
     expanded = !_driving;
     destination = place;
+    _destinationReleased = false;
     resumeAvailable = false;
     directionsRequested = false;
     _resetPreview();
@@ -240,6 +245,7 @@ class MapFeedDirectionsController extends ChangeNotifier {
     if (!previewing || index < 0 || index >= routes.length) {
       return;
     }
+    _destinationReleased = false;
     if (index != selected) {
       selected = index;
       geometryVersion++;
@@ -355,8 +361,9 @@ class MapFeedDirectionsController extends ChangeNotifier {
   }
 
   void startGuidance() {
-    if (!canStart) return;
+    if (!canStart || guiding) return;
     guiding = true;
+    _destinationReleased = false;
     arrived = false;
     _retryAfter = null;
     if (!resumeAvailable) _startProgress();
@@ -364,6 +371,42 @@ class MapFeedDirectionsController extends ChangeNotifier {
     _persistTrip();
     geometryVersion++;
     notifyListeners();
+    final place = destination;
+    final token = place?.placeToken;
+    if (place != null &&
+        token != null &&
+        place.placeId == null &&
+        !place.isDroppedPin) {
+      unawaited(_registerDestination(place, token));
+    }
+  }
+
+  Future<void> _registerDestination(MapPlace place, String token) async {
+    final request = _placeRegistration = CancelToken();
+    try {
+      final saved = await _api.saveRouteDestination(token, request);
+      if (_disposed ||
+          _placeRegistration != request ||
+          request.isCancelled ||
+          !guiding ||
+          !identical(destination, place) ||
+          saved.placeId == null) return;
+      destination = MapPlace(place.name, place.address, place.point,
+          placeId: saved.placeId,
+          type: saved.type,
+          isVerified: saved.isVerified);
+      _persistTrip();
+      notifyListeners();
+    } catch (_) {
+      // The active route stays usable if saving the Place fails.
+    } finally {
+      if (_placeRegistration == request) _placeRegistration = null;
+    }
+  }
+
+  void _cancelPlaceRegistration() {
+    _placeRegistration?.cancel();
+    _placeRegistration = null;
   }
 
   void _startProgress() {
@@ -377,12 +420,13 @@ class MapFeedDirectionsController extends ChangeNotifier {
   }
 
   void endGuidance() {
-    _cancelRoute();
     if (arrived) {
       clearDestination();
       return;
     }
+    _cancelRoute();
     guiding = false;
+    _destinationReleased = true;
     snappedPosition = null;
     _persistTrip(clear: true);
     _resetOffRoute();
@@ -518,6 +562,7 @@ class MapFeedDirectionsController extends ChangeNotifier {
 
   void setAccount(String? account) {
     if (_account == account) return;
+    _cancelPlaceRegistration();
     if (_account != null) {
       _cancelRoute();
       _cancelSearch();
@@ -564,6 +609,7 @@ class MapFeedDirectionsController extends ChangeNotifier {
       final progress = (data['progress'] as num).toDouble();
       if (!progress.isFinite || progress < 0) return;
       destination = place;
+      _destinationReleased = false;
       directionsRequested = true;
       resumeAvailable = true;
       _driving = mode == MapTransport.car ||
@@ -613,6 +659,7 @@ class MapFeedDirectionsController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _cancelPlaceRegistration();
     _cancelSearch();
     _cancelRoute();
     super.dispose();

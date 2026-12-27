@@ -41,7 +41,8 @@ class MapFeedEdgeMarkers extends StatelessWidget {
     final onDestinationTap = this.onDestinationTap;
     final onLocationTap = this.onLocationTap;
     final name = user.isActingAsEntity
-        ? (user.activeEntity?.name ?? user.activeUsername) : user.personalDisplayName;
+        ? (user.activeEntity?.name ?? user.activeUsername)
+        : user.personalDisplayName;
     final avatar = Material(
       color: cl(context).surface,
       elevation: 3,
@@ -112,11 +113,14 @@ class MapFeedEdgeMarkers extends StatelessWidget {
 }
 
 Rect? mapFeedEdgeMarkerBounds(
-    Rect viewport, Offset? point, List<Rect> rightControls) {
+    Rect viewport, Offset? point, List<Rect> rightControls,
+    {double extraRight = 0}) {
   const touchSize = 44.0;
   const margin = 8.0;
   if (point == null || !point.isFinite || viewport.contains(point)) return null;
-  final bounds = viewport.deflate(touchSize / 2 + margin);
+  final markerViewport = Rect.fromLTRB(viewport.left, viewport.top,
+      viewport.right - extraRight, viewport.bottom);
+  final bounds = markerViewport.deflate(touchSize / 2 + margin);
   if (bounds.isEmpty) return null;
 
   // Intersect the ray from the visible map center with the marker bounds.
@@ -127,9 +131,11 @@ Rect? mapFeedEdgeMarkerBounds(
   var badge =
       Rect.fromCenter(center: center, width: touchSize, height: touchSize);
   for (final control in rightControls) {
-    if (badge.overlaps(control.inflate(margin))) {
-      final left =
-          math.max(viewport.left + margin, control.left - badge.width - margin);
+    final decoratedBadge = Rect.fromLTRB(
+        badge.left, badge.top, badge.right + extraRight, badge.bottom);
+    if (decoratedBadge.overlaps(control.inflate(margin))) {
+      final left = math.max(viewport.left + margin,
+          control.left - badge.width - margin - extraRight);
       badge = badge.shift(Offset(left - badge.left, 0));
     }
   }

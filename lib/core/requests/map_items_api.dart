@@ -72,7 +72,7 @@ enum MapItemPriority {
 class MapItem {
   const MapItem(this.id, this.place, this.description, this.icon, this.audience,
       this.source, this.canEdit,
-      {this.priority = MapItemPriority.low});
+      {this.priority = MapItemPriority.low, this.sharedPlace});
 
   factory MapItem.fromJson(Json json) => MapItem(
         json['id'] as String,
@@ -82,6 +82,9 @@ class MapItem {
         MapItemAudience.values.byName(json['audience'] as String),
         MapItemSource.fromJson(json['source'] as Json),
         json['can_edit'] == true,
+        sharedPlace: json['place'] is Json
+            ? MapPlace.fromJson(json['place'] as Json)
+            : null,
         priority: MapItemPriority.values
                 .where((value) => value.name == json['priority'])
                 .firstOrNull ??
@@ -96,17 +99,33 @@ class MapItem {
   final MapItemSource source;
   final bool canEdit;
   final MapItemPriority priority;
+  final MapPlace? sharedPlace;
 
   bool get alwaysShowsAtEdge =>
-      canEdit && !source.isRealm && priority == MapItemPriority.main;
+      canEdit &&
+      source.type == 'user' &&
+      (place.placeId != null || priority == MapItemPriority.main);
 
   MapPlace get destination => MapPlace(place.name, place.address, place.point,
-      itemId: id, itemIcon: icon, placeId: place.placeId, isVerified: place.isVerified);
+      itemId: id,
+      itemIcon: icon,
+      placeId: place.placeId,
+      type: sharedPlace?.type ?? place.type,
+      isVerified: place.isVerified);
 }
 
 typedef MapItemPage = ({List<MapItem> items, bool more});
 typedef MapItemSources = ({MapItemSource personal, List<MapItemSource> realms});
-typedef MapItemsViewport = ({List<MapItem> items, List<MapPlace> places, MapItemSource? source});
+typedef MapPlaceConnectionsPage = ({
+  List<MapItemSource> people,
+  int count,
+  bool more
+});
+typedef MapItemsViewport = ({
+  List<MapItem> items,
+  List<MapPlace> places,
+  MapItemSource? source
+});
 
 class MapItemsApi {
   MapItemsApi({Dio? client}) : _client = client ?? ApiClient.userService.dio;
@@ -127,6 +146,24 @@ class MapItemsApi {
           .cast<Json>()
           .map<MapItemIcon>(MapItemIcon.fromJson)
           .toList(growable: false);
+
+  Future<MapPlace> placeDetails(String id, CancelToken cancel) async =>
+      MapPlace.fromJson(
+          await _get('places/${Uri.encodeComponent(id)}/', cancel));
+
+  Future<MapPlaceConnectionsPage> placeBookmarks(
+      String id, int page, CancelToken cancel) async {
+    final json = await _get(
+        'places/${Uri.encodeComponent(id)}/bookmarks/', cancel, {'page': page});
+    return (
+      people: (json['results'] as List)
+          .cast<Json>()
+          .map(MapItemSource.fromJson)
+          .toList(growable: false),
+      count: json['count'] as int,
+      more: json['next'] != null,
+    );
+  }
 
   Future<MapItemSources> sources(CancelToken cancel) async {
     final realms = <MapItemSource>[];
@@ -172,7 +209,8 @@ class MapItemsApi {
     return (
       items: _readItems(json['items']),
       places: [
-        for (final place in (json['places'] as List? ?? const []).cast<Json>()) MapPlace.fromJson(place),
+        for (final place in (json['places'] as List? ?? const []).cast<Json>())
+          MapPlace.fromJson(place),
       ],
       source: source == null ? null : MapItemSource.fromJson(source),
     );
@@ -205,9 +243,11 @@ class MapItemsApi {
             'id': requestId,
             if (owner != null) 'entity_id': owner,
             if (place.placeId != null) 'place_id': place.placeId,
-            if (place.placeToken != null && place.placeId == null) 'place_token': place.placeToken,
+            if (place.placeToken != null && place.placeId == null)
+              'place_token': place.placeToken,
             if (place.placeId == null && place.placeToken == null) ...{
-              'latitude': place.point.latitude, 'longitude': place.point.longitude,
+              'latitude': place.point.latitude,
+              'longitude': place.point.longitude,
             },
           })
         : await _client.patch<Json>('$_root/items/${existing.id}/',
