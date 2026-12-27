@@ -39,6 +39,20 @@ class MapFeedItemsController {
               item.source.id == ownerId)
           .firstOrNull;
 
+  MapItem? communityBookmark(String? placeId) {
+    final community = source.value;
+    if (placeId == null ||
+        handle == null ||
+        community == null ||
+        community.realmType != 'community') {
+      return null;
+    }
+    return _items
+        .where((item) =>
+            item.place.placeId == placeId && item.source.id == community.id)
+        .firstOrNull;
+  }
+
   MapPlace resolvePlace(MapPlace fallback) {
     final id = fallback.placeId;
     if (id == null) return fallback;
@@ -52,11 +66,12 @@ class MapFeedItemsController {
         .where((item) =>
             item.place.placeId == id &&
             item.canEdit &&
+            item.source.realmType != 'community' &&
             item.source.id == activeOwnerId)
         .firstOrNull;
     return personal == null
         ? displayed
-        : displayed.withPersonalBookmarkIcon(
+        : displayed.withOwnBookmark(
             personal.useCustomPlaceIcon ? personal.icon : null);
   }
 
@@ -275,9 +290,12 @@ class MapFeedItemsController {
     }
     for (final item in items) {
       final place = places[item.place.placeId];
-      if (place != null && item.source.id == activeOwnerId && item.canEdit) {
-        places[item.place.placeId!] = place.withPersonalBookmarkIcon(
-            item.useCustomPlaceIcon ? item.icon : null);
+      if (place != null &&
+          item.source.id == activeOwnerId &&
+          item.canEdit &&
+          item.source.realmType != 'community') {
+        places[item.place.placeId!] =
+            place.withOwnBookmark(item.useCustomPlaceIcon ? item.icon : null);
       }
     }
     final visible = items

@@ -134,3 +134,24 @@ class MapPlaceBadge extends StatelessWidget {
     );
   }
 }
+
+class PlaceBookmarkBadge extends StatelessWidget {
+  const PlaceBookmarkBadge({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = cl(context);
+    return Material(
+      color: palette.surface,
+      elevation: 1,
+      shape: CircleBorder(side: BorderSide(color: palette.border)),
+      child: SizedBox.square(
+        dimension: 16,
+        child: Icon(Icons.bookmark,
+            size: 12,
+            color: mapPlaceForeground(context),
+            semanticLabel: 'Saved in Your Places'),
+      ),
+    );
+  }
+}

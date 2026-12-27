@@ -86,6 +86,7 @@ class MapPlace {
       this.type = MapPlaceType.unknown,
       this.connectionBookmarks,
       this.realmBookmarks,
+      this.isSavedByViewer = false,
       this.personalBookmarkIcon,
       this.realmBookmarkIcon,
       this.isVerified = false});
@@ -116,6 +117,7 @@ class MapPlace {
             ? MapPlaceBookmarks.fromJson(
                 json['realm_bookmarks'] as Map<String, dynamic>)
             : null,
+        isSavedByViewer: json['is_saved_by_viewer'] == true,
         personalBookmarkIcon:
             json['personal_bookmark_icon'] is Map<String, dynamic>
                 ? MapItemIcon.fromJson(
@@ -145,11 +147,12 @@ class MapPlace {
   final bool isVerified;
   final MapPlaceBookmarks? connectionBookmarks;
   final MapPlaceBookmarks? realmBookmarks;
+  final bool isSavedByViewer;
   final MapItemIcon? personalBookmarkIcon;
   final MapItemIcon? realmBookmarkIcon;
   MapItemIcon? get bookmarkIcon => personalBookmarkIcon ?? realmBookmarkIcon;
 
-  MapPlace withPersonalBookmarkIcon(MapItemIcon? icon) => MapPlace(
+  MapPlace withOwnBookmark(MapItemIcon? icon) => MapPlace(
         name,
         address,
         point,
@@ -162,6 +165,7 @@ class MapPlace {
         isVerified: isVerified,
         connectionBookmarks: connectionBookmarks,
         realmBookmarks: realmBookmarks,
+        isSavedByViewer: true,
         personalBookmarkIcon: icon,
         realmBookmarkIcon: realmBookmarkIcon,
       );

@@ -1568,11 +1568,28 @@ class _MapFeedViewState extends State<MapFeedView>
     final itemAccount = _itemAccount;
     final showDestinationMarker = _directions.showsDestinationMarker;
     final ownBookmark = _items.ownBookmark(destination?.placeId, itemAccount);
+    final communityBookmark = _items.communityBookmark(destination?.placeId);
     final resolvedPlace = destination?.placeId != null
         ? _items.resolvePlace(item?.sharedPlace ?? destination!)
         : null;
-    final sharedDetails = item == null || item.source.isRealm || resolvedPlace?.realmBookmarks != null
-        ? resolvedPlace : null;
+    final bookmark = item ?? communityBookmark ?? ownBookmark;
+    final savedName = bookmark?.place.name.trim();
+    final bookmarkHeading = resolvedPlace != null &&
+            savedName != null &&
+            savedName.isNotEmpty &&
+            savedName != resolvedPlace.name.trim()
+        ? (name: savedName, placeName: resolvedPlace.name)
+        : null;
+    final editableBookmark = item ??
+        (communityBookmark?.canEdit == true ? communityBookmark : ownBookmark);
+    final sharedDetails = item == null ||
+            item.source.isRealm ||
+            resolvedPlace?.realmBookmarks != null
+        ? resolvedPlace
+        : null;
+    final showItemSource = sharedDetails == null &&
+        item != null &&
+        (item.source.isRealm || !item.canEdit);
     final showItemPanel = (_savingPlace && destination != null) || _itemsOpen;
     final locationEnabled = location?.enabled ?? false;
     final viewportInsets = EdgeInsets.fromLTRB(
@@ -1960,13 +1977,26 @@ class _MapFeedViewState extends State<MapFeedView>
                       },
                 onCloseItems: showItemPanel ? _closeItems : null,
                 savingPlace: _savingPlace,
-                itemIcon: resolvedPlace == null ? destinationArt :
-                    MapPlaceIcon(type: resolvedPlace.type, bookmarkIcon: resolvedPlace.bookmarkIcon),
-                savePlaceLabel: item?.place.placeId != null || (item == null && ownBookmark != null)
-                    ? 'Edit bookmark' : null,
+                itemIcon: resolvedPlace == null
+                    ? destinationArt
+                    : Stack(clipBehavior: Clip.none, children: [
+                        Positioned.fill(
+                          child: MapPlaceIcon(type: resolvedPlace.type,
+                              bookmarkIcon: resolvedPlace.bookmarkIcon),
+                        ),
+                        if (resolvedPlace.isSavedByViewer)
+                          const Positioned(top: -4, left: -4,
+                              child: PlaceBookmarkBadge()),
+                      ]),
+                bookmarkHeading: bookmarkHeading,
+                savePlaceLabel: editableBookmark?.place.placeId != null
+                    ? 'Edit bookmark'
+                    : null,
                 onSavePlace: item == null || item.canEdit
                     ? () {
-                        if (item == null && ownBookmark != null) _selectItem(ownBookmark);
+                        if (item == null && editableBookmark != null) {
+                          _selectItem(editableBookmark);
+                        }
                         setState(() {
                           _itemsOpen = false;
                           _savingPlace = true;
@@ -1974,7 +2004,10 @@ class _MapFeedViewState extends State<MapFeedView>
                       }
                     : null,
                 editingItem: item != null,
-                placeMetadata: sharedDetails == null ? null : PlaceMetadata(sharedDetails),
+                placeMetadata: resolvedPlace == null
+                    ? null
+                    : PlaceMetadata(resolvedPlace,
+                        includeAddress: bookmarkHeading != null),
                 placeDetails: sharedDetails == null ? null : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -1985,14 +2018,16 @@ class _MapFeedViewState extends State<MapFeedView>
                       PlaceConnectionDetails(place: sharedDetails, bookmarks: connections, api: _items.api),
                   ],
                 ),
-                itemDetails: item == null ? null : MapItemDetails(
+                itemDetails: item != null && (item.description.isNotEmpty || showItemSource)
+                    ? MapItemDetails(
                         item: item,
-                        hideSource: sharedDetails != null,
+                        hideSource: !showItemSource,
                         onSource: item.source.isRealm &&
                                 item.source.handle != widget.scopeHandle
                             ? () => _openItemSource(item.source)
                             : null,
-                      ),
+                      )
+                    : null,
                 itemsPanel: _savingPlace && destination != null
                     ? SaveMapPlacePanel(
                         key: ValueKey(item?.id ?? destination),

@@ -48,6 +48,7 @@ class MapFeedDirectionsView extends StatefulWidget {
     this.placeDetails,
     this.onSavePlace,
     this.savePlaceLabel,
+    this.bookmarkHeading,
     this.itemIcon,
     this.savingPlace = false,
     this.editingItem = false,
@@ -70,6 +71,7 @@ class MapFeedDirectionsView extends StatefulWidget {
   final bool savingPlace;
   final VoidCallback? onSavePlace;
   final String? savePlaceLabel;
+  final ({String name, String placeName})? bookmarkHeading;
   final VoidCallback? onBack;
   final VoidCallback? onCloseItems;
   final bool editingItem;
@@ -274,7 +276,7 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
   Widget _header(BuildContext context, bool landscape) {
     final place = _directions.destination;
     final searchLabel =
-        place?.isDroppedPin == true || widget.itemDetails != null
+        place?.isDroppedPin == true || widget.editingItem
             ? null
             : place?.name;
     final palette = cl(context);
@@ -684,6 +686,8 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
     final driving = widget.mode == MapFeedMode.driving;
     if (direction.guiding || direction.arrived) return _guidancePanel(context);
     if (!direction.directionsRequested || direction.resumeAvailable) {
+      final title = widget.bookmarkHeading?.name ?? destination.name;
+      final subtitle = widget.bookmarkHeading?.placeName ?? destination.address;
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -710,15 +714,14 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
                 child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(destination.name,
+                Text(title,
                     style: const TextStyle(
                         fontSize: CLType.screenTitle,
                         fontWeight: FontWeight.w700),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis),
-                if (destination.address.isNotEmpty &&
-                    destination.address != destination.name)
-                  Text(destination.address,
+                if (subtitle.isNotEmpty && subtitle != title)
+                  Text(subtitle,
                       style: TextStyle(
                           fontSize: CLType.caption, color: palette.text2),
                       maxLines: 2,

@@ -8,9 +8,10 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
 class PlaceMetadata extends StatelessWidget {
-  const PlaceMetadata(this.place, {super.key});
+  const PlaceMetadata(this.place, {super.key, this.includeAddress = false});
 
   final MapPlace place;
+  final bool includeAddress;
 
   @override
   Widget build(BuildContext context) {
@@ -30,36 +31,74 @@ class PlaceMetadata extends StatelessWidget {
     };
     final verified = place.isVerified;
     final accent = verified ? palette.brand : palette.text2;
+    final address = includeAddress ? place.address.trim() : '';
+    final padding = address.isEmpty ? 8.0 : 6.0;
+    final metadata = Row(children: [
+      _PlaceField(
+          label: 'Place type', verticalPadding: padding, child: Text(type)),
+      _PlaceField(
+        label: 'Verification',
+        divider: true,
+        verticalPadding: padding,
+        child: Row(spacing: 5, children: [
+          Icon(Icons.verified,
+              size: 16, color: verified ? palette.brand : palette.text3),
+          Flexible(
+              child: Text(verified ? 'Verified' : 'Unverified',
+                  style: TextStyle(color: accent))),
+        ]),
+      ),
+    ]);
     return DecoratedBox(
       decoration: BoxDecoration(
         color: palette.surface2,
         border: Border.all(color: palette.border),
         borderRadius: BorderRadius.circular(CLRadii.sm),
       ),
-      child: Row(children: [
-        _PlaceField(label: 'Place type', child: Text(type)),
-        _PlaceField(
-          label: 'Verification',
-          divider: true,
-          child: Row(spacing: 5, children: [
-            Icon(Icons.verified,
-                size: 16, color: verified ? palette.brand : palette.text3),
-            Flexible(
-                child: Text(verified ? 'Verified' : 'Unverified',
-                    style: TextStyle(color: accent))),
-          ]),
-        ),
-      ]),
+      child: address.isEmpty
+          ? metadata
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                      border:
+                          Border(bottom: BorderSide(color: palette.border))),
+                  child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 10,
+                      children: [
+                        Text('Address',
+                            style: TextStyle(
+                                color: palette.text2,
+                                fontSize: CLType.caption)),
+                        Expanded(
+                            child: Text(address,
+                                style: TextStyle(
+                                    color: palette.text,
+                                    fontSize: CLType.caption,
+                                    fontWeight: FontWeight.w700))),
+                      ]),
+                ),
+                metadata,
+              ],
+            ),
     );
   }
 }
 
 class _PlaceField extends StatelessWidget {
   const _PlaceField(
-      {required this.label, required this.child, this.divider = false});
+      {required this.label,
+      required this.child,
+      required this.verticalPadding,
+      this.divider = false});
 
   final String label;
   final Widget child;
+  final double verticalPadding;
   final bool divider;
 
   @override
@@ -67,7 +106,7 @@ class _PlaceField extends StatelessWidget {
     final palette = cl(context);
     return Expanded(
         child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      padding: EdgeInsets.symmetric(horizontal: 10, vertical: verticalPadding),
       decoration: divider
           ? BoxDecoration(
               border: Border(left: BorderSide(color: palette.border)))
