@@ -48,7 +48,12 @@ enum MapPlaceType {
       values.where((type) => type.name == value).firstOrNull ?? unknown;
 }
 
-typedef MapPlaceBookmarker = ({String id, String name, String? avatar});
+typedef MapPlaceBookmarker = ({
+  String id,
+  String name,
+  String? avatar,
+  String? realmType
+});
 
 class MapPlaceBookmarks {
   const MapPlaceBookmarks(this.count, this.people);
@@ -62,6 +67,7 @@ class MapPlaceBookmarks {
               id: person['entity_id'] as String,
               name: person['name'] as String,
               avatar: person['avatar_url'] as String?,
+              realmType: person['realm_type'] as String?,
             ),
         ],
       );

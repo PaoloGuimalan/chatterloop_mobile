@@ -167,7 +167,8 @@ class _MapFeedViewState extends State<MapFeedView>
   void initState() {
     super.initState();
     _items = MapFeedItemsController(
-        widget.itemsApi ?? MapItemsApi(), widget.scopeHandle);
+        widget.itemsApi ?? MapItemsApi(), widget.scopeHandle,
+        activeOwnerId: _itemAccount);
     _itemsOpen = widget.scopeHandle != null;
     _itemAccountChanges = appStore.onChange
         .map((state) => state.userAuth.user.entityId)
@@ -464,6 +465,7 @@ class _MapFeedViewState extends State<MapFeedView>
   void _onItemAccountChanged(String entityId) {
     if (!mounted || entityId == _itemAccount) return;
     _itemAccount = entityId;
+    _items.activeOwnerId = entityId;
     final itemSelected = _items.selected != null;
     _items.reset();
     setState(() {
@@ -1569,7 +1571,8 @@ class _MapFeedViewState extends State<MapFeedView>
     final resolvedPlace = destination?.placeId != null
         ? _items.resolvePlace(item?.sharedPlace ?? destination!)
         : null;
-    final sharedDetails = item == null || item.source.isRealm ? resolvedPlace : null;
+    final sharedDetails = item == null || item.source.isRealm || resolvedPlace?.realmBookmarks != null
+        ? resolvedPlace : null;
     final showItemPanel = (_savingPlace && destination != null) || _itemsOpen;
     final locationEnabled = location?.enabled ?? false;
     final viewportInsets = EdgeInsets.fromLTRB(
@@ -1959,7 +1962,8 @@ class _MapFeedViewState extends State<MapFeedView>
                 savingPlace: _savingPlace,
                 itemIcon: resolvedPlace == null ? destinationArt :
                     MapPlaceIcon(type: resolvedPlace.type, bookmarkIcon: resolvedPlace.bookmarkIcon),
-                savePlaceLabel: item == null && ownBookmark != null ? 'Edit bookmark' : null,
+                savePlaceLabel: item?.place.placeId != null || (item == null && ownBookmark != null)
+                    ? 'Edit bookmark' : null,
                 onSavePlace: item == null || item.canEdit
                     ? () {
                         if (item == null && ownBookmark != null) _selectItem(ownBookmark);

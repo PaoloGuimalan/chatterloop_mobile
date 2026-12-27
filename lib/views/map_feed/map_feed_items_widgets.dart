@@ -21,7 +21,7 @@ import 'map_feed_items_controller.dart';
 import 'map_feed_edge_markers.dart';
 import 'map_feed_menu.dart';
 import 'map_item_art.dart';
-import 'map_place_icon.dart';
+import 'map_place_icon.dart' show MapPlaceBadge;
 
 export 'map_item_art.dart';
 
@@ -74,15 +74,6 @@ class MapItemPins extends StatelessWidget {
             item.audience == MapItemAudience.connections &&
             !item.canEdit);
     final realmType = item.source.isRealm ? item.source.realmType : null;
-    final realmBadge = switch (realmType) {
-      'community' => (
-          icon: Icons.groups_outlined,
-          label: 'Community',
-          size: 15.0,
-        ),
-      'page' => (icon: Icons.flag_outlined, label: 'Page', size: 13.0),
-      _ => null,
-    };
     final edge = selected || item.alwaysShowsAtEdge
         ? mapFeedEdgeMarkerBounds(viewport, marker.point, rightControls)
         : null;
@@ -141,24 +132,11 @@ class MapItemPins extends StatelessWidget {
                             color: selected ? Colors.white : palette.brand),
                       ),
                     ),
-                    if (realmBadge != null)
+                    if (realmType == 'community' || realmType == 'page')
                       Positioned(
                         bottom: -4,
                         left: -5,
-                        child: Material(
-                          elevation: 2,
-                          color: palette.input,
-                          shape: CircleBorder(
-                            side: BorderSide(color: palette.surface, width: 2),
-                          ),
-                          child: SizedBox.square(
-                            dimension: 20,
-                            child: Icon(realmBadge.icon,
-                                color: palette.text3,
-                                semanticLabel: realmBadge.label,
-                                size: realmBadge.size),
-                          ),
-                        ),
+                        child: MapItemRealmBadge(realmType!),
                       ),
                     if (item.place.placeId != null)
                       Positioned(
@@ -400,6 +378,7 @@ class _MapItemsPanelState extends State<MapItemsPanel> {
   CancelToken? _request;
   CancelToken? _sourcesRequest;
   List<MapItemSource> _sources = [];
+  MapItemSource? _activeSource;
   String _group = 'mine';
   String? _error;
   bool _loading = true;
@@ -426,7 +405,10 @@ class _MapItemsPanelState extends State<MapItemsPanel> {
     try {
       final data = await widget.api.sources(request);
       if (mounted && !request.isCancelled) {
-        setState(() => _sources = data.realms);
+        setState(() {
+          _sources = data.realms;
+          _activeSource = data.personal;
+        });
       }
     } catch (_) {
       if (mounted && !request.isCancelled) setState(() => _sourcesError = true);
@@ -711,8 +693,10 @@ class _MapItemsPanelState extends State<MapItemsPanel> {
               variant: CLBtnVariant.outline,
               onPressed: () => unawaited(_load(_page + 1))),
         if (widget.handle != null &&
-            _sources.any(
-                (value) => value.handle == widget.handle && value.canCreate))
+            [
+              if (_activeSource case final source?) source,
+              ..._sources
+            ].any((value) => value.handle == widget.handle && value.canCreate))
           CLBtn(
               label: 'Add pin',
               iconL: Icons.add_location_alt_outlined,
@@ -770,7 +754,6 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
       widget.item?.audience ?? MapItemAudience.private;
   late MapItemPriority _priority = widget.item?.priority ?? MapItemPriority.low;
   late String _icon = widget.item?.icon.key ?? 'pin';
-  late bool _customPlaceIcon = widget.item?.useCustomPlaceIcon ?? false;
   bool get _linked =>
       widget.place.placeId != null || widget.place.placeToken != null;
   MapItemSources? _sources;
@@ -867,7 +850,7 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
         name: _name.text.trim(),
         description: _description.text.trim(),
         icon: _icon,
-        useCustomPlaceIcon: _linked ? _customPlaceIcon : null,
+        useCustomPlaceIcon: _linked ? true : null,
         audience: _audience,
         priority: _priority,
         owner: _owner,
@@ -941,9 +924,11 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
     final existing = widget.item;
     final sources = _sources;
     final owner = existing?.source ??
-        sources?.realms.where((source) => source.id == _owner).firstOrNull;
+        sources?.realms.where((source) => source.id == _owner).firstOrNull ??
+        sources?.personal;
     final realm = owner?.isRealm ?? false;
-    final audiences = realm
+    final page = owner?.realmType == 'page';
+    final audiences = owner?.realmType == 'community'
         ? [
             MapItemAudience.members,
             if (existing != null || owner!.canSavePrivate)
@@ -953,8 +938,8 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
     final canSave = !_busy &&
         _name.text.trim().isNotEmpty &&
         (existing != null ||
-            owner?.canCreate == true ||
-            sources?.personal.canCreate == true);
+            (owner?.canCreate == true &&
+                _icons.any((icon) => icon.key == _icon)));
     final targets = <({String value, MapItemSource? identity, String? label})>[
       if (existing != null)
         (
@@ -967,8 +952,11 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
           value: '',
           identity:
               sources?.personal.canCreate == true ? sources?.personal : null,
-          label:
-              sources?.personal.canCreate == true ? 'Your map' : 'Choose a map'
+          label: sources?.personal.canCreate != true
+              ? 'Choose a map'
+              : sources?.personal.isRealm == true
+                  ? null
+                  : 'Your map'
         ),
         if (sources != null)
           for (final source
@@ -976,8 +964,8 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
             (value: source.id, identity: source, label: null),
       ],
     ];
-    final selectedTarget = owner ??
-        (sources?.personal.canCreate == true ? sources?.personal : null);
+    final selectedTarget =
+        existing != null || owner?.canCreate == true ? owner : null;
     final saveLabel =
         widget.place.isDroppedPin ? 'Save place' : 'Save Map Item';
     return PopScope(
@@ -1031,8 +1019,11 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
                       selected: target.value == (_owner ?? ''),
                       leading: _SourceAvatar(identity),
                       title: _SourceName(identity, label: target.label),
-                      detail:
-                          identity.isRealm ? 'Community map' : 'Personal map',
+                      detail: switch (identity.realmType) {
+                        'page' => 'Page map',
+                        'community' => 'Community map',
+                        _ => 'Personal map',
+                      },
                       onPressed: () => setState(() {
                         _owner = target.value.isEmpty ? null : target.value;
                         if (identity.isRealm &&
@@ -1077,21 +1068,12 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
                     mainAxisSpacing: 5,
                     mainAxisExtent: 41,
                     children: [
-                      if (_linked)
-                        _iconChoice(context,
-                            label: 'Use Place icon',
-                            selected: !_customPlaceIcon,
-                            icon: MapPlaceIcon(type: widget.place.type),
-                            onSelect: () => _customPlaceIcon = false),
                       for (final icon in _icons)
                         _iconChoice(context,
                             label: icon.label,
-                            selected: icon.key == _icon &&
-                                (!_linked || _customPlaceIcon),
-                            icon: MapItemArt(icon), onSelect: () {
-                          _icon = icon.key;
-                          _customPlaceIcon = true;
-                        }),
+                            selected: icon.key == _icon,
+                            icon: MapItemArt(icon),
+                            onSelect: () => _icon = icon.key),
                     ])),
             _field(
               'Priority',
@@ -1135,11 +1117,14 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
                       leading: Icon(_audienceIcon(audience), size: 18),
                       title: Text(audience.label(realm)),
                       detail: switch (audience) {
-                        MapItemAudience.private => realm
-                            ? 'Visible to community owners and admins.'
-                            : 'Only you can see this place.',
-                        MapItemAudience.connections =>
-                          'Visible to your connections.',
+                        MapItemAudience.private => page
+                            ? 'Visible while using this page.'
+                            : realm
+                                ? 'Visible to community owners and admins.'
+                                : 'Only you can see this place.',
+                        MapItemAudience.connections => page
+                            ? 'Visible to this page’s connections.'
+                            : 'Visible to your connections.',
                         MapItemAudience.members =>
                           'Visible to members of this community.',
                       },

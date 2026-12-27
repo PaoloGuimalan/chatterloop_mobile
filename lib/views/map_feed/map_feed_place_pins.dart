@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'map_feed_edge_markers.dart';
 import 'map_feed_items_controller.dart';
 import 'map_feed_place_details.dart';
+import 'map_item_art.dart';
 import 'map_place_icon.dart';
 
 class MapPlacePins extends StatelessWidget {
@@ -90,10 +91,16 @@ class MapPlacePins extends StatelessWidget {
                               top: -4,
                               right: -4,
                               child: MapPlaceBadge(verified: place.isVerified)),
+                          if (person?.realmType == 'community')
+                            const Positioned(
+                              bottom: -5,
+                              left: -5,
+                              child: MapItemRealmBadge('community'),
+                            ),
                           if (person != null)
                             Positioned(
-                              left: 18,
-                              bottom: -6,
+                              left: 21,
+                              bottom: -5,
                               child: ExcludeSemantics(
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,

@@ -4,6 +4,30 @@ import 'package:flutter/material.dart';
 
 import 'map_palm_tree_icon.dart';
 
+class MapItemRealmBadge extends StatelessWidget {
+  const MapItemRealmBadge(this.realmType, {super.key});
+
+  final String realmType;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = cl(context);
+    final community = realmType == 'community';
+    return Material(
+      elevation: 2,
+      color: palette.input,
+      shape: CircleBorder(side: BorderSide(color: palette.surface, width: 2)),
+      child: SizedBox.square(
+        dimension: 20,
+        child: Icon(community ? Icons.groups_outlined : Icons.flag_outlined,
+            color: palette.text3,
+            semanticLabel: community ? 'Community' : 'Page',
+            size: community ? 15 : 13),
+      ),
+    );
+  }
+}
+
 class MapItemArt extends StatelessWidget {
   const MapItemArt(this.item, {super.key, this.size = 21, this.color});
   final MapItemIcon item;

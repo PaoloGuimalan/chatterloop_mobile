@@ -14,10 +14,11 @@ typedef ProjectedMapItem = ({MapItem item, Offset point});
 typedef ProjectedMapPlace = ({MapPlace place, Offset point, bool atEdge});
 
 class MapFeedItemsController {
-  MapFeedItemsController(this.api, this.handle);
+  MapFeedItemsController(this.api, this.handle, {this.activeOwnerId});
 
   final MapItemsApi api;
   final String? handle;
+  String? activeOwnerId;
   final projected = ValueNotifier<List<ProjectedMapItem>>([]);
   final projectedPlaces = ValueNotifier<List<ProjectedMapPlace>>([]);
   final source = ValueNotifier<MapItemSource?>(null);
@@ -51,7 +52,7 @@ class MapFeedItemsController {
         .where((item) =>
             item.place.placeId == id &&
             item.canEdit &&
-            item.source.type == 'user')
+            item.source.id == activeOwnerId)
         .firstOrNull;
     return personal == null
         ? displayed
@@ -274,7 +275,7 @@ class MapFeedItemsController {
     }
     for (final item in items) {
       final place = places[item.place.placeId];
-      if (place != null && item.source.type == 'user' && item.canEdit) {
+      if (place != null && item.source.id == activeOwnerId && item.canEdit) {
         places[item.place.placeId!] = place.withPersonalBookmarkIcon(
             item.useCustomPlaceIcon ? item.icon : null);
       }
