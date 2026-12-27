@@ -1566,8 +1566,10 @@ class _MapFeedViewState extends State<MapFeedView>
     final itemAccount = _itemAccount;
     final showDestinationMarker = _directions.showsDestinationMarker;
     final ownBookmark = _items.ownBookmark(destination?.placeId, itemAccount);
-    final sharedDetails = item == null && destination?.placeId != null ? destination : null;
-    final placeBookmarks = _items.bookmarksForPlace(sharedDetails?.placeId);
+    final resolvedPlace = destination?.placeId != null
+        ? _items.resolvePlace(item?.sharedPlace ?? destination!)
+        : null;
+    final sharedDetails = item == null || item.source.isRealm ? resolvedPlace : null;
     final showItemPanel = (_savingPlace && destination != null) || _itemsOpen;
     final locationEnabled = location?.enabled ?? false;
     final viewportInsets = EdgeInsets.fromLTRB(
@@ -1955,7 +1957,8 @@ class _MapFeedViewState extends State<MapFeedView>
                       },
                 onCloseItems: showItemPanel ? _closeItems : null,
                 savingPlace: _savingPlace,
-                itemIcon: sharedDetails == null ? destinationArt : MapPlaceIcon(type: sharedDetails.type),
+                itemIcon: resolvedPlace == null ? destinationArt :
+                    MapPlaceIcon(type: resolvedPlace.type, bookmarkIcon: resolvedPlace.bookmarkIcon),
                 savePlaceLabel: item == null && ownBookmark != null ? 'Edit bookmark' : null,
                 onSavePlace: item == null || item.canEdit
                     ? () {
@@ -1968,11 +1971,19 @@ class _MapFeedViewState extends State<MapFeedView>
                     : null,
                 editingItem: item != null,
                 placeMetadata: sharedDetails == null ? null : PlaceMetadata(sharedDetails),
-                placeDetails: sharedDetails != null && placeBookmarks != null && placeBookmarks.people.isNotEmpty
-                    ? PlaceConnectionDetails(place: sharedDetails, bookmarks: placeBookmarks, api: _items.api)
-                    : null,
+                placeDetails: sharedDetails == null ? null : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (sharedDetails.realmBookmarks case final realms?)
+                      PlaceConnectionDetails(place: sharedDetails, bookmarks: realms, api: _items.api,
+                          realms: true, handle: widget.scopeHandle),
+                    if (sharedDetails.connectionBookmarks case final connections?)
+                      PlaceConnectionDetails(place: sharedDetails, bookmarks: connections, api: _items.api),
+                  ],
+                ),
                 itemDetails: item == null ? null : MapItemDetails(
                         item: item,
+                        hideSource: sharedDetails != null,
                         onSource: item.source.isRealm &&
                                 item.source.handle != widget.scopeHandle
                             ? () => _openItemSource(item.source)

@@ -41,9 +41,10 @@ class MapPlacePins extends StatelessWidget {
     final place = marker.place;
     final palette = cl(context);
     final selected = focused?.placeId == place.placeId;
-    final bookmarks = place.connectionBookmarks;
-    final person = bookmarks?.people.firstOrNull;
-    final count = bookmarks?.count ?? 0;
+    final person = place.realmBookmarks?.people.firstOrNull ??
+        place.connectionBookmarks?.people.firstOrNull;
+    final count = (place.realmBookmarks?.count ?? 0) +
+        (place.connectionBookmarks?.count ?? 0);
     final badgeWidth = count > 1 ? 15.0 + '${count - 1}'.length * 6 : 0.0;
     final edge = marker.atEdge
         ? mapFeedEdgeMarkerBounds(viewport, marker.point, rightControls,
@@ -60,9 +61,9 @@ class MapPlacePins extends StatelessWidget {
             child: Semantics(
               button: true,
               selected: selected,
-              label: count == 0
+              label: person == null
                   ? null
-                  : 'Bookmarked by $count ${count == 1 ? 'connection' : 'connections'}',
+                  : 'Bookmarked by ${person.name}${count > 1 ? ' and ${count - 1} more' : ''}',
               child: GestureDetector(
                   onTap: () => onTap(place, edge != null),
                   child: Center(
@@ -81,7 +82,9 @@ class MapPlacePins extends StatelessWidget {
                                         ? mapPlaceForeground(context)
                                         : palette.surface,
                                     width: 2)),
-                            child: MapPlaceIcon(type: place.type),
+                            child: MapPlaceIcon(
+                                type: place.type,
+                                bookmarkIcon: place.bookmarkIcon),
                           )),
                           Positioned(
                               top: -4,

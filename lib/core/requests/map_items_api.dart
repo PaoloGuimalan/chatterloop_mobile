@@ -72,7 +72,9 @@ enum MapItemPriority {
 class MapItem {
   const MapItem(this.id, this.place, this.description, this.icon, this.audience,
       this.source, this.canEdit,
-      {this.priority = MapItemPriority.low, this.sharedPlace});
+      {this.priority = MapItemPriority.low,
+      this.sharedPlace,
+      this.useCustomPlaceIcon = false});
 
   factory MapItem.fromJson(Json json) => MapItem(
         json['id'] as String,
@@ -82,6 +84,7 @@ class MapItem {
         MapItemAudience.values.byName(json['audience'] as String),
         MapItemSource.fromJson(json['source'] as Json),
         json['can_edit'] == true,
+        useCustomPlaceIcon: json['use_custom_place_icon'] == true,
         sharedPlace: json['place'] is Json
             ? MapPlace.fromJson(json['place'] as Json)
             : null,
@@ -100,11 +103,10 @@ class MapItem {
   final bool canEdit;
   final MapItemPriority priority;
   final MapPlace? sharedPlace;
+  final bool useCustomPlaceIcon;
 
   bool get alwaysShowsAtEdge =>
-      canEdit &&
-      source.type == 'user' &&
-      (place.placeId != null || priority == MapItemPriority.main);
+      canEdit && source.type == 'user' && priority == MapItemPriority.main;
 
   MapPlace get destination => MapPlace(place.name, place.address, place.point,
       itemId: id,
@@ -147,14 +149,20 @@ class MapItemsApi {
           .map<MapItemIcon>(MapItemIcon.fromJson)
           .toList(growable: false);
 
-  Future<MapPlace> placeDetails(String id, CancelToken cancel) async =>
-      MapPlace.fromJson(
-          await _get('places/${Uri.encodeComponent(id)}/', cancel));
+  Future<MapPlace> placeDetails(String id, CancelToken cancel,
+          {String? handle}) async =>
+      MapPlace.fromJson(await _get('places/${Uri.encodeComponent(id)}/', cancel,
+          {if (handle != null) 'handle': handle}));
 
   Future<MapPlaceConnectionsPage> placeBookmarks(
-      String id, int page, CancelToken cancel) async {
-    final json = await _get(
-        'places/${Uri.encodeComponent(id)}/bookmarks/', cancel, {'page': page});
+      String id, int page, CancelToken cancel,
+      {bool realms = false, String? handle}) async {
+    final json =
+        await _get('places/${Uri.encodeComponent(id)}/bookmarks/', cancel, {
+      'page': page,
+      if (realms) 'source': 'realms',
+      if (handle != null) 'handle': handle,
+    });
     return (
       people: (json['results'] as List)
           .cast<Json>()
@@ -222,6 +230,7 @@ class MapItemsApi {
     required String name,
     required String description,
     required String icon,
+    bool? useCustomPlaceIcon,
     required MapItemAudience audience,
     MapItemPriority priority = MapItemPriority.low,
     String? owner,
@@ -234,6 +243,8 @@ class MapItemsApi {
           ? ''
           : String.fromCharCodes(place.address.runes.take(500)),
       'icon_key': icon,
+      if (useCustomPlaceIcon != null)
+        'use_custom_place_icon': useCustomPlaceIcon,
       'audience': audience.name,
       'priority': priority.name,
     };

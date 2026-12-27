@@ -20,64 +20,10 @@ import 'package:flutter/material.dart';
 import 'map_feed_items_controller.dart';
 import 'map_feed_edge_markers.dart';
 import 'map_feed_menu.dart';
-import 'map_palm_tree_icon.dart';
+import 'map_item_art.dart';
 import 'map_place_icon.dart';
 
-class MapItemArt extends StatelessWidget {
-  const MapItemArt(this.item, {super.key, this.size = 21, this.color});
-  final MapItemIcon item;
-  final double size;
-  final Color? color;
-
-  static IconData _glyph(String value) => switch (value) {
-        'star' => Icons.star,
-        'home' => Icons.home,
-        'local_cafe' => Icons.local_cafe,
-        'local_parking' => Icons.local_parking,
-        'park' => Icons.park,
-        'work' => Icons.work,
-        'restaurant' => Icons.restaurant,
-        'shopping_bag' => Icons.shopping_bag,
-        'storefront' => Icons.storefront,
-        'content_cut' => Icons.content_cut,
-        'terrain' => Icons.terrain,
-        'route' => Icons.route,
-        'hiking' => Icons.hiking,
-        'flag' => Icons.flag,
-        'push_pin' => Icons.push_pin,
-        'favorite' => Icons.favorite,
-        'place' || 'location_on' => Icons.location_on,
-        _ => Icons.location_on,
-      };
-
-  @override
-  Widget build(BuildContext context) {
-    final iconTheme = IconTheme.of(context);
-    final tint = color ?? iconTheme.color ?? cl(context).text2;
-    final iconColor = tint.withValues(alpha: tint.a * (iconTheme.opacity ?? 1));
-    final glyph = item.glyph == 'palm_tree'
-        ? MapPalmTreeIcon(size: size, color: iconColor)
-        : Icon(_glyph(item.glyph), color: color, size: size);
-    final image = item.image;
-    if (image == null || image.isEmpty) return glyph;
-
-    // Center loosens the pin or picker tile's constraints. A font glyph has
-    // space around its painted shape, so inset image artwork within that size.
-    return Center(
-      widthFactor: 1,
-      heightFactor: 1,
-      child: Image.network(
-        image,
-        width: size * .85,
-        height: size * .85,
-        fit: BoxFit.contain,
-        color: iconColor,
-        colorBlendMode: BlendMode.srcIn,
-        errorBuilder: (_, __, ___) => glyph,
-      ),
-    );
-  }
-}
+export 'map_item_art.dart';
 
 class MapItemPins extends StatelessWidget {
   const MapItemPins(
@@ -103,7 +49,8 @@ class MapItemPins extends StatelessWidget {
       return ValueListenableBuilder(
         valueListenable: controller.projected,
         builder: (context, projected, _) {
-          bool selected(MapItem item) => item.id == controller.selected?.id ||
+          bool selected(MapItem item) =>
+              item.id == controller.selected?.id ||
               (focusedPlaceId != null && item.place.placeId == focusedPlaceId);
           final markers = [
             ...projected.where((value) => !selected(value.item)),
@@ -112,8 +59,7 @@ class MapItemPins extends StatelessWidget {
           return Stack(fit: StackFit.expand, children: [
             for (final marker in markers)
               if (marker.item.id != destinationId)
-                _pin(context, marker, selected(marker.item), view,
-                    viewport),
+                _pin(context, marker, selected(marker.item), view, viewport),
           ]);
         },
       );
@@ -215,8 +161,11 @@ class MapItemPins extends StatelessWidget {
                         ),
                       ),
                     if (item.place.placeId != null)
-                      Positioned(top: -4, right: -4,
-                        child: MapPlaceBadge(verified: item.place.isVerified)),
+                      Positioned(
+                          top: -4,
+                          right: -4,
+                          child:
+                              MapPlaceBadge(verified: item.place.isVerified)),
                     if (showOwnerAvatar)
                       Positioned(
                         bottom: -4,
@@ -298,9 +247,11 @@ class _SourceName extends StatelessWidget {
 }
 
 class MapItemDetails extends StatelessWidget {
-  const MapItemDetails({super.key, required this.item, this.onSource});
+  const MapItemDetails(
+      {super.key, required this.item, this.onSource, this.hideSource = false});
   final MapItem item;
   final VoidCallback? onSource;
+  final bool hideSource;
 
   @override
   Widget build(BuildContext context) {
@@ -309,7 +260,7 @@ class MapItemDetails extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 8,
       children: [
-        if (item.source.isRealm || !item.canEdit)
+        if (!hideSource && (item.source.isRealm || !item.canEdit))
           Material(
             color: palette.input,
             borderRadius: BorderRadius.circular(8),
@@ -819,6 +770,9 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
       widget.item?.audience ?? MapItemAudience.private;
   late MapItemPriority _priority = widget.item?.priority ?? MapItemPriority.low;
   late String _icon = widget.item?.icon.key ?? 'pin';
+  late bool _customPlaceIcon = widget.item?.useCustomPlaceIcon ?? false;
+  bool get _linked =>
+      widget.place.placeId != null || widget.place.placeToken != null;
   MapItemSources? _sources;
   CancelToken? _request;
   String? _owner;
@@ -913,6 +867,7 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
         name: _name.text.trim(),
         description: _description.text.trim(),
         icon: _icon,
+        useCustomPlaceIcon: _linked ? _customPlaceIcon : null,
         audience: _audience,
         priority: _priority,
         owner: _owner,
@@ -927,6 +882,36 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Widget _iconChoice(BuildContext context,
+      {required String label,
+      required bool selected,
+      required Widget icon,
+      required VoidCallback onSelect}) {
+    final palette = cl(context);
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: Material(
+          color: selected ? palette.brandSoft : palette.input,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+            side: BorderSide(color: selected ? palette.brand : palette.border),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: _busy ? null : () => setState(onSelect),
+            child: IconTheme.merge(
+                data: IconThemeData(
+                    color: selected ? palette.brand : palette.text2),
+                child: icon),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _deleteItem() async {
@@ -993,7 +978,8 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
     ];
     final selectedTarget = owner ??
         (sources?.personal.canCreate == true ? sources?.personal : null);
-    final saveLabel = widget.place.isDroppedPin ? 'Save place' : 'Save Map Item';
+    final saveLabel =
+        widget.place.isDroppedPin ? 'Save place' : 'Save Map Item';
     return PopScope(
       canPop: !_busy,
       child: Column(
@@ -1091,34 +1077,21 @@ class _SaveMapPlacePanelState extends State<SaveMapPlacePanel> {
                     mainAxisSpacing: 5,
                     mainAxisExtent: 41,
                     children: [
+                      if (_linked)
+                        _iconChoice(context,
+                            label: 'Use Place icon',
+                            selected: !_customPlaceIcon,
+                            icon: MapPlaceIcon(type: widget.place.type),
+                            onSelect: () => _customPlaceIcon = false),
                       for (final icon in _icons)
-                        Tooltip(
-                            message: icon.label,
-                            child: Semantics(
-                              selected: icon.key == _icon,
-                              button: true,
-                              child: Material(
-                                color: icon.key == _icon
-                                    ? palette.brandSoft
-                                    : palette.input,
-                                shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                    side: BorderSide(
-                                        color: icon.key == _icon
-                                            ? palette.brand
-                                            : palette.border)),
-                                clipBehavior: Clip.antiAlias,
-                                child: InkWell(
-                                  onTap: _busy
-                                      ? null
-                                      : () => setState(() => _icon = icon.key),
-                                  child: MapItemArt(icon,
-                                      color: icon.key == _icon
-                                          ? palette.brand
-                                          : palette.text2),
-                                ),
-                              ),
-                            )),
+                        _iconChoice(context,
+                            label: icon.label,
+                            selected: icon.key == _icon &&
+                                (!_linked || _customPlaceIcon),
+                            icon: MapItemArt(icon), onSelect: () {
+                          _icon = icon.key;
+                          _customPlaceIcon = true;
+                        }),
                     ])),
             _field(
               'Priority',

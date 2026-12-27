@@ -38,13 +38,25 @@ class MapFeedItemsController {
               item.source.id == ownerId)
           .firstOrNull;
 
-  MapPlaceBookmarks? bookmarksForPlace(String? id) {
-    if (id == null) return null;
-    final visible = _places.where((place) => place.placeId == id).firstOrNull;
-    if (visible != null) return visible.connectionBookmarks;
-    return _focusedDetails?.placeId == id
-        ? _focusedDetails?.connectionBookmarks
-        : null;
+  MapPlace resolvePlace(MapPlace fallback) {
+    final id = fallback.placeId;
+    if (id == null) return fallback;
+    final displayed =
+        _places.where((place) => place.placeId == id).firstOrNull ??
+            (_focusedDetails?.placeId == id ? _focusedDetails! : fallback);
+    final personal = [
+      if (selected case final item?) item,
+      ..._items,
+    ]
+        .where((item) =>
+            item.place.placeId == id &&
+            item.canEdit &&
+            item.source.type == 'user')
+        .firstOrNull;
+    return personal == null
+        ? displayed
+        : displayed.withPersonalBookmarkIcon(
+            personal.useCustomPlaceIcon ? personal.icon : null);
   }
 
   void focusPlace(String? id, VoidCallback onChanged, {bool refresh = false}) {
@@ -59,7 +71,7 @@ class MapFeedItemsController {
   Future<void> _loadDetails(String id, VoidCallback onChanged) async {
     final cancel = _detailRequest = CancelToken();
     try {
-      final detail = await api.placeDetails(id, cancel);
+      final detail = await api.placeDetails(id, cancel, handle: handle);
       if (_disposed || cancel.isCancelled || _focusedId != id) return;
       _focusedDetails = detail;
       _markerRevision++;
@@ -259,6 +271,13 @@ class MapFeedItemsController {
           () => _focusedDetails?.placeId == focusedId
               ? _focusedDetails!
               : catalogFocus);
+    }
+    for (final item in items) {
+      final place = places[item.place.placeId];
+      if (place != null && item.source.type == 'user' && item.canEdit) {
+        places[item.place.placeId!] = place.withPersonalBookmarkIcon(
+            item.useCustomPlaceIcon ? item.icon : null);
+      }
     }
     final visible = items
         .where((item) => !places.containsKey(item.place.placeId))

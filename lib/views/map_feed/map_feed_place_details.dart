@@ -91,19 +91,24 @@ class _PlaceField extends StatelessWidget {
   }
 }
 
-String _connectionCount(int count) =>
-    '$count ${count == 1 ? 'connection' : 'connections'}';
+String _bookmarkCount(int count, bool realms) => realms
+    ? '$count ${count == 1 ? 'bookmark' : 'bookmarks'}'
+    : '$count ${count == 1 ? 'connection' : 'connections'}';
 
 class PlaceConnectionDetails extends StatelessWidget {
   const PlaceConnectionDetails(
       {super.key,
       required this.place,
       required this.bookmarks,
-      required this.api});
+      required this.api,
+      this.realms = false,
+      this.handle});
 
   final MapPlace place;
   final MapPlaceBookmarks bookmarks;
   final MapItemsApi api;
+  final bool realms;
+  final String? handle;
 
   @override
   Widget build(BuildContext context) {
@@ -116,8 +121,8 @@ class PlaceConnectionDetails extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.only(top: 8),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Bookmarked by connections',
-              style: TextStyle(
+          Text(realms ? 'Bookmarked by' : 'Bookmarked by connections',
+              style: const TextStyle(
                   fontSize: CLType.caption, fontWeight: FontWeight.w700)),
           Row(spacing: 6, children: [
             ExcludeSemantics(
@@ -135,7 +140,7 @@ class PlaceConnectionDetails extends StatelessWidget {
                 child: Text(
                     bookmarks.count == 1
                         ? people.first.name
-                        : _connectionCount(bookmarks.count),
+                        : _bookmarkCount(bookmarks.count, realms),
                     style: TextStyle(
                         color: palette.text2, fontSize: CLType.caption))),
             if (bookmarks.count > 1 && place.placeId != null)
@@ -157,7 +162,11 @@ class PlaceConnectionDetails extends StatelessWidget {
                         BorderRadius.vertical(top: Radius.circular(CLRadii.lg)),
                   ),
                   builder: (_) => _PlaceConnectionsSheet(
-                      place: place, count: bookmarks.count, api: api),
+                      place: place,
+                      count: bookmarks.count,
+                      api: api,
+                      realms: realms,
+                      handle: handle),
                 ),
                 child: const Row(mainAxisSize: MainAxisSize.min, children: [
                   Text('See all',
@@ -194,11 +203,17 @@ class PlaceConnectionAvatar extends StatelessWidget {
 
 class _PlaceConnectionsSheet extends StatefulWidget {
   const _PlaceConnectionsSheet(
-      {required this.place, required this.count, required this.api});
+      {required this.place,
+      required this.count,
+      required this.api,
+      required this.realms,
+      this.handle});
 
   final MapPlace place;
   final int count;
   final MapItemsApi api;
+  final bool realms;
+  final String? handle;
 
   @override
   State<_PlaceConnectionsSheet> createState() => _PlaceConnectionsSheetState();
@@ -226,8 +241,9 @@ class _PlaceConnectionsSheetState extends State<_PlaceConnectionsSheet> {
       _error = false;
     });
     try {
-      final result = await widget.api
-          .placeBookmarks(widget.place.placeId!, _page, _cancel);
+      final result = await widget.api.placeBookmarks(
+          widget.place.placeId!, _page, _cancel,
+          realms: widget.realms, handle: widget.handle);
       if (!mounted || _cancel.isCancelled) return;
       setState(() {
         _count = result.count;
@@ -269,16 +285,21 @@ class _PlaceConnectionsSheetState extends State<_PlaceConnectionsSheet> {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                  const Text('Bookmarked by connections',
-                      style: TextStyle(
+                  Text(
+                      widget.realms
+                          ? 'Bookmarked by'
+                          : 'Bookmarked by connections',
+                      style: const TextStyle(
                           fontSize: CLType.screenTitle,
                           fontWeight: FontWeight.w700)),
-                  Text('${widget.place.name} · ${_connectionCount(_count)}',
+                  Text(
+                      '${widget.place.name} · ${_bookmarkCount(_count, widget.realms)}',
                       style: TextStyle(
                           color: palette.text2, fontSize: CLType.caption)),
                 ])),
             IconButton(
-                tooltip: 'Close connections',
+                tooltip:
+                    widget.realms ? 'Close bookmarks' : 'Close connections',
                 onPressed: () => Navigator.of(context).pop(),
                 icon: const Icon(Icons.close, size: 18)),
           ]),
@@ -313,7 +334,7 @@ class _PlaceConnectionsSheetState extends State<_PlaceConnectionsSheet> {
                 if (_error) ...[
                   const Padding(
                       padding: EdgeInsets.only(top: 8),
-                      child: Text('Couldn’t load connections.')),
+                      child: Text('Couldn’t load bookmarks.')),
                   CLBtn(
                       label: 'Try again',
                       variant: CLBtnVariant.outline,
@@ -322,8 +343,7 @@ class _PlaceConnectionsSheetState extends State<_PlaceConnectionsSheet> {
                 if (!_loading && !_error && _people.isEmpty)
                   const Padding(
                       padding: EdgeInsets.all(8),
-                      child:
-                          Text('No connections have shared a bookmark here.')),
+                      child: Text('No shared bookmarks here.')),
                 if (!_loading && !_error && _more)
                   Padding(
                       padding: const EdgeInsets.only(top: 8),

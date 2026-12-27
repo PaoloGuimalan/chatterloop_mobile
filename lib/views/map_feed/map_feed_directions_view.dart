@@ -495,7 +495,10 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
                           decoration: BoxDecoration(
                               color: mapPlaceBackground(context),
                               borderRadius: BorderRadius.circular(8)),
-                          child: MapPlaceIcon(type: place.type, size: 18),
+                          child: MapPlaceIcon(
+                              type: place.type,
+                              size: 18,
+                              bookmarkIcon: place.personalBookmarkIcon),
                         ),
                       ),
                       Positioned(
@@ -689,7 +692,7 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
           Row(spacing: 8, children: [
             DecoratedBox(
               decoration: BoxDecoration(
-                  color: widget.placeMetadata == null
+                  color: destination.placeId == null
                       ? palette.brandSoft
                       : mapPlaceBackground(context),
                   borderRadius: BorderRadius.circular(9)),

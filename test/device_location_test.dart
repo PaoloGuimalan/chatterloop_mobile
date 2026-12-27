@@ -138,6 +138,7 @@ class _EditableMapItems extends MapItemsApi {
     required String name,
     required String description,
     required String icon,
+    bool? useCustomPlaceIcon,
     required MapItemAudience audience,
     MapItemPriority priority = MapItemPriority.low,
     String? owner,

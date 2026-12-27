@@ -1,6 +1,9 @@
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/requests/map_directions_api.dart';
+import 'package:chatterloop_app/core/requests/map_item_icon.dart';
 import 'package:flutter/material.dart';
+
+import 'map_item_art.dart';
 
 const mapPlaceIconAttribution =
     '<a href="https://fontawesome.com/icons/map-location-dot">Map Location Dot by Font Awesome</a> '
@@ -59,15 +62,19 @@ class MapPlaceIcon extends StatelessWidget {
       {super.key,
       this.type = MapPlaceType.unknown,
       this.size = 21,
-      this.color});
+      this.color,
+      this.bookmarkIcon});
 
   final MapPlaceType type;
   final double size;
   final Color? color;
+  final MapItemIcon? bookmarkIcon;
 
   @override
   Widget build(BuildContext context) {
     final ink = color ?? mapPlaceForeground(context);
+    if (bookmarkIcon case final selected?)
+      return MapItemArt(selected, size: size, color: ink);
     final icon = switch (type) {
       MapPlaceType.amenity => Icons.storefront,
       MapPlaceType.building => Icons.corporate_fare,

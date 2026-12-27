@@ -79,6 +79,9 @@ class MapPlace {
       this.placeToken,
       this.type = MapPlaceType.unknown,
       this.connectionBookmarks,
+      this.realmBookmarks,
+      this.personalBookmarkIcon,
+      this.realmBookmarkIcon,
       this.isVerified = false});
 
   factory MapPlace.droppedPin(LatLng point) => MapPlace(
@@ -103,6 +106,19 @@ class MapPlace {
                 ? MapPlaceBookmarks.fromJson(
                     json['connection_bookmarks'] as Map<String, dynamic>)
                 : null,
+        realmBookmarks: json['realm_bookmarks'] is Map<String, dynamic>
+            ? MapPlaceBookmarks.fromJson(
+                json['realm_bookmarks'] as Map<String, dynamic>)
+            : null,
+        personalBookmarkIcon:
+            json['personal_bookmark_icon'] is Map<String, dynamic>
+                ? MapItemIcon.fromJson(
+                    json['personal_bookmark_icon'] as Map<String, dynamic>)
+                : null,
+        realmBookmarkIcon: json['realm_bookmark_icon'] is Map<String, dynamic>
+            ? MapItemIcon.fromJson(
+                json['realm_bookmark_icon'] as Map<String, dynamic>)
+            : null,
         isVerified: json['is_verified'] == true ||
             (json['place'] is Map &&
                 (json['place'] as Map)['is_verified'] == true),
@@ -122,6 +138,27 @@ class MapPlace {
   final MapPlaceType type;
   final bool isVerified;
   final MapPlaceBookmarks? connectionBookmarks;
+  final MapPlaceBookmarks? realmBookmarks;
+  final MapItemIcon? personalBookmarkIcon;
+  final MapItemIcon? realmBookmarkIcon;
+  MapItemIcon? get bookmarkIcon => personalBookmarkIcon ?? realmBookmarkIcon;
+
+  MapPlace withPersonalBookmarkIcon(MapItemIcon? icon) => MapPlace(
+        name,
+        address,
+        point,
+        isDroppedPin: isDroppedPin,
+        itemId: itemId,
+        itemIcon: itemIcon,
+        placeId: placeId,
+        placeToken: placeToken,
+        type: type,
+        isVerified: isVerified,
+        connectionBookmarks: connectionBookmarks,
+        realmBookmarks: realmBookmarks,
+        personalBookmarkIcon: icon,
+        realmBookmarkIcon: realmBookmarkIcon,
+      );
 
   Map<String, Object> toJson() => {
         'name': name,
