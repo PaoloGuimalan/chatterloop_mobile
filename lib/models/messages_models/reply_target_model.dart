@@ -8,6 +8,25 @@
 /// `unavailable` for anything deleted or hidden from this viewer.
 library;
 
+import 'package:chatterloop_app/core/requests/event_api.dart';
+
+String sentPostSummary(String? postType) => switch (postType) {
+      'scene' => 'Sent a Scene',
+      'event' => 'Sent an event post',
+      _ => 'Sent a post',
+    };
+
+CalendarEvent? parseMessageEvent(Object? raw) {
+  if (raw is! Map || raw['id'] is! String || raw['title'] is! String) {
+    return null;
+  }
+  try {
+    return CalendarEvent.fromJson(Map<String, dynamic>.from(raw));
+  } on TypeError {
+    return null;
+  }
+}
+
 class ReplyTargetAuthor {
   final String entityId;
   final String type;
@@ -59,6 +78,7 @@ class ReplyTarget {
   final String? mediaType;
   final String? fileType;
   final String? postType;
+  final CalendarEvent? event;
 
   /// Set when the post is itself a share: its single reference is the
   /// ORIGINAL post's id, which is where tapping the card should go.
@@ -83,6 +103,7 @@ class ReplyTarget {
     this.mediaType,
     this.fileType,
     this.postType,
+    this.event,
     this.sharedPostId,
     this.expiresAt,
     this.attached,
@@ -91,6 +112,8 @@ class ReplyTarget {
   bool get isMessage => type == typeMessage;
 
   bool get isScene => type == typePost && postType == "scene";
+
+  bool get isEventPost => type == typePost && postType == "event";
 
   bool get isUnavailable => status == "unavailable";
 
@@ -135,6 +158,7 @@ class ReplyTarget {
       mediaType: str("media_type"),
       fileType: str("file_type"),
       postType: str("postType") ?? postType,
+      event: type == typePost ? parseMessageEvent(content['event']) : null,
       sharedPostId: str("shared_post_id"),
       expiresAt: DateTime.tryParse(str("expires_at") ?? "")?.toLocal(),
       attached: tryParse(content["attached"]),

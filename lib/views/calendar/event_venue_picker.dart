@@ -6,6 +6,8 @@ import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/requests/event_api.dart';
 import 'package:chatterloop_app/views/calendar/event_widgets.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_style.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
@@ -229,6 +231,22 @@ class _EventPinPickerState extends State<EventPinPicker> {
     _paintMarker();
   }
 
+  void _onMapCreated(MapLibreMapController controller) {
+    _controller = controller;
+    _ready = false;
+    _marker = null;
+    controller.onFeatureDrag
+        .add((point, origin, current, delta, id, annotation, phase) {
+      final selected = _selected;
+      if (mounted &&
+          _controller == controller &&
+          selected != null &&
+          id == _marker?.id) {
+        _pick(selected + delta);
+      }
+    });
+  }
+
   void _paintMarker() {
     _markerUpdate = _markerUpdate.then((_) async {
       final controller = _controller;
@@ -240,12 +258,14 @@ class _EventPinPickerState extends State<EventPinPicker> {
         circleRadius: 9,
         circleStrokeColor: '#FFFFFF',
         circleStrokeWidth: 2,
+        draggable: true,
       );
       try {
         if (_marker case final marker?) {
           await controller.updateCircle(marker, options);
         } else {
-          _marker = await controller.addCircle(options);
+          final marker = await controller.addCircle(options);
+          if (mounted && controller == _controller) _marker = marker;
         }
       } catch (_) {
         // The selection remains available if the map is rebuilding.
@@ -283,13 +303,17 @@ class _EventPinPickerState extends State<EventPinPicker> {
                       return MapLibreMap(
                         initialCameraPosition: map.camera,
                         styleString: map.style,
-                        onMapCreated: (controller) => _controller = controller,
+                        onMapCreated: _onMapCreated,
                         onStyleLoadedCallback: () {
                           _ready = true;
                           _marker = null;
                           _paintMarker();
                         },
                         onMapClick: (_, location) => _pick(location),
+                        gestureRecognizers: {
+                          Factory<OneSequenceGestureRecognizer>(
+                              EagerGestureRecognizer.new),
+                        },
                         rotateGesturesEnabled: false,
                         tiltGesturesEnabled: false,
                         compassEnabled: false,
@@ -303,9 +327,12 @@ class _EventPinPickerState extends State<EventPinPicker> {
             icon: Icons.map_outlined),
       if (coordinates != null)
         EventInfo(Icons.location_on_outlined, 'Dropped pin',
-            subtitle: coordinates)
-      else if (mapBuilder != null || supportsMobileMapFeed)
-        Text('Tap the map to place a pin.',
+            subtitle: coordinates),
+      if (mapBuilder != null || supportsMobileMapFeed)
+        Text(
+            selected == null
+                ? 'Tap the map to place a pin.'
+                : 'Drag the pin or tap the map to move it.',
             style: eventText(context, CLType.caption, muted: true)),
       Align(
         alignment: Alignment.centerRight,

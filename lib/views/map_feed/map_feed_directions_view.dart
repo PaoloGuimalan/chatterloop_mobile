@@ -10,6 +10,7 @@ import 'package:flutter/scheduler.dart';
 import 'map_feed_directions_controller.dart';
 import 'map_feed_menu.dart';
 import 'map_feed_mode_picker.dart';
+import 'map_feed_place_details.dart';
 import 'map_place_icon.dart';
 
 const _casualModes = [
@@ -276,9 +277,7 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
   Widget _header(BuildContext context, bool landscape) {
     final place = _directions.destination;
     final searchLabel =
-        place?.isDroppedPin == true || widget.editingItem
-            ? null
-            : place?.name;
+        place?.isDroppedPin == true || widget.editingItem ? null : place?.name;
     final palette = cl(context);
     return Row(
       spacing: 8,
@@ -693,55 +692,35 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 8,
         children: [
-          Row(spacing: 8, children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                  color: destination.placeId == null
-                      ? palette.brandSoft
-                      : mapPlaceBackground(context),
-                  borderRadius: BorderRadius.circular(9)),
-              child: SizedBox.square(
-                  dimension: 38,
-                  child: widget.itemIcon ??
-                      Icon(
-                          destination.isDroppedPin
-                              ? Icons.push_pin
-                              : Icons.flag,
-                          color: palette.brand,
-                          size: 20)),
-            ),
-            Expanded(
-                child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title,
-                    style: const TextStyle(
-                        fontSize: CLType.screenTitle,
-                        fontWeight: FontWeight.w700),
-                    maxLines: 1,
+          MapItemHeading(
+            iconBackground: destination.placeId == null
+                ? palette.brandSoft
+                : mapPlaceBackground(context),
+            icon: widget.itemIcon ??
+                Icon(destination.isDroppedPin ? Icons.push_pin : Icons.flag,
+                    color: palette.brand, size: 20),
+            title: title,
+            details: [
+              if (subtitle.isNotEmpty && subtitle != title)
+                Text(subtitle,
+                    style: TextStyle(
+                        fontSize: CLType.caption, color: palette.text2),
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis),
-                if (subtitle.isNotEmpty && subtitle != title)
-                  Text(subtitle,
-                      style: TextStyle(
-                          fontSize: CLType.caption, color: palette.text2),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis),
-              ],
-            )),
-            IconButton(
+            ],
+            trailing: IconButton(
                 tooltip: direction.resumeAvailable
                     ? 'Discard saved trip'
                     : 'Close place',
                 onPressed: direction.clearDestination,
                 icon: const Icon(Icons.close, size: 18)),
-          ]),
+          ),
           if (direction.resumeAvailable && !direction.hasPosition)
             const Text('Enable location to resume this trip.'),
           if (widget.itemDetails != null) widget.itemDetails!,
           if (widget.placeMetadata != null) widget.placeMetadata!,
-          Row(spacing: 8, children: [
-            Expanded(
-                child: CLBtn(
+          MapItemActions(children: [
+            CLBtn(
               label: !direction.resumeAvailable
                   ? 'Directions'
                   : direction.hasPosition
@@ -753,10 +732,9 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
                   : direction.hasPosition
                       ? widget.onStart
                       : widget.onEnableLocation,
-            )),
+            ),
             if (!direction.resumeAvailable && widget.onSavePlace != null)
-              Expanded(
-                  child: CLBtn(
+              CLBtn(
                 label: widget.savePlaceLabel ??
                     (widget.editingItem
                         ? 'Edit place'
@@ -767,7 +745,7 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
                     widget.editingItem ? Icons.bookmark : Icons.bookmark_border,
                 variant: CLBtnVariant.soft,
                 onPressed: widget.onSavePlace,
-              )),
+              ),
           ]),
           if (widget.placeDetails case final details?) details,
         ],

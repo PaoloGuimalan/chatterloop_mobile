@@ -210,26 +210,17 @@ class _CalendarScreenState extends State<CalendarScreen> {
             FutureBuilder<List<CalendarEvent>>(
               future: _events,
               builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done &&
-                    !snapshot.hasData) {
-                  return const Padding(
-                    padding: EdgeInsets.all(32),
-                    child: Center(child: CircularProgressIndicator()),
-                  );
-                }
-                if (snapshot.hasError) {
-                  return EventStateMessage('Calendar unavailable',
-                      message: "Couldn't load events.", retry: _reload);
-                }
                 final pending =
                     snapshot.connectionState != ConnectionState.done;
+                final failed = !pending && snapshot.hasError;
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   spacing: 10,
-                  children: [
-                    if (pending) const LinearProgressIndicator(minHeight: 2),
-                    ..._content(pending ? const [] : snapshot.data ?? const []),
-                  ],
+                  children: _content(
+                    pending ? const [] : snapshot.data ?? const [],
+                    pending: pending,
+                    failed: failed,
+                  ),
                 );
               },
             ),
@@ -289,23 +280,65 @@ class _CalendarScreenState extends State<CalendarScreen> {
         ],
       );
 
-  List<Widget> _content(List<CalendarEvent> events) {
-    if (_mode == CalendarViewMode.agenda) return [_agenda(events)];
+  List<Widget> _content(List<CalendarEvent> events,
+      {required bool pending, required bool failed}) {
+    final error = EventStateMessage('Calendar unavailable',
+        message: "Couldn't load events.", retry: _reload);
+    if (_mode == CalendarViewMode.agenda) {
+      return [
+        if (pending)
+          _withLoadingLine(const EventSection(children: [
+            CLListRowSkeleton(avatarSize: 34),
+            CLListRowSkeleton(avatarSize: 34),
+          ]))
+        else if (failed)
+          error
+        else
+          _agenda(events),
+      ];
+    }
     final dayEvents = _onDate(_selected, events);
+    final grid = _calendarGrid(events);
     return [
-      _calendarGrid(events),
-      if (_mode == CalendarViewMode.week)
+      _withLoadingLine(grid, pending: pending),
+      if (failed)
+        error
+      else if (_mode == CalendarViewMode.week && !pending)
         _timeline(dayEvents)
       else
         EventSection(
           title: eventDate(_selected),
           children: [
-            if (dayEvents.isEmpty) _emptyDay(),
-            for (final event in dayEvents) _eventRow(event),
+            if (pending)
+              const CLListRowSkeleton(avatarSize: 34)
+            else ...[
+              if (dayEvents.isEmpty) _emptyDay(),
+              for (final event in dayEvents) _eventRow(event),
+            ],
           ],
         ),
     ];
   }
+
+  Widget _withLoadingLine(Widget child, {bool pending = true}) => ClipRRect(
+        borderRadius: BorderRadius.circular(CLRadii.md),
+        child: Stack(children: [
+          child,
+          if (pending)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: IgnorePointer(
+                child: LinearProgressIndicator(
+                  minHeight: 2,
+                  color: eventRose(context),
+                  backgroundColor: eventRoseSurface(context),
+                ),
+              ),
+            ),
+        ]),
+      );
 
   Widget _emptyDay() => Text('No events on this day.',
       style: eventText(context, CLType.caption,
@@ -424,8 +457,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
                                     : p.text3)),
                   ),
                 ),
-                if (matches.isNotEmpty)
-                  Row(
+                SizedBox(
+                  height: 5,
+                  child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     spacing: 3,
                     children: [
@@ -441,6 +475,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                         ),
                     ],
                   ),
+                ),
               ],
             ),
           ),

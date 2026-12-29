@@ -1,12 +1,13 @@
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/requests/map_items_api.dart';
-import 'package:chatterloop_app/core/reusables/widgets/event_announcement_card.dart';
+import 'package:chatterloop_app/core/requests/event_api.dart';
+import 'package:chatterloop_app/views/calendar/event_widgets.dart';
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 
 import 'map_feed_edge_markers.dart';
 import 'map_feed_items_controller.dart';
+import 'map_feed_place_details.dart';
 
 class MapEventPins extends StatelessWidget {
   const MapEventPins(
@@ -32,13 +33,17 @@ class MapEventPins extends StatelessWidget {
                 Stack(clipBehavior: Clip.none, children: [
                   for (final marker in pins)
                     if (marker.pin.events.isNotEmpty)
-                      _pin(marker, viewport, palette),
+                      _pin(context, marker, viewport, palette),
                 ]));
       });
 
-  Widget _pin(ProjectedMapEvent marker, Rect viewport, CLPalette palette) {
+  Widget _pin(BuildContext context, ProjectedMapEvent marker, Rect viewport,
+      CLPalette palette) {
     final pin = marker.pin;
-    final edge = (pin.main || controller.selectedEvent?.id == pin.id)
+    final active = controller.selectedEvent?.id == pin.id ||
+        controller.routeEvent?.id == pin.id;
+    final accent = eventRose(context);
+    final edge = (pin.main || active)
         ? mapFeedEdgeMarkerBounds(viewport, marker.point, rightControls)
         : null;
     final bounds = edge ??
@@ -56,17 +61,22 @@ class MapEventPins extends StatelessWidget {
                 child: GestureDetector(
                     onTap: () => onTap(pin),
                     child: Opacity(
-                        opacity: pin.opacity * (edge == null ? 1 : .82),
+                        opacity:
+                            active ? 1 : pin.opacity * (edge == null ? 1 : .82),
                         child: Stack(clipBehavior: Clip.none, children: [
                           Positioned.fill(
                               child: Material(
                                   elevation: 3,
-                                  color: palette.surface,
+                                  color: active ? accent : palette.surface,
                                   shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(10),
-                                      side: BorderSide(color: palette.border)),
-                                  child: const Icon(Icons.event,
-                                      color: eventRose, size: 20))),
+                                      side: BorderSide(
+                                          color: active
+                                              ? accent
+                                              : palette.border)),
+                                  child: Icon(Icons.event,
+                                      color: active ? palette.surface : accent,
+                                      size: 20))),
                           Positioned(
                               bottom: -4,
                               left: -4,
@@ -83,7 +93,7 @@ class MapEventPins extends StatelessWidget {
                                               ? Icons.play_arrow
                                               : Icons.schedule,
                                           size: 12,
-                                          color: eventRose)))),
+                                          color: accent)))),
                           Positioned(
                               bottom: -4,
                               right: -4,
@@ -100,11 +110,19 @@ class MapEventPins extends StatelessWidget {
 }
 
 class MapEventPanel extends StatelessWidget {
-  const MapEventPanel(
-      {super.key, required this.pin, required this.onClose, this.onPlace});
+  const MapEventPanel({
+    super.key,
+    required this.pin,
+    required this.onClose,
+    required this.onOpen,
+    this.onDirections,
+    this.onPlace,
+  });
 
   final MapEventPin pin;
   final VoidCallback onClose;
+  final ValueChanged<CalendarEvent> onOpen;
+  final VoidCallback? onDirections;
   final VoidCallback? onPlace;
 
   @override
@@ -113,71 +131,88 @@ class MapEventPanel extends StatelessWidget {
     final p = cl(context);
     final first = pin.events.first;
     final many = pin.events.length > 1;
-    final material = MaterialLocalizations.of(context);
-    String dateLabel(DateTime? at) => at == null
+    final venue = first.venue;
+    final venueLabel = venue == null
         ? ''
-        : '${material.formatMediumDate(at.toLocal())} · ${material.formatTimeOfDay(TimeOfDay.fromDateTime(at.toLocal()))}';
+        : venue.label.isEmpty
+            ? venue.address
+            : venue.label;
+
+    String eventInfo(CalendarEvent event) => [
+          event.status == 'live'
+              ? 'In progress'
+              : eventRange(event, includeDate: true),
+          event.host.name,
+        ].where((text) => text.isNotEmpty).join(' · ');
+
+    Widget detail(String text) => Text(text,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: p.text2, fontSize: CLType.caption));
+
     return Material(
       color: p.surface,
       elevation: 4,
       borderRadius: BorderRadius.circular(CLRadii.md),
       child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
-          child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [
-                  Expanded(
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                        Text(many ? 'Events at this Place' : first.title,
-                            style: const TextStyle(
-                                fontSize: CLType.title,
-                                fontWeight: FontWeight.w700)),
-                        if (first.venue case final venue?)
-                          Text(
-                              venue.label.isEmpty ? venue.address : venue.label,
-                              style: TextStyle(
-                                  color: p.text2, fontSize: CLType.caption)),
-                      ])),
-                  IconButton(
-                      onPressed: onClose,
-                      tooltip: 'Close events',
-                      icon: const Icon(Icons.close))
-                ]),
-                if (many) ...[
-                  for (final event in pin.events)
-                    ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        dense: true,
-                        leading: Icon(
-                            event.status == 'live'
-                                ? Icons.play_arrow
-                                : Icons.event,
-                            color: eventRose),
-                        title: Text(event.title),
-                        subtitle: Text(
-                            '${event.status == 'live' ? 'In progress' : dateLabel(event.startsAt)} · ${event.host.name}'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => context.push(event.location)),
-                ] else
-                  Text(
-                      first.status == 'live'
-                          ? 'In progress'
-                          : dateLabel(first.startsAt),
-                      style: TextStyle(color: p.text2)),
-                Wrap(spacing: 7, children: [
-                  if (!many)
-                    FilledButton(
-                        onPressed: () => context.push(first.location),
-                        child: const Text('View event')),
-                  if (onPlace != null)
-                    OutlinedButton(
-                        onPressed: onPlace, child: const Text('View Place')),
-                ]),
-              ])),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: [
+            MapItemHeading(
+              icon: Icon(Icons.event, color: eventRose(context), size: 20),
+              iconBackground: eventRoseSurface(context),
+              title: many ? 'Events at this Place' : first.title,
+              titleLines: 2,
+              details: [
+                if (venueLabel.isNotEmpty) detail(venueLabel),
+                if (!many && eventInfo(first).isNotEmpty)
+                  detail(eventInfo(first)),
+              ],
+              trailing: IconButton(
+                onPressed: onClose,
+                tooltip: 'Close events',
+                icon: const Icon(Icons.close, size: 18),
+              ),
+            ),
+            if (many)
+              for (final event in pin.events)
+                EventRow(
+                  leading: EventGlyph(
+                      icon: event.status == 'live'
+                          ? Icons.play_arrow
+                          : Icons.event),
+                  title: event.title,
+                  subtitle: eventInfo(event),
+                  onTap: () => onOpen(event),
+                ),
+            if (!many || onDirections != null || onPlace != null)
+              MapItemActions(children: [
+                if (!many)
+                  EventDetailAction(
+                    label: 'View event',
+                    icon: Icons.event_outlined,
+                    onPressed: () => onOpen(first),
+                    primary: true,
+                  ),
+                if (onDirections != null)
+                  EventDetailAction(
+                    label: 'Directions',
+                    icon: Icons.directions_outlined,
+                    onPressed: onDirections,
+                    primary: many,
+                  ),
+                if (onPlace != null)
+                  EventDetailAction(
+                      label: 'View Place',
+                      icon: Icons.place_outlined,
+                      onPressed: onPlace),
+              ]),
+          ],
+        ),
+      ),
     );
   }
 }

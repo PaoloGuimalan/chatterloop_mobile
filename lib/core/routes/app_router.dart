@@ -683,18 +683,21 @@ GoRouter buildAppRouter(
             pageBuilder: (c, s) {
               final id = s.pathParameters['eventId']!;
               final occurrence = s.uri.queryParameters['occurrence'];
+              final openNotifications =
+                  s.uri.queryParameters['tab'] == 'notifications';
               final canUseMap = supportsMobileMapFeed &&
                   appStore.state.userAuth.user.canAccessMobileMap;
               return _clPage(
                 s,
                 _EventApiScreen(
-                  key: ValueKey((id, occurrence)),
+                  key: ValueKey((id, occurrence, openNotifications)),
                   title: 'Event details',
                   fallback: '/calendar',
                   buildScreen: (context, api, back) => EventDetailsScreen(
                     api: api,
                     eventId: id,
                     occurrenceKey: occurrence,
+                    openNotifications: openNotifications,
                     onBack: back,
                     onMap: canUseMap
                         ? (event) => context.push<void>(Uri(

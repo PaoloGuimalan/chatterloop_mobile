@@ -7,6 +7,87 @@ import 'package:chatterloop_app/core/requests/map_items_api.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
+class MapItemHeading extends StatelessWidget {
+  const MapItemHeading({
+    super.key,
+    required this.icon,
+    required this.iconBackground,
+    required this.title,
+    this.details = const [],
+    this.trailing,
+    this.titleStyle,
+    this.titleLines = 1,
+  });
+
+  final Widget icon;
+  final Color iconBackground;
+  final String title;
+  final List<Widget> details;
+  final Widget? trailing;
+  final TextStyle? titleStyle;
+  final int titleLines;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 8,
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: iconBackground,
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: SizedBox.square(dimension: 38, child: icon),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 2,
+              children: [
+                Text(title,
+                    style: titleStyle ??
+                        const TextStyle(
+                            fontSize: CLType.screenTitle,
+                            fontWeight: FontWeight.w700),
+                    maxLines: titleLines,
+                    overflow: TextOverflow.ellipsis),
+                ...details,
+              ],
+            ),
+          ),
+          if (trailing case final widget?) widget,
+        ],
+      );
+}
+
+class MapItemActions extends StatelessWidget {
+  const MapItemActions({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, limits) {
+          const spacing = 8.0;
+          final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+          final minWidth = 139 * scale;
+          final columns =
+              children.length > 1 && limits.maxWidth >= minWidth * 2 + spacing
+                  ? 2
+                  : 1;
+          final width = (limits.maxWidth - (columns - 1) * spacing) / columns;
+          return Wrap(
+            spacing: spacing,
+            runSpacing: spacing,
+            children: [
+              for (final child in children)
+                SizedBox(width: width, child: child),
+            ],
+          );
+        },
+      );
+}
+
 class PlaceMetadata extends StatelessWidget {
   const PlaceMetadata(this.place, {super.key, this.includeAddress = false});
 

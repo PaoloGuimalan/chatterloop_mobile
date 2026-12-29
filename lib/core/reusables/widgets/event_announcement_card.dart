@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:chatterloop_app/core/configs/mobile_map_feed.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
@@ -7,7 +5,6 @@ import 'package:chatterloop_app/core/requests/event_api.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:visibility_detector/visibility_detector.dart';
 
 const eventRose = Color(0xffd44774);
 
@@ -18,9 +15,11 @@ String eventMapLocation(CalendarEvent event) =>
     }).toString();
 
 class EventAnnouncementCard extends StatelessWidget {
-  const EventAnnouncementCard({super.key, required this.event});
+  const EventAnnouncementCard(
+      {super.key, required this.event, this.onOpenPost});
 
   final CalendarEvent? event;
+  final VoidCallback? onOpenPost;
 
   @override
   Widget build(BuildContext context) {
@@ -40,6 +39,15 @@ class EventAnnouncementCard extends StatelessWidget {
     final end = item.endsAt?.toLocal();
     final mapAvailable = supportsMobileMapFeed &&
         appStore.state.userAuth.user.canAccessMobileMap;
+    final showLocation = !item.isOver && !item.isRestricted;
+    final buttonShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(CLRadii.xs),
+    );
+    const buttonPadding = EdgeInsets.symmetric(horizontal: 14);
+    final secondaryButton = OutlinedButton.styleFrom(
+      shape: buttonShape,
+      padding: buttonPadding,
+    );
     String time(DateTime value) =>
         material.formatTimeOfDay(TimeOfDay.fromDateTime(value));
 
@@ -113,7 +121,7 @@ class EventAnnouncementCard extends StatelessWidget {
                       else if (item.venue case final venue?)
                         _information(context, Icons.place_outlined,
                             venue.label.isEmpty ? venue.address : venue.label),
-                      if (!item.isOver && item.conference != null)
+                      if (showLocation && item.conference != null)
                         _information(context, Icons.videocam_outlined,
                             'Chatterloop Conference'),
                       const SizedBox(height: 4),
@@ -121,16 +129,19 @@ class EventAnnouncementCard extends StatelessWidget {
                         FilledButton(
                           style: FilledButton.styleFrom(
                               backgroundColor: p.brand,
+                              shape: buttonShape,
+                              padding: buttonPadding,
                               foregroundColor: Colors.white),
                           onPressed: () => context.push(item.location),
-                          child: Text(item.canRequest
+                          child: Text(!item.isOver && item.canRequest
                               ? 'Request to join'
                               : 'View event'),
                         ),
-                        if (!item.isOver)
+                        if (showLocation)
                           if (item.conference?.slug case final String slug
                               when slug.isNotEmpty)
                             OutlinedButton(
+                                style: secondaryButton,
                                 onPressed: () => launchUrl(
                                     Uri(
                                         scheme: 'https',
@@ -138,11 +149,18 @@ class EventAnnouncementCard extends StatelessWidget {
                                         pathSegments: ['conference', slug]),
                                     mode: LaunchMode.externalApplication),
                                 child: const Text('Conference')),
-                        if (!item.isOver && item.venue != null && mapAvailable)
+                        if (showLocation && item.venue != null && mapAvailable)
                           OutlinedButton(
+                              style: secondaryButton,
                               onPressed: () =>
                                   context.go(eventMapLocation(item)),
                               child: const Text('Map')),
+                        if (onOpenPost != null)
+                          OutlinedButton(
+                            style: secondaryButton,
+                            onPressed: onOpenPost,
+                            child: const Text('View post'),
+                          ),
                       ]),
                     ]),
               ),
@@ -185,75 +203,53 @@ class EventAnnouncementStatus extends StatelessWidget {
       );
 }
 
-class EventMessageAnnouncement extends StatefulWidget {
-  const EventMessageAnnouncement(
-      {super.key, required this.messageId, required this.eventId});
-  final String messageId;
+class EventMessageAnnouncement extends StatelessWidget {
+  const EventMessageAnnouncement({
+    super.key,
+    required this.eventId,
+    required this.hasSnapshot,
+    required this.event,
+  });
+
+  final String eventId;
+  final bool hasSnapshot;
+  final CalendarEvent? event;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 310),
+        child: hasSnapshot
+            ? EventAnnouncementCard(event: event)
+            : _LegacyEventMessageAnnouncement(
+                key: ValueKey(eventId),
+                eventId: eventId,
+              ),
+      );
+}
+
+class _LegacyEventMessageAnnouncement extends StatefulWidget {
+  const _LegacyEventMessageAnnouncement({super.key, required this.eventId});
+
   final String eventId;
 
   @override
-  State<EventMessageAnnouncement> createState() =>
-      _EventMessageAnnouncementState();
+  State<_LegacyEventMessageAnnouncement> createState() =>
+      _LegacyEventMessageAnnouncementState();
 }
 
-class _EventMessageAnnouncementState extends State<EventMessageAnnouncement> {
-  CalendarEvent? _event;
-  Timer? _refresh;
-  bool _pending = false;
-  bool _loaded = false;
-
-  Future<void> _fetch() async {
-    if (!mounted ||
-        _pending ||
-        WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
-      return;
-    }
-    _pending = true;
-    try {
-      final api = await EventApi.open();
-      final event = await api.detail(widget.eventId);
-      if (mounted) {
-        setState(() {
-          _event = event;
-          _loaded = true;
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _event = null;
-          _loaded = true;
-        });
-      }
-    } finally {
-      _pending = false;
-    }
-  }
+class _LegacyEventMessageAnnouncementState
+    extends State<_LegacyEventMessageAnnouncement> {
+  late final Future<CalendarEvent> _event =
+      EventApi.open().then((api) => api.detail(widget.eventId));
 
   @override
-  void dispose() {
-    _refresh?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => VisibilityDetector(
-        key: ValueKey('event-message-${widget.messageId}'),
-        onVisibilityChanged: (visible) {
-          if (visible.visibleFraction <= 0) {
-            _refresh?.cancel();
-            _refresh = null;
-          } else if (_refresh == null && mounted) {
-            unawaited(_fetch());
-            _refresh = Timer.periodic(
-                const Duration(minutes: 1), (_) => unawaited(_fetch()));
+  Widget build(BuildContext context) => FutureBuilder<CalendarEvent>(
+        future: _event,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const EventAnnouncementStatus('Loading event…');
           }
+          return EventAnnouncementCard(event: snapshot.data);
         },
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 310),
-          child: _loaded
-              ? EventAnnouncementCard(event: _event)
-              : const EventAnnouncementStatus('Loading event…'),
-        ),
       );
 }

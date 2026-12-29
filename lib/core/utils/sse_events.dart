@@ -134,6 +134,14 @@ class RealmMembershipChange {
 final ValueNotifier<RealmMembershipChange?> realmMembershipChanges =
     ValueNotifier<RealmMembershipChange?>(null);
 
+class EventNotificationChange {
+  const EventNotificationChange(this.eventId);
+
+  final String eventId;
+}
+
+final eventNotificationChanges = ValueNotifier<EventNotificationChange?>(null);
+
 /// Pulls the channel-list change out of a `server_channels_changed` payload, or
 /// null if it is not one.
 ///
@@ -297,6 +305,18 @@ class SseEvents {
         break;
       case 'community_notifications_changed':
         communityNotificationsChanges.value++;
+        break;
+      case 'event_notifications_changed':
+        if (token != null && token != await ApiClient.instance.readToken()) {
+          return;
+        }
+        if (!_isAuthedOk(event.data)) return;
+        final decoded = jsonDecode(event.data!);
+        final result = decoded['result'];
+        if (result case {'event_id': final String eventId}
+            when eventId.isNotEmpty) {
+          eventNotificationChanges.value = EventNotificationChange(eventId);
+        }
         break;
       case 'community_access_changed':
       case 'community_members_changed':

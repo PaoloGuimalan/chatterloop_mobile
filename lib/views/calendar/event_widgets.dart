@@ -25,6 +25,56 @@ Color eventRoseSurface(BuildContext context) =>
         ? const Color(0xFF402635)
         : const Color(0xFFFDEAF1);
 
+class EventDetailAction extends StatelessWidget {
+  const EventDetailAction({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.icon,
+    this.primary = false,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final IconData? icon;
+  final bool primary;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = eventRose(context);
+    final foreground = primary ? cl(context).surface : accent;
+    return TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        backgroundColor: primary ? accent : eventRoseSurface(context),
+        foregroundColor: foreground,
+        minimumSize: const Size(0, 38),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(CLRadii.sm)),
+        textStyle: const TextStyle(
+            fontSize: CLType.bodySm, fontWeight: FontWeight.w600),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        spacing: 6,
+        children: [
+          if (icon case final glyph?) Icon(glyph, size: 17),
+          Flexible(
+            child: Text(label,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontFamily:
+                        Theme.of(context).textTheme.bodyMedium?.fontFamily)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 EventHost activeEventHost(UserAccount user) {
   final active = user.activeEntity;
   final name = '${user.firstname} ${user.lastname}'.trim();

@@ -309,7 +309,7 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
   bool get _isBarePostMessage =>
       _messageContent.messageType == "post" && _messageContent.sentPost == null;
   String get _bubbleContent => _isBarePostMessage
-      ? (_messageContent.postType == "scene" ? "Sent a Scene" : "Sent a post")
+      ? sentPostSummary(_messageContent.postType)
       : _messageContent.content;
   String get _bubbleType =>
       _isBarePostMessage ? "text" : _messageContent.messageType;
@@ -348,7 +348,7 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
                   replyTargetLabel(target, currentEntityId: _currentUserID),
                   style: TextStyle(
                       fontSize: CLType.caption,
-                      color: Color(0xFF565656),
+                      color: cl(context).text2,
                       fontWeight: FontWeight.bold),
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -360,7 +360,7 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
           target: target,
           alignEnd: isOwnReply,
           asMessage: asMessage,
-          playScene: true,
+          embedPost: true,
         ),
         if (asMessage && reactions != null && reactions.isNotEmpty)
           Row(
@@ -688,7 +688,9 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
                         ? CrossAxisAlignment.end : CrossAxisAlignment.start,
                     children: [
                       EventMessageAnnouncement(
-                        key: ValueKey(id), messageId: messageID, eventId: id,
+                        eventId: id,
+                        hasSnapshot: _messageContent.hasEventSnapshot,
+                        event: _messageContent.event,
                       ),
                       if (showReactions)
                         buildReactionPill(_messageContent.reactions!, p),

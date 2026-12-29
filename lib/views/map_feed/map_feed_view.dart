@@ -72,6 +72,9 @@ class _MapFeedViewState extends State<MapFeedView>
   Timer? _eventRefresh;
   bool _calendarAvailable = false;
   String? _loadedEventLink;
+  CameraPosition? _mapResumeCamera;
+  bool _openingEventDetails = false;
+  MapPlace? _eventRouteDestination;
   static const _defaultFocusMode = _FocusMode.autoFocus;
   static const _controlSize = 44.0;
   static const _controlSpacing = 8.0;
@@ -168,7 +171,7 @@ class _MapFeedViewState extends State<MapFeedView>
   bool _fitSelectedOnly = false;
   bool _fitAfterDimensionChange = false;
   Timer? _viewportFitTimer;
-  final _mapViewportKey = GlobalKey();
+  GlobalKey _mapViewportKey = GlobalKey();
   String? _locationAccount;
   LatLng? _cachedLocation;
   bool _cachedCameraApplied = false;
@@ -426,6 +429,10 @@ class _MapFeedViewState extends State<MapFeedView>
     if (destinationChanged) {
       final previous = _destination;
       _destination = _directions.destination;
+      if (!identical(_destination, _eventRouteDestination)) {
+        _items.routeEvent = null;
+        _eventRouteDestination = null;
+      }
       if (_items.selected?.id != _destination?.itemId) _items.selected = null;
       final sameSavedPlace =
           previous?.itemId != null && previous?.itemId == _destination?.itemId;
@@ -611,19 +618,70 @@ class _MapFeedViewState extends State<MapFeedView>
   }
 
   void _openMapEvent(MapEventPin pin) {
-    if (!_directions.guiding) _directions.clearDestination();
+    if (!_directions.guiding && !_directions.directionsRequested) {
+      _directions.clearDestination();
+    }
     setState(() {
       _items.selectEvent(pin.id, linked: pin);
       _itemsOpen = false;
       _savingPlace = false;
     });
     _projectItems();
-    if (!_directions.guiding) {
+    if (!_directions.guiding && !_directions.directionsRequested) {
       final safe = MediaQuery.paddingOf(context);
       _inspectMapPoint(
           pin.point, safe + const EdgeInsets.fromLTRB(20, 56, 52, 115),
           minZoom: 16);
     }
+  }
+
+  Future<void> _openEventDetails(CalendarEvent event) async {
+    if (_openingEventDetails) return;
+    _openingEventDetails = true;
+    final camera = _map?.cameraPosition;
+    try {
+      await context.push<void>(event.location);
+    } finally {
+      _openingEventDetails = false;
+      if (mounted &&
+          !kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS)) {
+        // Recreate the native surface when the event route uncovers the map.
+        // Selection, navigation and the last camera belong to this screen.
+        setState(() {
+          _mapResumeCamera = camera ?? _map?.cameraPosition;
+          _mapViewportKey = GlobalKey();
+          _map = null;
+          _styleReady = false;
+          _styleFailed = false;
+          _visibleBuildingsLayer = null;
+          _buildingsStyleRevision++;
+        });
+      }
+    }
+  }
+
+  void _openEventDirections(MapEventPin pin) {
+    setState(() => _items.selectEvent(null));
+    if (_items.routeEvent?.id == pin.id && _directions.directionsRequested) {
+      _scheduleRouteFit();
+      return;
+    }
+    final event = pin.events.first;
+    final venue = event.venue;
+    final place = MapPlace(
+      pin.events.length == 1 || venue == null || venue.label.isEmpty
+          ? event.title
+          : venue.label,
+      venue?.address ?? '',
+      pin.point,
+      placeId: pin.placeId,
+    );
+    _eventRouteDestination = place;
+    _items.routeEvent = pin;
+    _directions.selectPlace(place);
+    _directions.requestDirections();
   }
 
   Future<void> _openEventPlace(String placeId) async {
@@ -924,6 +982,7 @@ class _MapFeedViewState extends State<MapFeedView>
         map == null ||
         point == null ||
         _position != null ||
+        _items.selectedEvent != null ||
         _directions.destination != null) {
       return;
     }
@@ -1499,14 +1558,18 @@ class _MapFeedViewState extends State<MapFeedView>
         await _syncBuildingVisibility();
       }
       if (mounted && _map == map && style == _style) {
-        setState(() => _styleReady = true);
+        final restoredCamera = _mapResumeCamera != null;
+        setState(() {
+          _mapResumeCamera = null;
+          _styleReady = true;
+        });
         _refreshItems(invalidate: true);
         unawaited(_openLinkedMapEvent());
         if (_directions.destination != null) {
           unawaited(_drawDirections());
           _projectPosition();
-          if (_directions.previewing) _scheduleRouteFit();
-        } else {
+          if (_directions.previewing && !restoredCamera) _scheduleRouteFit();
+        } else if (!restoredCamera) {
           await _showCachedLocation();
         }
         if (_position != null || _cameraInsets != EdgeInsets.zero) {
@@ -1514,7 +1577,9 @@ class _MapFeedViewState extends State<MapFeedView>
         }
       }
     } on PlatformException {
-      if (mounted && style == _style) setState(() => _styleFailed = true);
+      if (mounted && _map == map && style == _style) {
+        setState(() => _styleFailed = true);
+      }
     }
   }
 
@@ -1680,6 +1745,13 @@ class _MapFeedViewState extends State<MapFeedView>
     final destination = _destination;
     final item = _items.selected;
     final eventPin = _items.selectedEvent;
+    final routeEvent = _items.routeEvent;
+    final mapKey = _mapViewportKey;
+    final eventPanelLeft = safeInsets.left +
+        (landscape && _directionsLayout.landscape
+            ? landscapeDirectionsWidth + _controlsMargin
+            : 10);
+    final eventPanelBottom = bottomControlInset + panelLift + 10;
     final itemAccount = _itemAccount;
     final showDestinationMarker = _directions.showsDestinationMarker;
     final ownBookmark = _items.ownBookmark(destination?.placeId, itemAccount);
@@ -1803,22 +1875,27 @@ class _MapFeedViewState extends State<MapFeedView>
                   },
                   child: SizeChangedLayoutNotifier(
                       child: MapLibreMap(
-                    key: _mapViewportKey,
-                    initialCameraPosition: _cachedLocation == null
-                        ? _initialCamera
-                        : CameraPosition(
-                            target: _cachedLocation!,
-                            zoom: _initialCamera.zoom),
+                    key: mapKey,
+                    initialCameraPosition: _mapResumeCamera ??
+                        (_cachedLocation == null
+                            ? _initialCamera
+                            : CameraPosition(
+                                target: _cachedLocation!,
+                                zoom: _initialCamera.zoom)),
                     styleString: style,
                     onMapCreated: (map) {
+                      if (!mounted || mapKey != _mapViewportKey) return;
                       _map = map;
                       _cameraInsets = EdgeInsets.zero;
                       _visibleBuildingsLayer = null;
                       _buildingsStyleRevision++;
                     },
                     onMapClick: (point, _) => unawaited(_selectMapRoute(point)),
-                    onStyleLoadedCallback: () =>
-                        unawaited(_onStyleLoaded(style)),
+                    onStyleLoadedCallback: () {
+                      if (mapKey == _mapViewportKey) {
+                        unawaited(_onStyleLoaded(style));
+                      }
+                    },
                     myLocationEnabled: false,
                     compassEnabled: false,
                     tiltGesturesEnabled:
@@ -1878,21 +1955,41 @@ class _MapFeedViewState extends State<MapFeedView>
                     insets: viewportInsets,
                     rightControls: rightControls,
                     onTap: _openMapEvent)),
-          if (eventPin != null)
+          if (eventPin != null && !_directionsLayout.searching)
             Positioned(
-                left: safeInsets.left + 10,
-                right: landscape
-                    ? screen.width - math.min(350, screen.width * .47)
-                    : safeInsets.right + 10,
-                bottom: bottomControlInset + 10,
+                left: eventPanelLeft,
+                right: landscape ? null : safeInsets.right + 10,
+                width: landscape
+                    ? math.max(
+                        0.0,
+                        math.min(
+                            350.0,
+                            screen.width -
+                                eventPanelLeft -
+                                safeInsets.right -
+                                56))
+                    : null,
+                bottom: eventPanelBottom,
                 child: ConstrainedBox(
-                    constraints: BoxConstraints(maxHeight: screen.height * .44),
+                    constraints: BoxConstraints(
+                        maxHeight: math.max(
+                            0.0,
+                            math.min(
+                                screen.height * .44,
+                                screen.height -
+                                    eventPanelBottom -
+                                    safeInsets.top -
+                                    12))),
                     child: MapEventPanel(
                         pin: eventPin,
+                        onOpen: (event) => unawaited(_openEventDetails(event)),
                         onClose: () {
                           setState(() => _items.selectEvent(null));
                           _projectItems();
                         },
+                        onDirections: _directions.guiding
+                            ? null
+                            : () => _openEventDirections(eventPin),
                         onPlace: eventPin.placeId != null &&
                                 !_directions.guiding
                             ? () =>
@@ -1920,6 +2017,7 @@ class _MapFeedViewState extends State<MapFeedView>
           if (_styleReady &&
               showDestinationMarker &&
               destination != null &&
+              routeEvent == null &&
               destination.placeId == null &&
               item == null &&
               !_directionsLayout.searching)
@@ -1959,6 +2057,7 @@ class _MapFeedViewState extends State<MapFeedView>
                 viewportInsets: viewportInsets,
                 rightControls: rightControls,
                 destination: item == null &&
+                        routeEvent == null &&
                         destination?.placeId == null &&
                         showDestinationMarker
                     ? destination

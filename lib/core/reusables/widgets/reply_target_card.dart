@@ -13,7 +13,6 @@ import 'dart:async';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/requests/feed_api.dart';
-import 'package:chatterloop_app/core/reusables/widgets/community_content_guard.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_card.dart';
 import 'package:chatterloop_app/models/messages_models/reply_target_model.dart';
 import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
@@ -27,11 +26,12 @@ import 'package:go_router/go_router.dart';
 /// panel when you reply to it ("Sent a post · caption", "Moment · caption",
 /// "Thought · its text"). Web's replyPreviewLabel, with the target's words.
 String replyTargetSummary(ReplyTarget target) {
-  final words =
-      (target.type == ReplyTarget.typeThought ? target.text : target.caption)
-          ?.trim();
+  final words = (target.type == ReplyTarget.typeThought
+          ? target.text
+          : target.event?.title ?? target.caption)
+      ?.trim();
   final kind = switch (target.type) {
-    ReplyTarget.typePost => target.isScene ? "Sent a Scene" : "Sent a post",
+    ReplyTarget.typePost => sentPostSummary(target.postType),
     ReplyTarget.typeMoment => "Moment",
     ReplyTarget.typeThought => "Thought",
     _ => "Message",
@@ -41,6 +41,7 @@ String replyTargetSummary(ReplyTarget target) {
 
 String replyTargetLabel(ReplyTarget target, {required String currentEntityId}) {
   if (target.isScene) return "Sent a Scene";
+  if (target.isEventPost) return "sent an event post";
   if (target.type == ReplyTarget.typePost) return "sent a post";
   final author = target.author;
   final owner = author == null
@@ -63,15 +64,15 @@ class ReplyTargetCard extends StatefulWidget {
   /// normal bubble's surface instead of the faded quote look.
   final bool asMessage;
 
-  /// The conversation can play a sent Scene. Quotes keep their compact card.
-  final bool playScene;
+  /// Expand a post sent with a note inside the conversation.
+  final bool embedPost;
 
   const ReplyTargetCard({
     super.key,
     required this.target,
     this.alignEnd = false,
     this.asMessage = false,
-    this.playScene = false,
+    this.embedPost = false,
   });
 
   @override
@@ -80,13 +81,17 @@ class ReplyTargetCard extends StatefulWidget {
 
 class _ReplyTargetCardState extends State<ReplyTargetCard> {
   Timer? _expiryTimer;
-  Future<PostPreview?>? _scene;
+  Future<PostPreview?>? _post;
+
+  String get _postId => widget.target.id.isNotEmpty
+      ? widget.target.id
+      : widget.target.sharedPostId ?? '';
 
   @override
   void initState() {
     super.initState();
     _scheduleExpiry();
-    _loadScene();
+    _loadPost();
   }
 
   @override
@@ -95,20 +100,24 @@ class _ReplyTargetCardState extends State<ReplyTargetCard> {
     if (oldWidget.target.expiresAt != widget.target.expiresAt) {
       _scheduleExpiry();
     }
-    if (oldWidget.playScene != widget.playScene ||
+    if (oldWidget.embedPost != widget.embedPost ||
+        oldWidget.asMessage != widget.asMessage ||
         oldWidget.target.id != widget.target.id ||
-        oldWidget.target.isScene != widget.target.isScene ||
+        oldWidget.target.sharedPostId != widget.target.sharedPostId ||
+        oldWidget.target.type != widget.target.type ||
         oldWidget.target.status != widget.target.status) {
-      _loadScene();
+      _loadPost();
     }
   }
 
-  void _loadScene() {
+  void _loadPost() {
     final target = widget.target;
-    _scene =
-        widget.playScene && target.isScene && target.isLiveAt(DateTime.now())
-            ? FeedApi().getPostPreviewRequest(Uri.encodeComponent(target.id))
-            : null;
+    _post = (widget.embedPost || widget.asMessage) &&
+            target.type == ReplyTarget.typePost &&
+            target.isLiveAt(DateTime.now()) &&
+            _postId.isNotEmpty
+        ? FeedApi().getPostPreviewRequest(Uri.encodeComponent(_postId))
+        : null;
   }
 
   /// Rebuilds once, the moment a live moment/thought expires, so the card
@@ -139,6 +148,7 @@ class _ReplyTargetCardState extends State<ReplyTargetCard> {
         return "Thought";
       default:
         if (target.isScene) return "Shared Scene";
+        if (target.isEventPost) return "Event post";
         return target.sharedPostId != null ? "Shared post" : "Post";
     }
   }
@@ -147,34 +157,20 @@ class _ReplyTargetCardState extends State<ReplyTargetCard> {
   Widget build(BuildContext context) {
     final target = widget.target;
     final live = target.isLiveAt(DateTime.now());
-    final scene = _scene;
-    final card = live && scene != null
+    final postFuture = _post;
+    final card = live && postFuture != null
         ? FutureBuilder<PostPreview?>(
-            future: scene,
+            key: ValueKey(_postId),
+            future: postFuture,
             builder: (context, snapshot) {
               if (snapshot.connectionState != ConnectionState.done) {
                 return _compactCard(context, live: true);
               }
               final post = snapshot.data;
-              if (post == null || !post.isScene || post.isHiddenCommunityPost) {
+              if (post == null || post.isHiddenCommunityPost) {
                 return _compactCard(context, live: false);
               }
-              return CommunityContentGuard(
-                postId: post.postId,
-                community: post.community,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 260),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(CLRadii.sm),
-                    child: PostCard(
-                      post: post,
-                      showEngagement: false,
-                      showOptions: false,
-                      sceneStartsUnmuted: true,
-                    ),
-                  ),
-                ),
-              );
+              return _postCard(context, post);
             },
           )
         : _compactCard(context, live: live);
@@ -188,6 +184,46 @@ class _ReplyTargetCardState extends State<ReplyTargetCard> {
     );
   }
 
+  Widget _postCard(BuildContext context, PostPreview post) {
+    final p = cl(context);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 320),
+      child: Material(
+        color: p.surface,
+        elevation: widget.asMessage ? 2 : 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(CLRadii.sm),
+          side: BorderSide(color: p.border2),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            PostCard(post: post, showEngagement: false, showOptions: false),
+            Divider(height: 1, color: p.border2),
+            InkWell(
+              onTap: () =>
+                  context.push('/post/${Uri.encodeComponent(_postId)}'),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                child: Text(
+                  'Open post',
+                  style: TextStyle(
+                    fontSize: CLType.label,
+                    fontWeight: FontWeight.w600,
+                    color: p.brand,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _compactCard(BuildContext context, {required bool live}) {
     final p = cl(context);
     final target = widget.target;
@@ -195,13 +231,12 @@ class _ReplyTargetCardState extends State<ReplyTargetCard> {
     // Only a live feed post has somewhere to go today: moments get their
     // viewer in phase 2, and a thought is entirely on the card already.
     final opensPost = live && target.type == ReplyTarget.typePost;
-    final text =
-        target.type == ReplyTarget.typeThought ? target.text : target.caption;
-    final goneLine = target.isScene
-        ? "This Scene is no longer available"
-        : target.isUnavailable
-            ? "This ${target.type} is no longer available"
-            : "$_kindLabel expired";
+    final text = target.type == ReplyTarget.typeThought
+        ? target.text
+        : target.event?.title ?? target.caption;
+    final goneLine = target.isUnavailable || target.type == ReplyTarget.typePost
+        ? "This ${target.isScene ? 'Scene' : target.type} is no longer available"
+        : "$_kindLabel expired";
     final authorName = target.author?.displayName ?? "";
     // The thumbnail box is for media. A moment always has some (its box also
     // shows the expired glyph); a post only when it carries an attachment - a

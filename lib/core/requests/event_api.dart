@@ -1,5 +1,6 @@
 import 'package:chatterloop_app/core/requests/api_client.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
+import 'package:chatterloop_app/models/user_models/realm_model.dart';
 import 'package:dio/dio.dart';
 
 typedef EventJson = Map<String, dynamic>;
@@ -256,6 +257,50 @@ class EventContact {
   final String? profile;
 }
 
+class EventNotification {
+  const EventNotification({
+    required this.id,
+    required this.type,
+    required this.description,
+    this.actor,
+    this.createdAt,
+    this.requestId,
+    this.requestStatus,
+  });
+
+  factory EventNotification.fromJson(EventJson json) => EventNotification(
+        id: json['id'].toString(),
+        type: json['type'] as String? ?? '',
+        description: json['description'] as String? ?? '',
+        actor: json['is_anonymous'] != true && json['actor'] is Map
+            ? RealmPerson.fromMemberJson({'entity': json['actor']})
+            : null,
+        createdAt: _date(json['created_at']),
+        requestId: json['request_id']?.toString(),
+        requestStatus: json['request_status'] as String?,
+      );
+
+  final String id;
+  final String type;
+  final String description;
+  final RealmPerson? actor;
+  final DateTime? createdAt;
+  final String? requestId;
+  final String? requestStatus;
+
+  bool get canReview =>
+      type == 'event_join_request' &&
+      requestId != null &&
+      requestStatus == 'pending';
+}
+
+typedef EventNotificationsPage = ({
+  List<EventNotification> items,
+  bool more,
+  int count,
+  int? activityRevision,
+});
+
 class EventApi {
   EventApi({required Dio client, bool Function()? isCurrent})
       : _client = client,
@@ -283,12 +328,21 @@ class EventApi {
 
   static Future<bool> available() async {
     try {
-      final client = await open();
-      final now = DateTime.now();
-      await client.calendar(now, now.add(const Duration(days: 1)));
-      return true;
+      return await checkAvailability();
     } catch (_) {
       return false;
+    }
+  }
+
+  static Future<bool> checkAvailability() async {
+    try {
+      final client = await open();
+      final now = DateTime.now();
+      await client.calendar(now, now.add(const Duration(seconds: 1)));
+      return true;
+    } on DioException catch (error) {
+      if (error.response?.statusCode == 404) return false;
+      rethrow;
     }
   }
 
@@ -432,6 +486,33 @@ class EventApi {
             'page': page,
           }),
           EventInvite.fromJson);
+
+  Future<EventPage<RealmPerson>> members(
+          String id, String search, int page) async =>
+      _page(
+          await _request('${_event(id)}members/',
+              query: {'search': search, 'page': page}),
+          RealmPerson.fromMemberJson);
+
+  Future<EventNotificationsPage> notifications(String id, int page) async {
+    final json =
+        await _request('${_event(id)}notifications/', query: {'page': page});
+    final result = _page(json, EventNotification.fromJson);
+    return (
+      items: result.items,
+      more: result.more,
+      count: (json['count'] as num?)?.toInt() ?? result.items.length,
+      activityRevision: (json['activity_revision'] as num?)?.toInt(),
+    );
+  }
+
+  Future<void> acknowledgeNotifications(
+      String id, int activityRevision, List<String> notificationIds) async {
+    await _request('${_event(id)}notifications/', method: 'POST', data: {
+      'activity_revision': activityRevision,
+      'notification_ids': notificationIds,
+    });
+  }
 
   Future<EventPage<EventContact>> inviteContacts(String search, int page,
       {String? communityEntityId}) async {

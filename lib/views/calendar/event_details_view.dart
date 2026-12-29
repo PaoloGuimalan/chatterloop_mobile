@@ -2,9 +2,11 @@ import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/requests/event_api.dart';
 import 'package:chatterloop_app/core/utils/endpoints.dart';
+import 'package:chatterloop_app/views/calendar/event_activity_view.dart';
 import 'package:chatterloop_app/views/calendar/event_form_view.dart';
 import 'package:chatterloop_app/views/calendar/event_invites_view.dart';
 import 'package:chatterloop_app/views/calendar/event_widgets.dart';
+import 'package:chatterloop_app/views/map_feed/map_feed_place_details.dart';
 import 'package:flutter/material.dart';
 
 enum _ChangeScope { occurrence, series }
@@ -18,6 +20,7 @@ class EventDetailsScreen extends StatefulWidget {
     this.viewerTimeZone,
     this.onBack,
     this.onMap,
+    this.openNotifications = false,
   });
 
   final EventApi api;
@@ -26,6 +29,7 @@ class EventDetailsScreen extends StatefulWidget {
   final String? viewerTimeZone;
   final VoidCallback? onBack;
   final ValueChanged<CalendarEvent>? onMap;
+  final bool openNotifications;
 
   @override
   State<EventDetailsScreen> createState() => _EventDetailsScreenState();
@@ -164,13 +168,35 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
     ));
   }
 
+  void _openActivity(CalendarEvent event, {required bool notifications}) {
+    Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => notifications
+          ? EventNotificationsScreen(api: widget.api, event: event)
+          : EventMembersScreen(api: widget.api, event: event),
+    ));
+  }
+
   @override
-  Widget build(BuildContext context) => CLScreen(
+  Widget build(BuildContext context) => FutureBuilder<CalendarEvent>(
+        future: _event,
+        builder: (context, snapshot) {
+          final event = snapshot.data;
+          if (widget.openNotifications &&
+              event != null &&
+              event.canManage &&
+              event.access != 'only_me') {
+            return EventNotificationsScreen(
+                api: widget.api, event: event, onBack: widget.onBack);
+          }
+          return _details(snapshot);
+        },
+      );
+
+  Widget _details(AsyncSnapshot<CalendarEvent> snapshot) => CLScreen(
         backgroundColor: cl(context).bg,
         appBar: eventAppBar(context, 'Event details', onBack: widget.onBack),
-        body: FutureBuilder<CalendarEvent>(
-          future: _event,
-          builder: (context, snapshot) {
+        body: Builder(
+          builder: (context) {
             if (snapshot.hasError) {
               return ListView(
                 padding: eventGutter,
@@ -216,6 +242,17 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
                     const SizedBox(height: 10),
                     _access(event),
                   ],
+                  if ((event.joined || event.canManage) &&
+                      event.access != 'only_me') ...[
+                    const SizedBox(height: 10),
+                    EventSection(children: [
+                      EventRow(
+                        title: 'Joined members',
+                        leading: const EventGlyph(icon: Icons.people_outline),
+                        onTap: () => _openActivity(event, notifications: false),
+                      ),
+                    ]),
+                  ],
                   if ((event.joined || event.canManage) && !event.isOver) ...[
                     const SizedBox(height: 10),
                     const EventSection(children: [
@@ -243,38 +280,32 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
         : eventWallTime(date, event.timeZone);
     final venue = event.venue;
     final description = event.description;
+    final actions = _actions(event, blocked);
     final times = eventRange(event, zone: zone, includeDate: true);
     final sourceTime = original != null &&
         local != null &&
         (original.timeZoneOffset != local.timeZoneOffset ||
             eventDay(original) != eventDay(local));
     return EventSection(children: [
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 10,
-        children: [
-          const EventGlyph(),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 7,
-              children: [
-                Text(event.title,
-                    style: eventText(context, 20, weight: FontWeight.w700)),
-                Wrap(
-                  spacing: 5,
-                  runSpacing: 5,
-                  children: [
-                    _status(event),
-                    if (event.isRecurring)
-                      CLBadge(
-                          label: eventRepeat(
-                              event.repeatFrequency, event.repeatWeekdays),
-                          tone: CLBadgeTone.grey),
-                  ],
-                ),
-              ],
-            ),
+      MapItemHeading(
+        icon: Icon(Icons.event, size: 20, color: eventRose(context)),
+        iconBackground: eventRoseSurface(context),
+        title: event.title,
+        titleLines: 3,
+        titleStyle: eventText(context, 20, weight: FontWeight.w700),
+        details: [
+          Wrap(
+            spacing: 5,
+            runSpacing: 5,
+            children: [
+              IntrinsicWidth(child: _status(event)),
+              if (event.isRecurring)
+                IntrinsicWidth(
+                    child: CLBadge(
+                        label: eventRepeat(
+                            event.repeatFrequency, event.repeatWeekdays),
+                        tone: CLBadgeTone.grey)),
+            ],
           ),
         ],
       ),
@@ -320,9 +351,9 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
                 ? 'The organizer canceled this event.'
                 : 'This event has ended.',
             icon: Icons.event_busy_outlined)
-      else if (_actions(event, blocked).isNotEmpty) ...[
+      else if (actions.isNotEmpty) ...[
         Divider(height: 1, color: cl(context).border),
-        Wrap(spacing: 7, runSpacing: 6, children: _actions(event, blocked)),
+        MapItemActions(children: actions),
       ],
     ]);
   }
@@ -354,13 +385,12 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
       String label,
       VoidCallback tap, {
       IconData? icon,
-      CLBtnVariant variant = CLBtnVariant.primary,
+      bool primary = true,
     }) =>
-        CLBtn(
+        EventDetailAction(
             label: label,
-            iconL: icon,
-            variant: variant,
-            size: CLBtnSize.sm,
+            icon: icon,
+            primary: primary,
             onPressed: blocked ? null : tap);
     void participate(String value) =>
         _run(() => widget.api.participate(event.id, value));
@@ -368,21 +398,18 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
     return [
       if (event.canManage) ...[
         action('Edit event', () => _edit(event), icon: Icons.edit_outlined),
-        action('Cancel event', () => _cancel(event),
-            variant: CLBtnVariant.outline),
+        action('Cancel event', () => _cancel(event), primary: false),
       ] else if (event.attendance == 'invited' && invite != null) ...[
         action('Accept invitation',
             () => _run(() => widget.api.decide(event.id, invite, 'accepted')),
             icon: Icons.check),
         action('Decline',
             () => _run(() => widget.api.decide(event.id, invite, 'declined')),
-            variant: CLBtnVariant.outline),
+            primary: false),
       ] else if (event.attendance == 'request_pending')
-        action('Withdraw request', () => participate('leave'),
-            variant: CLBtnVariant.outline)
+        action('Withdraw request', () => participate('leave'), primary: false)
       else if (event.joined)
-        action('Leave event', () => participate('leave'),
-            variant: CLBtnVariant.outline)
+        action('Leave event', () => participate('leave'), primary: false)
       else if (event.canJoin)
         action('Join event', () => participate('join'), icon: Icons.add)
       else if (event.canRequest)
@@ -394,6 +421,11 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
   Widget _management(CalendarEvent event) => EventSection(
         title: 'Manage event',
         children: [
+          EventRow(
+            title: 'Notifications',
+            leading: const EventGlyph(icon: Icons.notifications_outlined),
+            onTap: () => _openActivity(event, notifications: true),
+          ),
           EventRow(
             title: 'Join requests',
             subtitle: 'Review and approve requests',

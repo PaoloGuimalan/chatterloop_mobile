@@ -8,6 +8,7 @@ import 'package:chatterloop_app/core/utils/date_words.dart';
 import 'package:chatterloop_app/core/utils/typing_label.dart';
 import 'package:chatterloop_app/models/util_models/conversation_utils_model.dart';
 import 'package:chatterloop_app/models/messages_models/messages_list_model.dart';
+import 'package:chatterloop_app/models/messages_models/reply_target_model.dart';
 import 'package:chatterloop_app/models/user_models/user_contacts_model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_redux/flutter_redux.dart';
@@ -63,8 +64,7 @@ class MessageItemView extends StatelessWidget {
     if (message.isDeleted) return "$prefix[Deleted message]";
     // "post": a post sent with no note - its list text is "Sent a post".
     if (message.messageType == "post") {
-      final kind = message.postType == "scene" ? "Scene" : "post";
-      return "${prefix}Sent a $kind";
+      return '$prefix${sentPostSummary(message.postType)}';
     }
     if (message.messageType == 'event') return '${prefix}Shared an event';
     if (message.messageType == "text" || message.messageType == "notif") {

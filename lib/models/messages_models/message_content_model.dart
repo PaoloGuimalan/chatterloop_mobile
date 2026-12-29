@@ -1,3 +1,4 @@
+import 'package:chatterloop_app/core/requests/event_api.dart';
 import 'package:chatterloop_app/models/messages_models/link_preview_model.dart';
 import 'package:chatterloop_app/models/messages_models/message_attachment_model.dart';
 import 'package:chatterloop_app/models/messages_models/message_item_model.dart';
@@ -33,18 +34,17 @@ class MessageContent {
   ReplyTarget? postcard;
   final String? postType;
   final String? eventId;
+  final CalendarEvent? event;
+  final bool hasEventSnapshot;
 
   ReplyTarget? get sentPost {
     if (postcard != null) return postcard;
-    if (messageType != "post" ||
-        postType != "scene" ||
-        content.trim().isEmpty) {
-      return null;
-    }
+    final postId = content.trim();
+    if (messageType != "post" || postId.isEmpty) return null;
     // Live deliveries can contain the source ID before the card is hydrated.
     return ReplyTarget(
       type: ReplyTarget.typePost,
-      id: content,
+      id: postId,
       status: "active",
       postType: postType,
     );
@@ -75,6 +75,8 @@ class MessageContent {
       this.postcard,
       this.postType,
       this.eventId,
+      this.event,
+      this.hasEventSnapshot = false,
       this.attachment});
 
   /// Every field is defensive - a real persisted message threw here (Null
@@ -87,6 +89,8 @@ class MessageContent {
     final event = json['messageType'] == 'event' && json['content'] is Map
         ? Map<String, dynamic>.from(json['content'] as Map)
         : null;
+    final eventId = event?['event_id']?.toString();
+    final snapshot = parseMessageEvent(event?['event']);
     return MessageContent(
         (json["messageID"] ?? "").toString(),
         (json["conversationID"] ?? "").toString(),
@@ -140,7 +144,9 @@ class MessageContent {
         replyedtarget: ReplyTarget.tryParse(json["replyedtarget"]),
         postcard: ReplyTarget.tryParse(json["postcard"], postType: postType),
         postType: postType,
-        eventId: event?['event_id']?.toString(),
+        eventId: eventId,
+        event: snapshot?.id == eventId ? snapshot : null,
+        hasEventSnapshot: event?.containsKey('event') ?? false,
         attachment: MessageAttachment.tryParse(json["attachment"]));
   }
 }

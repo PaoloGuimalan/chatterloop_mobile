@@ -1,4 +1,5 @@
 import 'package:chatterloop_app/core/reusables/widgets/community_content_guard.dart';
+import 'package:chatterloop_app/core/reusables/widgets/event_announcement_card.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_card.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_tagging.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
@@ -190,6 +191,10 @@ class _MomentSharedPostCardState extends State<MomentSharedPostCard> {
                 style: TextStyle(
                     fontSize: widget.nested ? CLType.caption : CLType.body,
                     color: p.text)),
+          ],
+          if (post.contentType == 'event') ...[
+            const SizedBox(height: 8),
+            EventAnnouncementCard(event: post.event, onOpenPost: widget.onOpen),
           ],
           if (media != null) ...[
             const SizedBox(height: 8),

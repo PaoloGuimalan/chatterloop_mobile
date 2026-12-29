@@ -30,6 +30,7 @@ class MapFeedItemsController {
   List<MapPlace> _places = [];
   List<MapEventPin> _events = [];
   MapEventPin? _linkedEvent;
+  MapEventPin? _routeEvent;
   String? _focusedEvent;
   MapEventPin? get selectedEvent =>
       _events.where((pin) => pin.id == _focusedEvent).firstOrNull ??
@@ -38,6 +39,13 @@ class MapFeedItemsController {
   void selectEvent(String? id, {MapEventPin? linked}) {
     _focusedEvent = id;
     _linkedEvent = linked;
+    _markerRevision++;
+  }
+
+  MapEventPin? get routeEvent => _routeEvent;
+  set routeEvent(MapEventPin? pin) {
+    if (identical(pin, _routeEvent)) return;
+    _routeEvent = pin;
     _markerRevision++;
   }
 
@@ -280,6 +288,7 @@ class MapFeedItemsController {
     _places = [];
     _events = [];
     selectEvent(null);
+    routeEvent = null;
     selected = null;
     projected.value = [];
     projectedPlaces.value = [];
@@ -335,8 +344,15 @@ class MapFeedItemsController {
     };
     final events = {for (final pin in _events) pin.id: pin};
     if (_linkedEvent case final pin?) events.putIfAbsent(pin.id, () => pin);
+    if (routeEvent case final pin?) {
+      events.putIfAbsent(pin.id, () => pin);
+      places.remove(pin.placeId);
+    }
     if (focusedId != null) {
-      events.removeWhere((_, pin) => pin.placeId == focusedId);
+      events.removeWhere((_, pin) =>
+          pin.placeId == focusedId &&
+          pin.id != _focusedEvent &&
+          pin.id != routeEvent?.id);
     }
     if (visible.isEmpty && places.isEmpty && events.isEmpty) {
       if (projected.value.isNotEmpty) projected.value = [];
@@ -425,7 +441,8 @@ class MapFeedItemsController {
             point.isFinite &&
             ((Offset.zero & size).contains(point) ||
                 pin.main ||
-                pin.id == _focusedEvent)) {
+                pin.id == _focusedEvent ||
+                pin.id == routeEvent?.id)) {
           visibleEvents.add((pin: pin, point: point));
         }
       }

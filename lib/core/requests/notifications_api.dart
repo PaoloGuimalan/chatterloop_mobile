@@ -99,7 +99,7 @@ class NotificationsApi {
     }
   }
 
-  /// Ordinary notifications retain bulk-read behavior. Community summaries
+  /// Ordinary notifications retain bulk-read behavior. Management summaries
   /// acknowledge only revisions present in the displayed overview.
   Future<int?> readNotificationsRequest({
     Iterable<NotificationV2> notifications = const [],
@@ -109,7 +109,8 @@ class NotificationsApi {
     try {
       final summaries = notifications
           .where((item) =>
-              item.type == 'community_admin_activity' &&
+              (item.type == 'community_admin_activity' ||
+                  item.type == 'event_admin_activity') &&
               item.notificationID.isNotEmpty)
           .map((item) => {'notificationID': item.notificationID})
           .toList();

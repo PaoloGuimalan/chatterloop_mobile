@@ -132,6 +132,9 @@ class _MomentViewerScreenState extends State<MomentViewerScreen>
   PostPreview? _shared;
   bool _sharedScenePlaying = false;
 
+  String get _sharedPostLabel =>
+      _shared?.contentType == 'event' ? 'Shared an event post' : 'Shared a post';
+
   /// The shared post could not be loaded (deleted, or not yours to see).
   bool _sharedGone = false;
   List<Emoji> _palette = const [];
@@ -794,7 +797,7 @@ class _MomentViewerScreenState extends State<MomentViewerScreen>
             Flexible(
               child: Text(
                   [
-                    if (moment.isShared) "Shared a post",
+                    if (moment.isShared) _sharedPostLabel,
                     ephemeralTimeLeft(moment.expiresAt),
                   ].where((s) => s.isNotEmpty).join(" · "),
                   maxLines: 1,
@@ -854,7 +857,7 @@ class _MomentViewerScreenState extends State<MomentViewerScreen>
         const SizedBox(height: 2),
         Text(
             [
-              if (moment.isShared) "Shared a post",
+              if (moment.isShared) _sharedPostLabel,
               ephemeralTimeAgo(moment.post.datePosted),
               _archive
                   ? _archivedOn(moment)

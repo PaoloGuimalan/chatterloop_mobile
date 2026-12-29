@@ -45,6 +45,7 @@ import 'package:chatterloop_app/models/messages_models/conversation_info_model.d
 import 'package:chatterloop_app/views/messages/conversation_info_view.dart';
 import 'package:chatterloop_app/views/realm/realm_manage_view.dart';
 import 'package:chatterloop_app/models/messages_models/message_content_model.dart';
+import 'package:chatterloop_app/models/messages_models/reply_target_model.dart';
 import 'package:chatterloop_app/models/redux_models/dispatch_model.dart';
 import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
 import 'package:chatterloop_app/models/util_models/conversation_utils_model.dart';
@@ -1456,7 +1457,7 @@ class ConversationStateView extends State<ConversationView> {
     if (quoted.messageType == "post") {
       final card = quoted.sentPost;
       return card == null
-          ? (quoted.postType == "scene" ? "Sent a Scene" : "Sent a post")
+          ? sentPostSummary(quoted.postType)
           : replyTargetSummary(card);
     }
     // A sent post / moment or thought reply with no note: say what it was
