@@ -21,6 +21,7 @@ import 'package:chatterloop_app/core/requests/community_api.dart';
 import 'package:chatterloop_app/core/requests/api_client.dart';
 import 'package:chatterloop_app/core/requests/feed_api.dart';
 import 'package:chatterloop_app/core/reusables/widgets/link_preview_card.dart';
+import 'package:chatterloop_app/core/reusables/widgets/event_announcement_card.dart';
 import 'package:chatterloop_app/core/reusables/widgets/community_name.dart';
 import 'package:chatterloop_app/core/reusables/widgets/feed_autoplay.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_attachments.dart';
@@ -603,6 +604,10 @@ class _PostCardState extends State<PostCard> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _header(context, post),
+        if (post.contentType == 'event')
+          Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: EventAnnouncementCard(event: post.event)),
         if (post.caption.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),

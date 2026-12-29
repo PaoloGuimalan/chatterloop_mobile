@@ -12,6 +12,7 @@ import 'map_feed_camera.dart';
 
 typedef ProjectedMapItem = ({MapItem item, Offset point});
 typedef ProjectedMapPlace = ({MapPlace place, Offset point, bool atEdge});
+typedef ProjectedMapEvent = ({MapEventPin pin, Offset point});
 
 class MapFeedItemsController {
   MapFeedItemsController(this.api, this.handle, {this.activeOwnerId});
@@ -19,12 +20,27 @@ class MapFeedItemsController {
   final MapItemsApi api;
   final String? handle;
   String? activeOwnerId;
+  bool includeEvents = false;
   final projected = ValueNotifier<List<ProjectedMapItem>>([]);
   final projectedPlaces = ValueNotifier<List<ProjectedMapPlace>>([]);
+  final projectedEvents = ValueNotifier<List<ProjectedMapEvent>>([]);
   final source = ValueNotifier<MapItemSource?>(null);
   final unavailable = ValueNotifier(false);
   List<MapItem> _items = [];
   List<MapPlace> _places = [];
+  List<MapEventPin> _events = [];
+  MapEventPin? _linkedEvent;
+  String? _focusedEvent;
+  MapEventPin? get selectedEvent =>
+      _events.where((pin) => pin.id == _focusedEvent).firstOrNull ??
+      (_linkedEvent?.id == _focusedEvent ? _linkedEvent : null);
+
+  void selectEvent(String? id, {MapEventPin? linked}) {
+    _focusedEvent = id;
+    _linkedEvent = linked;
+    _markerRevision++;
+  }
+
   MapItem? _selected;
   MapPlace? _focusedDetails;
   String? _focusedId;
@@ -155,16 +171,16 @@ class MapFeedItemsController {
           : null;
       if (_disposed || cancel.isCancelled) return;
       final result = await api.viewport(bounds, zoom, handle, cancel,
-          footprint: footprint);
+          footprint: footprint, includeEvents: includeEvents);
       if (_disposed || cancel.isCancelled) return;
       source.value = result.source;
       unavailable.value = false;
-      _replace(result.items, result.places, onChanged);
+      _replace(result.items, result.places, result.events, onChanged);
     } on DioException catch (error) {
       if (!_disposed && request == _request && !CancelToken.isCancel(error)) {
         _boundsKey = null;
         unavailable.value = error.response?.statusCode == 404;
-        _replace([], [], onChanged);
+        _replace([], [], [], onChanged);
       }
     } on PlatformException {
       // The native map may be loading a new style.
@@ -203,12 +219,19 @@ class MapFeedItemsController {
     return distinct.length == 4 && inside ? corners : null;
   }
 
-  void _replace(
-      List<MapItem> items, List<MapPlace> places, VoidCallback onChanged) {
-    if (_items.isEmpty && items.isEmpty && _places.isEmpty && places.isEmpty)
+  void _replace(List<MapItem> items, List<MapPlace> places,
+      List<MapEventPin> events, VoidCallback onChanged) {
+    if (_items.isEmpty &&
+        items.isEmpty &&
+        _places.isEmpty &&
+        places.isEmpty &&
+        _events.isEmpty &&
+        events.isEmpty) {
       return;
+    }
     _items = items;
     _places = places;
+    _events = events;
     _markerRevision++;
     onChanged();
   }
@@ -255,9 +278,12 @@ class MapFeedItemsController {
     _markerRevision++;
     _items = [];
     _places = [];
+    _events = [];
+    selectEvent(null);
     selected = null;
     projected.value = [];
     projectedPlaces.value = [];
+    projectedEvents.value = [];
     source.value = null;
     unavailable.value = false;
   }
@@ -307,19 +333,34 @@ class MapFeedItemsController {
         if (item.alwaysShowsAtEdge && item.place.placeId != null)
           item.place.placeId!,
     };
-    if (visible.isEmpty && places.isEmpty) {
+    final events = {for (final pin in _events) pin.id: pin};
+    if (_linkedEvent case final pin?) events.putIfAbsent(pin.id, () => pin);
+    if (focusedId != null) {
+      events.removeWhere((_, pin) => pin.placeId == focusedId);
+    }
+    if (visible.isEmpty && places.isEmpty && events.isEmpty) {
       if (projected.value.isNotEmpty) projected.value = [];
       if (projectedPlaces.value.isNotEmpty) projectedPlaces.value = [];
+      if (projectedEvents.value.isNotEmpty) projectedEvents.value = [];
       return;
     }
-    unawaited(_project(map, visible, places.values.toList(growable: false),
-        edgePlaces, focusedId, size, scale, insets));
+    unawaited(_project(
+        map,
+        visible,
+        places.values.toList(growable: false),
+        events.values.toList(growable: false),
+        edgePlaces,
+        focusedId,
+        size,
+        scale,
+        insets));
   }
 
   Future<void> _project(
       MapLibreMapController map,
       List<MapItem> items,
       List<MapPlace> places,
+      List<MapEventPin> events,
       Set<String> edgePlaces,
       String? focusedKey,
       Size size,
@@ -332,10 +373,11 @@ class MapFeedItemsController {
       final points = await map.toScreenLocationBatch([
         for (final item in items) item.place.point,
         for (final place in places) place.point,
+        for (final pin in events) pin.point,
       ]);
       if (_disposed ||
           revision != _markerRevision ||
-          points.length != items.length + places.length) {
+          points.length != items.length + places.length + events.length) {
         return;
       }
       final visible = <ProjectedMapItem>[];
@@ -371,6 +413,23 @@ class MapFeedItemsController {
         }
       }
       projectedPlaces.value = visiblePlaces;
+      final visibleEvents = <ProjectedMapEvent>[];
+      for (var index = 0; index < events.length; index++) {
+        final pin = events[index];
+        final screen = points[items.length + places.length + index];
+        final raw = Offset(screen.x / scale, screen.y / scale);
+        final point = camera == null
+            ? raw
+            : mapFeedAnchorOffset(raw, pin.point, camera, size, insets);
+        if (point != null &&
+            point.isFinite &&
+            ((Offset.zero & size).contains(point) ||
+                pin.main ||
+                pin.id == _focusedEvent)) {
+          visibleEvents.add((pin: pin, point: point));
+        }
+      }
+      projectedEvents.value = visibleEvents;
     } on PlatformException {
       // Wait for the next camera event if the map is changing style.
     } on MissingPluginException {
@@ -390,6 +449,7 @@ class MapFeedItemsController {
     _detailRequest?.cancel();
     projected.dispose();
     projectedPlaces.dispose();
+    projectedEvents.dispose();
     source.dispose();
     unavailable.dispose();
   }

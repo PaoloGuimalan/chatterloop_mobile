@@ -9,9 +9,11 @@ import 'package:chatterloop_app/core/location/device_location.dart';
 import 'package:chatterloop_app/core/location/map_navigation_audio.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/requests/map_directions_api.dart';
+import 'package:chatterloop_app/core/requests/event_api.dart';
 import 'package:chatterloop_app/core/requests/map_items_api.dart';
 import 'package:chatterloop_app/core/utils/map_feed_prefs.dart';
 import 'package:chatterloop_app/views/shell/map_feed_tab_bar.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -24,6 +26,7 @@ import 'map_feed_camera.dart';
 import 'map_feed_destination_overlay.dart';
 import 'map_feed_directions_controller.dart';
 import 'map_feed_edge_markers.dart';
+import 'map_feed_event_pins.dart';
 import 'map_feed_directions_view.dart';
 import 'map_feed_location_overlays.dart';
 import 'map_feed_items_controller.dart';
@@ -49,12 +52,16 @@ class MapFeedView extends StatefulWidget {
     this.directionsApi,
     this.itemsApi,
     this.scopeHandle,
+    this.eventId,
+    this.eventOccurrence,
   });
 
   final DateTime Function() now;
   final MapDirectionsApi? directionsApi;
   final MapItemsApi? itemsApi;
   final String? scopeHandle;
+  final String? eventId;
+  final String? eventOccurrence;
 
   @override
   State<MapFeedView> createState() => _MapFeedViewState();
@@ -62,6 +69,9 @@ class MapFeedView extends StatefulWidget {
 
 class _MapFeedViewState extends State<MapFeedView>
     with SingleTickerProviderStateMixin {
+  Timer? _eventRefresh;
+  bool _calendarAvailable = false;
+  String? _loadedEventLink;
   static const _defaultFocusMode = _FocusMode.autoFocus;
   static const _controlSize = 44.0;
   static const _controlSpacing = 8.0;
@@ -192,6 +202,35 @@ class _MapFeedViewState extends State<MapFeedView>
         _clockTimer?.cancel();
       }
     });
+    _eventRefresh = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (_calendarAvailable &&
+          _mapVisible &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        _refreshItems(invalidate: true);
+      }
+    });
+    unawaited(_refreshCalendarAccess());
+  }
+
+  Future<void> _refreshCalendarAccess() async {
+    final account = _itemAccount;
+    final available = await EventApi.available();
+    if (!mounted || account != _itemAccount) return;
+    _calendarAvailable = available;
+    if (_items.includeEvents != available) {
+      _items.includeEvents = available;
+      _refreshItems(invalidate: true);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant MapFeedView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.eventId != widget.eventId ||
+        oldWidget.eventOccurrence != widget.eventOccurrence) {
+      _loadedEventLink = null;
+      if (_styleReady) unawaited(_openLinkedMapEvent());
+    }
   }
 
   @override
@@ -275,6 +314,7 @@ class _MapFeedViewState extends State<MapFeedView>
   bool get _showSpeed => _driving && _speedEnabled;
   bool get _following =>
       _locationEnabled &&
+      _items.selectedEvent == null &&
       !_directions.previewing &&
       switch (_focusMode) {
         _FocusMode.freeRoam => false,
@@ -284,6 +324,7 @@ class _MapFeedViewState extends State<MapFeedView>
   bool get _lockGestures =>
       _focusMode == _FocusMode.follow &&
       _locationEnabled &&
+      _items.selectedEvent == null &&
       !_directions.previewing;
 
   double? _locationSpeed(Position? position) =>
@@ -374,7 +415,8 @@ class _MapFeedViewState extends State<MapFeedView>
     final guidingChanged = guiding != _lastGuiding;
     final destinationChanged = _destination != _directions.destination;
     final showDestinationMarker = _directions.showsDestinationMarker;
-    final markerVisibilityChanged = _lastDestinationMarker != showDestinationMarker;
+    final markerVisibilityChanged =
+        _lastDestinationMarker != showDestinationMarker;
     _lastDestinationMarker = showDestinationMarker;
     final showDestinationDetails =
         _directions.destination != null && !_directions.directionsRequested;
@@ -395,7 +437,9 @@ class _MapFeedViewState extends State<MapFeedView>
       _watchPlace();
       _projectItems();
       if (_destination != null) _projectPosition();
-      if (guiding && previous?.placeId == null && _destination?.placeId != null) {
+      if (guiding &&
+          previous?.placeId == null &&
+          _destination?.placeId != null) {
         _refreshItems(invalidate: true);
       }
     }
@@ -414,7 +458,9 @@ class _MapFeedViewState extends State<MapFeedView>
       _lastGuiding = guiding;
       setState(() {});
       unawaited(_updatePosition());
-    } else if (destinationChanged || destinationDetailsChanged || markerVisibilityChanged) {
+    } else if (destinationChanged ||
+        destinationDetailsChanged ||
+        markerVisibilityChanged) {
       setState(() {});
     }
     if (guidingChanged && _styleReady && _is3D) {
@@ -453,7 +499,9 @@ class _MapFeedViewState extends State<MapFeedView>
     }
     _items.refresh(_map, () {
       _projectItems();
-      if (mounted && !_directions.guiding && _destination?.placeId != null) {
+      if (mounted &&
+          (_items.selectedEvent != null ||
+              (!_directions.guiding && _destination?.placeId != null))) {
         setState(() {});
       }
     },
@@ -465,6 +513,8 @@ class _MapFeedViewState extends State<MapFeedView>
   void _onItemAccountChanged(String entityId) {
     if (!mounted || entityId == _itemAccount) return;
     _itemAccount = entityId;
+    _calendarAvailable = false;
+    _items.includeEvents = false;
     _items.activeOwnerId = entityId;
     final itemSelected = _items.selected != null;
     _items.reset();
@@ -475,6 +525,7 @@ class _MapFeedViewState extends State<MapFeedView>
     if (itemSelected) _directions.clearDestination();
     _watchPlace();
     _refreshItems(invalidate: true);
+    unawaited(_refreshCalendarAccess());
   }
 
   void _watchPlace({bool refresh = false}) {
@@ -489,8 +540,7 @@ class _MapFeedViewState extends State<MapFeedView>
     final map = _map;
     final size = _routeViewport;
     if (map == null || size == null || !_styleReady) return;
-    _items.project(
-        map, size, _mapScreenScale, _cameraInsets ?? EdgeInsets.zero,
+    _items.project(map, size, _mapScreenScale, _cameraInsets ?? EdgeInsets.zero,
         focusedPlace: _directions.showsDestinationMarker ? _destination : null);
   }
 
@@ -511,6 +561,7 @@ class _MapFeedViewState extends State<MapFeedView>
       return;
     }
     setState(() {
+      _items.selectEvent(null);
       _items.selected = item;
       _itemsOpen = false;
       _savingPlace = false;
@@ -528,6 +579,67 @@ class _MapFeedViewState extends State<MapFeedView>
     final bottom = landscape ? 18.0 : math.max(_directionsLayout.height, 165.0);
     _focusEdgeDestination(safe + EdgeInsets.fromLTRB(left, 58, 52, bottom),
         minZoom: 16);
+  }
+
+  Future<void> _openLinkedMapEvent() async {
+    final id = widget.eventId;
+    final occurrence = widget.eventOccurrence;
+    final key = '$id:$occurrence';
+    if (id == null || id.isEmpty || _loadedEventLink == key) return;
+    _loadedEventLink = key;
+    try {
+      final api = await EventApi.open();
+      final event = await api.detail(id, occurrenceKey: occurrence);
+      if (!mounted || _loadedEventLink != key || event.isOver) return;
+      final venue = event.venue;
+      final lat = venue?.latitude;
+      final lng = venue?.longitude;
+      if (venue == null || lat == null || lng == null) return;
+      final pin = MapEventPin(
+          id: venue.placeId ??
+              'pin:${lat.toStringAsFixed(6)},${lng.toStringAsFixed(6)}',
+          point: LatLng(lat, lng),
+          placeId: venue.placeId,
+          host: event.host,
+          events: [event],
+          main: true,
+          live: event.status == 'live');
+      _openMapEvent(pin);
+    } catch (_) {
+      // Map Feed remains usable when a linked event is no longer visible.
+    }
+  }
+
+  void _openMapEvent(MapEventPin pin) {
+    if (!_directions.guiding) _directions.clearDestination();
+    setState(() {
+      _items.selectEvent(pin.id, linked: pin);
+      _itemsOpen = false;
+      _savingPlace = false;
+    });
+    _projectItems();
+    if (!_directions.guiding) {
+      final safe = MediaQuery.paddingOf(context);
+      _inspectMapPoint(
+          pin.point, safe + const EdgeInsets.fromLTRB(20, 56, 52, 115),
+          minZoom: 16);
+    }
+  }
+
+  Future<void> _openEventPlace(String placeId) async {
+    try {
+      final place = await _items.api
+          .placeDetails(placeId, CancelToken(), handle: widget.scopeHandle);
+      if (!mounted ||
+          _directions.guiding ||
+          _items.selectedEvent?.placeId != placeId) {
+        return;
+      }
+      setState(() => _items.selectEvent(null));
+      _directions.selectPlace(place);
+    } catch (_) {
+      // Leave the event panel open if the Place is temporarily unavailable.
+    }
   }
 
   void _applySavedItem(MapItem item, MapPlace editedPlace) {
@@ -1389,6 +1501,7 @@ class _MapFeedViewState extends State<MapFeedView>
       if (mounted && _map == map && style == _style) {
         setState(() => _styleReady = true);
         _refreshItems(invalidate: true);
+        unawaited(_openLinkedMapEvent());
         if (_directions.destination != null) {
           unawaited(_drawDirections());
           _projectPosition();
@@ -1480,6 +1593,7 @@ class _MapFeedViewState extends State<MapFeedView>
 
   @override
   void dispose() {
+    _eventRefresh?.cancel();
     _viewportFitTimer?.cancel();
     _tabBarProgress?.removeStatusListener(_onTabAnimation);
     _keepScreenOn(false);
@@ -1565,6 +1679,7 @@ class _MapFeedViewState extends State<MapFeedView>
     final location = _location;
     final destination = _destination;
     final item = _items.selected;
+    final eventPin = _items.selectedEvent;
     final itemAccount = _itemAccount;
     final showDestinationMarker = _directions.showsDestinationMarker;
     final ownBookmark = _items.ownBookmark(destination?.placeId, itemAccount);
@@ -1630,7 +1745,8 @@ class _MapFeedViewState extends State<MapFeedView>
     final destinationArt = savedDestinationIcon != null
         ? MapItemArt(savedDestinationIcon, size: 19, color: palette.brand)
         : destination != null && destination.type != MapPlaceType.unknown
-            ? MapPlaceIcon(type: destination.type, size: 19, color: palette.brand)
+            ? MapPlaceIcon(
+                type: destination.type, size: 19, color: palette.brand)
             : null;
     final (locationLabel, locationIcon) = switch (location) {
       DeviceLocationController(backgroundEnabled: true) => (
@@ -1740,10 +1856,14 @@ class _MapFeedViewState extends State<MapFeedView>
               ),
             ),
           if (_styleReady)
-            Positioned.fill(child: MapPlacePins(
-              controller: _items, viewportInsets: viewportInsets,
-              rightControls: rightControls, focused: showDestinationMarker ? destination : null,
+            Positioned.fill(
+                child: MapPlacePins(
+              controller: _items,
+              viewportInsets: viewportInsets,
+              rightControls: rightControls,
+              focused: showDestinationMarker ? destination : null,
               onTap: (place, edge) {
+                if (eventPin != null) setState(() => _items.selectEvent(null));
                 if (_directions.guiding || edge) {
                   _inspectMapPoint(place.point, viewportInsets, minZoom: 16);
                 } else {
@@ -1753,12 +1873,42 @@ class _MapFeedViewState extends State<MapFeedView>
             )),
           if (_styleReady)
             Positioned.fill(
+                child: MapEventPins(
+                    controller: _items,
+                    insets: viewportInsets,
+                    rightControls: rightControls,
+                    onTap: _openMapEvent)),
+          if (eventPin != null)
+            Positioned(
+                left: safeInsets.left + 10,
+                right: landscape
+                    ? screen.width - math.min(350, screen.width * .47)
+                    : safeInsets.right + 10,
+                bottom: bottomControlInset + 10,
+                child: ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: screen.height * .44),
+                    child: MapEventPanel(
+                        pin: eventPin,
+                        onClose: () {
+                          setState(() => _items.selectEvent(null));
+                          _projectItems();
+                        },
+                        onPlace: eventPin.placeId != null &&
+                                !_directions.guiding
+                            ? () =>
+                                unawaited(_openEventPlace(eventPin.placeId!))
+                            : null))),
+          if (_styleReady)
+            Positioned.fill(
                 child: MapItemPins(
                     controller: _items,
                     viewportInsets: viewportInsets,
                     rightControls: rightControls,
-                    destinationId: item == null && showDestinationMarker ? destination?.itemId : null,
-                    focusedPlaceId: showDestinationMarker ? destination?.placeId : null,
+                    destinationId: item == null && showDestinationMarker
+                        ? destination?.itemId
+                        : null,
+                    focusedPlaceId:
+                        showDestinationMarker ? destination?.placeId : null,
                     onTap: (pin, edge) {
                       if (_directions.guiding || (edge && pin.id == item?.id)) {
                         _inspectMapPoint(pin.place.point, viewportInsets,
@@ -1808,7 +1958,11 @@ class _MapFeedViewState extends State<MapFeedView>
               child: MapFeedEdgeMarkers(
                 viewportInsets: viewportInsets,
                 rightControls: rightControls,
-                destination: item == null && destination?.placeId == null && showDestinationMarker ? destination : null,
+                destination: item == null &&
+                        destination?.placeId == null &&
+                        showDestinationMarker
+                    ? destination
+                    : null,
                 destinationIcon: destinationArt,
                 destinationPoint: _destinationOnScreen,
                 onDestinationTap: destination == null
@@ -1987,12 +2141,13 @@ class _MapFeedViewState extends State<MapFeedView>
                     ? destinationArt
                     : Stack(clipBehavior: Clip.none, children: [
                         Positioned.fill(
-                          child: MapPlaceIcon(type: resolvedPlace.type,
+                          child: MapPlaceIcon(
+                              type: resolvedPlace.type,
                               bookmarkIcon: resolvedPlace.bookmarkIcon),
                         ),
                         if (resolvedPlace.isSavedByViewer)
-                          const Positioned(top: -4, left: -4,
-                              child: PlaceBookmarkBadge()),
+                          const Positioned(
+                              top: -4, left: -4, child: PlaceBookmarkBadge()),
                       ]),
                 bookmarkHeading: bookmarkHeading,
                 savePlaceLabel: editableBookmark?.place.placeId != null
@@ -2015,10 +2170,11 @@ class _MapFeedViewState extends State<MapFeedView>
                     : PlaceMetadata(resolvedPlace,
                         includeAddress: bookmarkHeading != null),
                 placeDetails: showBookmarkDetails
-                    ? PlaceBookmarkDetails(sharedDetails, api: _items.api,
-                        handle: widget.scopeHandle)
+                    ? PlaceBookmarkDetails(sharedDetails,
+                        api: _items.api, handle: widget.scopeHandle)
                     : null,
-                itemDetails: item != null && (item.description.isNotEmpty || showItemSource)
+                itemDetails: item != null &&
+                        (item.description.isNotEmpty || showItemSource)
                     ? MapItemDetails(
                         item: item,
                         hideSource: !showItemSource,

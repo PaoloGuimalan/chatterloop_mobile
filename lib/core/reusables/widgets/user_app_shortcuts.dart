@@ -1,21 +1,33 @@
 import 'package:chatterloop_app/core/design/rails.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
+import 'package:chatterloop_app/core/requests/event_api.dart';
 import 'package:chatterloop_app/core/ui/cl_alerts.dart';
 import 'package:chatterloop_app/core/utils/endpoints.dart';
+import 'package:chatterloop_app/views/calendar/event_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-class UserAppShortcuts extends StatelessWidget {
+class UserAppShortcuts extends StatefulWidget {
   final VoidCallback onSettings;
   final VoidCallback? onCommunities;
   final bool isActingAsPage;
+  final Future<bool> Function()? calendarAvailability;
   const UserAppShortcuts(
       {super.key,
       required this.onSettings,
       this.onCommunities,
-      this.isActingAsPage = false});
+      this.isActingAsPage = false,
+      this.calendarAvailability});
+
+  @override
+  State<UserAppShortcuts> createState() => _UserAppShortcutsState();
+}
+
+class _UserAppShortcutsState extends State<UserAppShortcuts> {
+  String? _entityId;
+  Future<bool>? _calendarAvailable;
 
   Future<void> _openPages() async {
     try {
@@ -32,36 +44,50 @@ class UserAppShortcuts extends StatelessWidget {
   Widget build(BuildContext context) {
     final textScaler = MediaQuery.textScalerOf(context);
     final tileHeight = 62 + textScaler.scale(CLType.caption) * 2.5;
+    final user = appStore.state.userAuth.user;
+    if (_calendarAvailable == null || _entityId != user.entityId) {
+      _entityId = user.entityId;
+      _calendarAvailable =
+          (widget.calendarAvailability ?? EventApi.available)();
+    }
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const CLSectionHeader(title: 'Apps'),
-        GridView(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          padding: EdgeInsets.zero,
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 3,
-            crossAxisSpacing: 8,
-            mainAxisSpacing: 8,
-            mainAxisExtent: tileHeight,
+        FutureBuilder<bool>(
+          future: _calendarAvailable,
+          builder: (context, calendar) => GridView(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            padding: EdgeInsets.zero,
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              crossAxisSpacing: 8,
+              mainAxisSpacing: 8,
+              mainAxisExtent: tileHeight,
+            ),
+            children: [
+              _tile(
+                  context,
+                  widget.isActingAsPage ? 'Manage realm' : 'Settings',
+                  'settings',
+                  widget.onSettings),
+              _tile(context, 'Servers', 'servers',
+                  () => context.push('/server-browser')),
+              _tile(context, 'Community', 'community',
+                  widget.onCommunities ?? () => context.push('/communities')),
+              _tile(context, 'Pages', 'pages', _openPages),
+              if (user.allowedModules.contains('module.diary.access'))
+                _tile(context, 'Diary', 'diary', () => context.push('/diary')),
+              if (user.allowedModules.contains('module.notes.access'))
+                _tile(context, 'Notes', 'notes', () => context.push('/notes')),
+              if (calendar.connectionState == ConnectionState.done &&
+                  calendar.data == true)
+                _tile(context, 'Calendar', 'calendar',
+                    () => context.push('/calendar')),
+            ],
           ),
-          children: [
-            _tile(context, isActingAsPage ? 'Manage realm' : 'Settings',
-                'settings', onSettings),
-            _tile(context, 'Servers', 'servers',
-                () => context.push('/server-browser')),
-            _tile(context, 'Community', 'community',
-                onCommunities ?? () => context.push('/communities')),
-            _tile(context, 'Pages', 'pages', _openPages),
-            if (appStore.state.userAuth.user.allowedModules
-                .contains('module.diary.access'))
-              _tile(context, 'Diary', 'diary', () => context.push('/diary')),
-            if (appStore.state.userAuth.user.allowedModules
-                .contains('module.notes.access'))
-              _tile(context, 'Notes', 'notes', () => context.push('/notes')),
-          ],
         ),
         const SizedBox(height: 8),
       ],
@@ -89,12 +115,14 @@ class UserAppShortcuts extends StatelessWidget {
                   width: 40,
                   height: 40,
                   child: Center(
-                    child: iconName == 'community'
-                        ? Icon(Icons.groups,
-                            size: 28,
-                            color: Theme.of(context).colorScheme.primary)
-                        : Image.asset('assets/images/app-icon-$iconName.png',
-                            width: 28, height: 28, excludeFromSemantics: true),
+                    child: switch (iconName) {
+                      'calendar' => const EventGlyph(bare: true),
+                      'community' => Icon(Icons.groups,
+                          size: 28,
+                          color: Theme.of(context).colorScheme.primary),
+                      _ => Image.asset('assets/images/app-icon-$iconName.png',
+                          width: 28, height: 28, excludeFromSemantics: true),
+                    },
                   ),
                 ),
                 const SizedBox(height: 6),

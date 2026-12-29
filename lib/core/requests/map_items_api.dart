@@ -4,12 +4,51 @@ import 'package:dio/dio.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 import 'api_client.dart';
+import 'event_api.dart';
 import 'map_directions_api.dart';
 import 'map_item_icon.dart';
 
 export 'map_item_icon.dart';
 
 typedef Json = Map<String, dynamic>;
+
+class MapEventPin {
+  const MapEventPin(
+      {required this.id,
+      required this.point,
+      required this.host,
+      required this.events,
+      this.placeId,
+      this.main = false,
+      this.live = false,
+      this.opacity = 1});
+
+  factory MapEventPin.fromJson(Json json) => MapEventPin(
+        id: json['id'].toString(),
+        placeId: json['place_id']?.toString(),
+        point: LatLng((json['latitude'] as num).toDouble(),
+            (json['longitude'] as num).toDouble()),
+        host:
+            EventHost.fromJson(Map<String, dynamic>.from(json['host'] as Map)),
+        events: (json['events'] as List? ?? const [])
+            .whereType<Map>()
+            .map((event) =>
+                CalendarEvent.fromJson(Map<String, dynamic>.from(event)))
+            .toList(growable: false),
+        main: json['effective_priority'] == 'main',
+        live: json['marker_badge'] == 'play',
+        opacity: (json['opacity'] as num? ?? 1).clamp(0, 1).toDouble(),
+      );
+
+  final String id;
+  final LatLng point;
+  final String? placeId;
+  final EventHost host;
+  final List<CalendarEvent> events;
+  final bool main;
+  final bool live;
+  final double opacity;
+}
 
 class MapItemSource {
   const MapItemSource(this.id, this.name, this.handle, this.avatar,
@@ -126,6 +165,7 @@ typedef MapPlaceConnectionsPage = ({
 typedef MapItemsViewport = ({
   List<MapItem> items,
   List<MapPlace> places,
+  List<MapEventPin> events,
   MapItemSource? source
 });
 
@@ -197,7 +237,7 @@ class MapItemsApi {
 
   Future<MapItemsViewport> viewport(
       LatLngBounds bounds, double zoom, String? handle, CancelToken cancel,
-      {List<LatLng>? footprint}) async {
+      {List<LatLng>? footprint, bool includeEvents = false}) async {
     final west = bounds.southwest.longitude;
     final east = bounds.northeast.longitude;
     final fullWorld = east - west >= 360 || east == west;
@@ -207,6 +247,7 @@ class MapItemsApi {
       'south': bounds.southwest.latitude,
       'north': bounds.northeast.latitude,
       'zoom': zoom,
+      if (includeEvents) 'include_events': true,
       if (handle != null) 'handle': handle,
       if (footprint != null)
         'footprint': jsonEncode([
@@ -219,6 +260,11 @@ class MapItemsApi {
       places: [
         for (final place in (json['places'] as List? ?? const []).cast<Json>())
           MapPlace.fromJson(place),
+      ],
+      events: [
+        for (final entry
+            in (json['event_pins'] as List? ?? const []).whereType<Map>())
+          MapEventPin.fromJson(Map<String, dynamic>.from(entry)),
       ],
       source: source == null ? null : MapItemSource.fromJson(source),
     );

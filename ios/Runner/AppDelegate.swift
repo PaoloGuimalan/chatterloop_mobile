@@ -10,6 +10,16 @@ import UserNotifications
   ) -> Bool {
     GeneratedPluginRegistrant.register(with: self)
     UNUserNotificationCenter.current().delegate = self
+    if let registrar = registrar(forPlugin: "ChatterloopCalendar") {
+      let channel = FlutterMethodChannel(name: "chatterloop/calendar", binaryMessenger: registrar.messenger())
+      channel.setMethodCallHandler { call, result in
+        guard call.method == "deviceTimeZone" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        result(TimeZone.autoupdatingCurrent.identifier)
+      }
+    }
     if let registrar = registrar(forPlugin: "ChatterloopMapDisplay") {
       let channel = FlutterMethodChannel(name: "chatterloop/map_display", binaryMessenger: registrar.messenger())
       channel.setMethodCallHandler { call, result in

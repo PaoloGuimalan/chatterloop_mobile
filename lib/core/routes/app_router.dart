@@ -14,6 +14,7 @@ import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/configs/mobile_map_feed.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
+import 'package:chatterloop_app/core/requests/event_api.dart';
 import 'package:chatterloop_app/core/ui/system_update_controller.dart';
 import 'package:chatterloop_app/models/call_models/incoming_call_alert_model.dart';
 import 'package:chatterloop_app/views/auth/login_view.dart';
@@ -23,6 +24,9 @@ import 'package:chatterloop_app/views/diary/diary_list_view.dart';
 import 'package:chatterloop_app/views/diary/diary_gate.dart';
 import 'package:chatterloop_app/views/notes/notes_list_view.dart';
 import 'package:chatterloop_app/views/notes/note_editor_view.dart';
+import 'package:chatterloop_app/views/calendar/calendar_view.dart';
+import 'package:chatterloop_app/views/calendar/event_details_view.dart';
+import 'package:chatterloop_app/views/calendar/event_widgets.dart';
 import 'package:chatterloop_app/views/auth/setup_view.dart';
 import 'package:chatterloop_app/views/calls/active_call_view.dart';
 import 'package:chatterloop_app/views/calls/incoming_call_view.dart';
@@ -415,7 +419,13 @@ GoRouter buildAppRouter(
                           appStore.state.userAuth.user.canAccessMobileMap
                       ? null
                       : '/newsfeed',
-                  pageBuilder: (c, s) => _clPage(s, const MapFeedView()),
+                  pageBuilder: (c, s) => _clPage(
+                    s,
+                    MapFeedView(
+                      eventId: s.uri.queryParameters['event'],
+                      eventOccurrence: s.uri.queryParameters['occurrence'],
+                    ),
+                  ),
                 ),
               ]),
               // No profile branch. Your own profile is not a tab: it pushes
@@ -653,6 +663,55 @@ GoRouter buildAppRouter(
                 s, RealmInviteScreen(token: s.pathParameters['token']!)),
           ),
           GoRoute(
+            path: '/calendar',
+            pageBuilder: (c, s) => _clPage(
+              s,
+              _EventApiScreen(
+                title: 'Calendar',
+                fallback: '/user',
+                buildScreen: (context, api, back) => CalendarScreen(
+                  api: api,
+                  identity: activeEventHost(appStore.state.userAuth.user),
+                  onBack: back,
+                  onOpen: (event) async => context.push<void>(event.location),
+                ),
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/events/:eventId',
+            pageBuilder: (c, s) {
+              final id = s.pathParameters['eventId']!;
+              final occurrence = s.uri.queryParameters['occurrence'];
+              final canUseMap = supportsMobileMapFeed &&
+                  appStore.state.userAuth.user.canAccessMobileMap;
+              return _clPage(
+                s,
+                _EventApiScreen(
+                  key: ValueKey((id, occurrence)),
+                  title: 'Event details',
+                  fallback: '/calendar',
+                  buildScreen: (context, api, back) => EventDetailsScreen(
+                    api: api,
+                    eventId: id,
+                    occurrenceKey: occurrence,
+                    onBack: back,
+                    onMap: canUseMap
+                        ? (event) => context.push<void>(Uri(
+                              path: '/map',
+                              queryParameters: {
+                                'event': event.id,
+                                if (event.occurrenceKey case final slot?)
+                                  'occurrence': slot,
+                              },
+                            ).toString())
+                        : null,
+                  ),
+                ),
+              );
+            },
+          ),
+          GoRoute(
               path: '/notes',
               redirect: _notesGuard,
               pageBuilder: (c, s) => _clPage(s, const NotesListScreen())),
@@ -798,6 +857,63 @@ GoRouter buildAppRouter(
   _appRouter = router;
   MessagesGate.observe(router);
   return router;
+}
+
+class _EventApiScreen extends StatefulWidget {
+  const _EventApiScreen({
+    super.key,
+    required this.title,
+    required this.fallback,
+    required this.buildScreen,
+  });
+
+  final String title;
+  final String fallback;
+  final Widget Function(
+    BuildContext context,
+    EventApi api,
+    VoidCallback onBack,
+  ) buildScreen;
+
+  @override
+  State<_EventApiScreen> createState() => _EventApiScreenState();
+}
+
+class _EventApiScreenState extends State<_EventApiScreen> {
+  late Future<EventApi> _api = EventApi.open();
+
+  void _back() {
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go(widget.fallback);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<EventApi>(
+        future: _api,
+        builder: (context, snapshot) {
+          if (snapshot.data case final api?) {
+            return widget.buildScreen(context, api, _back);
+          }
+          return CLScreen(
+            backgroundColor: cl(context).bg,
+            appBar: eventAppBar(context, widget.title, onBack: _back),
+            body: snapshot.hasError
+                ? ListView(
+                    padding: eventGutter,
+                    children: [
+                      EventStateMessage(
+                        "Couldn't open ${widget.title.toLowerCase()}.",
+                        retry: () => setState(() => _api = EventApi.open()),
+                      ),
+                    ],
+                  )
+                : const Center(child: CircularProgressIndicator()),
+          );
+        },
+      );
 }
 
 /// The module that carries the diary. Absent while acting as a page/realm -

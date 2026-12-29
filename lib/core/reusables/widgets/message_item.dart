@@ -50,8 +50,7 @@ class MessageItemView extends StatelessWidget {
 
   String? _typingLineFor(List<IsTypingMetaData> typers) => typers.isEmpty
       ? null
-      : typingLabel(typers,
-          isGroupLike: message.conversationType != "single");
+      : typingLabel(typers, isGroupLike: message.conversationType != "single");
 
   /// [typingLine] is who is typing here, already worded (see
   /// utils/typing_label) - null when nobody is.
@@ -67,6 +66,7 @@ class MessageItemView extends StatelessWidget {
       final kind = message.postType == "scene" ? "Scene" : "post";
       return "${prefix}Sent a $kind";
     }
+    if (message.messageType == 'event') return '${prefix}Shared an event';
     if (message.messageType == "text" || message.messageType == "notif") {
       // Stripped, not raw: this is one clipped line, so "**ship it**" should
       // read as "ship it" rather than showing its asterisks.
@@ -291,8 +291,8 @@ class MessageItemView extends StatelessWidget {
             // equality still holds and distinct keeps this row still until
             // what it SAYS changes.
             typingLine: _typingLineFor(store.state.isTypingList
-                .where((typing) =>
-                    typing.conversationID == message.conversationID)
+                .where(
+                    (typing) => typing.conversationID == message.conversationID)
                 .toList()),
             // Only single conversations map to one actual person - a group's
             // avatar has no single "online" state to show, matches webapp's

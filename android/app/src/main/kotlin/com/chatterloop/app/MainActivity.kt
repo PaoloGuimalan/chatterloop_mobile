@@ -63,6 +63,13 @@ class MainActivity : FlutterActivity() {
         // only be requested from an Activity.
         mediaSaver.register(this, flutterEngine.dartExecutor.binaryMessenger)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "chatterloop/calendar").setMethodCallHandler { call, result ->
+            if (call.method == "deviceTimeZone") {
+                result.success(java.util.TimeZone.getDefault().id)
+            } else {
+                result.notImplemented()
+            }
+        }
         LocationForegroundService.register(applicationContext, messenger)
         MethodChannel(messenger, "chatterloop/map_display").setMethodCallHandler { call, result ->
             if (call.method != "keepScreenOn") {

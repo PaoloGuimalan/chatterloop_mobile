@@ -32,6 +32,7 @@ class MessageContent {
   /// IS the message. Its content is the post id.
   ReplyTarget? postcard;
   final String? postType;
+  final String? eventId;
 
   ReplyTarget? get sentPost {
     if (postcard != null) return postcard;
@@ -73,6 +74,7 @@ class MessageContent {
       {this.replyedtarget,
       this.postcard,
       this.postType,
+      this.eventId,
       this.attachment});
 
   /// Every field is defensive - a real persisted message threw here (Null
@@ -82,6 +84,9 @@ class MessageContent {
   /// defaults beats losing the whole conversation to one malformed message.
   factory MessageContent.fromJson(Map<String, dynamic> json) {
     final postType = json["postType"]?.toString();
+    final event = json['messageType'] == 'event' && json['content'] is Map
+        ? Map<String, dynamic>.from(json['content'] as Map)
+        : null;
     return MessageContent(
         (json["messageID"] ?? "").toString(),
         (json["conversationID"] ?? "").toString(),
@@ -97,7 +102,10 @@ class MessageContent {
                 .map((seener) => seener.toString())
                 .toList()
             : [],
-        (json["content"] ?? "").toString(),
+        (event == null
+                ? json['content'] ?? ''
+                : event['text'] ?? 'An event was created.')
+            .toString(),
         ActionDate.fromJson(json["messageDate"]),
         json["isReply"] == true,
         replyingToMessageId(json["replyingTo"]),
@@ -132,6 +140,7 @@ class MessageContent {
         replyedtarget: ReplyTarget.tryParse(json["replyedtarget"]),
         postcard: ReplyTarget.tryParse(json["postcard"], postType: postType),
         postType: postType,
+        eventId: event?['event_id']?.toString(),
         attachment: MessageAttachment.tryParse(json["attachment"]));
   }
 }

@@ -11,6 +11,18 @@ import 'package:chatterloop_app/core/notifications/push_payload.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('an event reminder opens the scheduled occurrence', () {
+    const route = '/events/EVT_abc123?occurrence=2026-12-20';
+    final payload = PushPayload.fromData(<String, dynamic>{
+      'type': 'event_reminder',
+      'title': 'Sunday coffee ride',
+      'body': 'Starts in 1 hour',
+      'route': route,
+    });
+    expect(payload.isMessage, isFalse);
+    expect(payload.safeRoute, route);
+  });
+
   group('mention push', () {
     // Exactly what routes/users/index.js now sends for an @mentioned receiver.
     Map<String, dynamic> mentionData() => <String, dynamic>{

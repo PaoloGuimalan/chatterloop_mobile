@@ -1,4 +1,5 @@
 import 'package:chatterloop_app/core/reusables/widgets/message_reactions_dialog.dart';
+import 'package:chatterloop_app/core/reusables/widgets/event_announcement_card.dart';
 import 'package:chatterloop_app/core/reusables/widgets/reactions_sheet.dart';
 import 'package:chatterloop_app/models/user_models/user_contacts_model.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
@@ -672,6 +673,29 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
     final showReactions = !isReply &&
         !isHoverPreview &&
         (_messageContent.reactions?.isNotEmpty ?? false);
+
+    if (messageType == 'event') {
+      final id = _messageContent.eventId;
+      return Align(
+        alignment: isCurrentUser ? Alignment.centerRight : Alignment.centerLeft,
+        child: isReply || isHoverPreview
+            ? const EventAnnouncementStatus('Shared an event')
+            : id == null || id.isEmpty
+                ? const EventAnnouncementStatus('Event unavailable')
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: isCurrentUser
+                        ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                    children: [
+                      EventMessageAnnouncement(
+                        key: ValueKey(id), messageId: messageID, eventId: id,
+                      ),
+                      if (showReactions)
+                        buildReactionPill(_messageContent.reactions!, p),
+                    ],
+                  ),
+      );
+    }
 
     if (messageType == "text") {
       return Row(

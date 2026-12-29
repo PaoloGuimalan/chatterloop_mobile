@@ -182,6 +182,7 @@ class PushPayload {
     '/server/',
     // Realm invites: the invite, with its Accept / Decline.
     '/invite/',
+    '/events/',
   ];
 
   /// [route] if it's one we recognise, otherwise null.

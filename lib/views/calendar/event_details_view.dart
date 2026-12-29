@@ -1,0 +1,475 @@
+import 'package:chatterloop_app/core/design/tokens.dart';
+import 'package:chatterloop_app/core/design/widgets.dart';
+import 'package:chatterloop_app/core/requests/event_api.dart';
+import 'package:chatterloop_app/core/utils/endpoints.dart';
+import 'package:chatterloop_app/views/calendar/event_form_view.dart';
+import 'package:chatterloop_app/views/calendar/event_invites_view.dart';
+import 'package:chatterloop_app/views/calendar/event_widgets.dart';
+import 'package:flutter/material.dart';
+
+enum _ChangeScope { occurrence, series }
+
+class EventDetailsScreen extends StatefulWidget {
+  const EventDetailsScreen({
+    super.key,
+    required this.api,
+    required this.eventId,
+    this.occurrenceKey,
+    this.viewerTimeZone,
+    this.onBack,
+    this.onMap,
+  });
+
+  final EventApi api;
+  final String eventId;
+  final String? occurrenceKey;
+  final String? viewerTimeZone;
+  final VoidCallback? onBack;
+  final ValueChanged<CalendarEvent>? onMap;
+
+  @override
+  State<EventDetailsScreen> createState() => _EventDetailsScreenState();
+}
+
+class _EventDetailsScreenState extends State<EventDetailsScreen> {
+  late Future<CalendarEvent> _event = _load();
+  bool _working = false;
+  String? _problem;
+  String? _notice;
+
+  Future<CalendarEvent> _load() =>
+      widget.api.detail(widget.eventId, occurrenceKey: widget.occurrenceKey);
+
+  void _refresh() => setState(() => _event = _load());
+
+  Future<void> _run(Future<void> Function() action) async {
+    if (_working) return;
+    setState(() {
+      _working = true;
+      _problem = null;
+      _notice = null;
+    });
+    try {
+      await action();
+      if (mounted) _refresh();
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _problem = eventError(error, "Couldn't update this event.");
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Future<_ChangeScope?> _scope(CalendarEvent event, {required bool cancel}) {
+    final date = event.startsAt;
+    if (!event.isRecurring || event.occurrenceKey == null) {
+      return Future.value(_ChangeScope.series);
+    }
+    return showEventSheet<_ChangeScope>(
+      context,
+      cancel ? 'Cancel recurring event' : 'Edit recurring event',
+      Builder(
+          builder: (sheet) => EventSheetList(children: [
+                EventRow(
+                  title: 'This occurrence',
+                  subtitle:
+                      date == null ? null : '${eventDate(date.toLocal())} only',
+                  onTap: () => Navigator.pop(sheet, _ChangeScope.occurrence),
+                ),
+                EventRow(
+                  title: 'Entire series',
+                  subtitle: cancel
+                      ? 'Cancel all upcoming occurrences'
+                      : 'Apply changes to the recurring series',
+                  leading: const EventGlyph(icon: Icons.repeat),
+                  onTap: () => Navigator.pop(sheet, _ChangeScope.series),
+                ),
+              ])),
+    );
+  }
+
+  Future<void> _edit(CalendarEvent event) async {
+    final scope = await _scope(event, cancel: false);
+    if (scope == null || !mounted) return;
+    await _run(() async {
+      final occurrence = scope == _ChangeScope.occurrence;
+      final series = await widget.api.seriesForEdit(event.id);
+      if (!mounted) return;
+      await Navigator.of(context).push<CalendarEvent>(MaterialPageRoute(
+        builder: (_) => EventFormScreen(
+          api: widget.api,
+          identity: event.host,
+          event: occurrence ? event : series,
+          occurrenceKey: occurrence ? event.occurrenceKey : null,
+          seriesTimeZone: series.timeZone,
+          deviceTimeZone: widget.viewerTimeZone,
+        ),
+      ));
+    });
+  }
+
+  Future<void> _cancel(CalendarEvent event) async {
+    final scope = await _scope(event, cancel: true);
+    if (scope == null || !mounted) return;
+    final occurrence = scope == _ChangeScope.occurrence;
+    final confirmed = await showEventSheet<bool>(
+      context,
+      occurrence ? 'Cancel this occurrence?' : 'Cancel event?',
+      Builder(
+          builder: (sheet) => EventSheetList(children: [
+                Text(
+                    occurrence
+                        ? 'The other dates in the series will still go ahead.'
+                        : event.isRecurring
+                            ? 'All upcoming occurrences will be canceled.'
+                            : '${event.title} will be marked canceled.',
+                    style:
+                        eventText(sheet, CLType.body, weight: FontWeight.w400)),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      CLBtn(
+                          label: 'Keep event',
+                          variant: CLBtnVariant.ghost,
+                          onPressed: () => Navigator.pop(sheet, false)),
+                      CLBtn(
+                          label: 'Cancel event',
+                          variant: CLBtnVariant.danger,
+                          onPressed: () => Navigator.pop(sheet, true)),
+                    ],
+                  ),
+                ),
+              ])),
+    );
+    if (confirmed != true || !mounted) return;
+    await _run(() => widget.api.cancel(event.id,
+        occurrenceKey: occurrence ? event.occurrenceKey : null));
+  }
+
+  Future<void> _invite(CalendarEvent event) async {
+    final sent = await showInvitePeople(context, widget.api, event);
+    if (mounted && sent == true) setState(() => _notice = 'Invitation sent.');
+  }
+
+  void _admin(CalendarEvent event, {bool requests = false}) {
+    Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => EventInviteAdminScreen(
+          api: widget.api, event: event, requests: requests),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) => CLScreen(
+        backgroundColor: cl(context).bg,
+        appBar: eventAppBar(context, 'Event details', onBack: widget.onBack),
+        body: FutureBuilder<CalendarEvent>(
+          future: _event,
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return ListView(
+                padding: eventGutter,
+                children: [
+                  EventStateMessage(
+                      eventError(snapshot.error!, "Couldn't load this event."),
+                      retry: _refresh),
+                ],
+              );
+            }
+            final event = snapshot.data;
+            if (event == null) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final refreshing = snapshot.connectionState != ConnectionState.done;
+            return RefreshIndicator(
+              onRefresh: () async {
+                _refresh();
+                try {
+                  await _event;
+                } catch (_) {
+                  // The page renders the server failure.
+                }
+              },
+              child: ListView(
+                padding: eventGutter,
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: [
+                  if (refreshing || _working)
+                    const LinearProgressIndicator(minHeight: 2),
+                  _overview(event, blocked: refreshing || _working),
+                  if (_problem != null || _notice != null) ...[
+                    const SizedBox(height: 10),
+                    EventNotice(_problem ?? _notice!,
+                        icon: _problem == null
+                            ? Icons.check
+                            : Icons.error_outline),
+                  ],
+                  if (event.canManage && event.access != 'only_me') ...[
+                    const SizedBox(height: 10),
+                    _management(event),
+                  ] else if (!event.isOver && event.access != 'only_me') ...[
+                    const SizedBox(height: 10),
+                    _access(event),
+                  ],
+                  if ((event.joined || event.canManage) && !event.isOver) ...[
+                    const SizedBox(height: 10),
+                    const EventSection(children: [
+                      EventInfo(Icons.notifications_outlined, 'Push reminder',
+                          subtitle: '1 hour before the event'),
+                    ]),
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
+      );
+
+  Widget _overview(CalendarEvent event, {required bool blocked}) {
+    final date = event.startsAt;
+    final zone = widget.viewerTimeZone;
+    final local = date == null
+        ? null
+        : zone == null
+            ? date.toLocal()
+            : eventWallTime(date, zone);
+    final original = date == null || event.timeZone.isEmpty
+        ? null
+        : eventWallTime(date, event.timeZone);
+    final venue = event.venue;
+    final description = event.description;
+    final times = eventRange(event, zone: zone, includeDate: true);
+    final sourceTime = original != null &&
+        local != null &&
+        (original.timeZoneOffset != local.timeZoneOffset ||
+            eventDay(original) != eventDay(local));
+    return EventSection(children: [
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 10,
+        children: [
+          const EventGlyph(),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 7,
+              children: [
+                Text(event.title,
+                    style: eventText(context, 20, weight: FontWeight.w700)),
+                Wrap(
+                  spacing: 5,
+                  runSpacing: 5,
+                  children: [
+                    _status(event),
+                    if (event.isRecurring)
+                      CLBadge(
+                          label: eventRepeat(
+                              event.repeatFrequency, event.repeatWeekdays),
+                          tone: CLBadgeTone.grey),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      EventRow(
+        title: event.host.name,
+        subtitle: 'Hosted by · ${event.host.typeLabel}',
+        leading: EventAvatar(event.host),
+      ),
+      Divider(height: 1, color: cl(context).border),
+      if (times.isNotEmpty)
+        EventInfo(Icons.schedule, times,
+            subtitle: sourceTime
+                ? '${eventRange(event, zone: event.timeZone)} ${eventZoneLabel(event.timeZone)} time'
+                : null),
+      if (event.isRestricted)
+        const EventNotice(
+            'The venue and meeting link are available after you join.',
+            icon: Icons.lock_outline)
+      else ...[
+        if (venue != null)
+          EventInfo(Icons.location_on_outlined,
+              venue.label.isEmpty ? 'Venue' : venue.label,
+              subtitle: [venue.address, venue.instructions]
+                  .where((text) => text.isNotEmpty)
+                  .join('\n')),
+        if (event.meetingFormat == 'online' || event.meetingFormat == 'hybrid')
+          EventInfo(Icons.videocam_outlined,
+              event.meetingFormat == 'online' ? 'Online' : 'Hybrid',
+              subtitle: event.conference?.name ??
+                  (event.externalMeetingUrl == null
+                      ? null
+                      : 'External meeting link')),
+      ],
+      if (description?.trim().isNotEmpty == true) ...[
+        Divider(height: 1, color: cl(context).border),
+        Text('Description', style: eventText(context, CLType.sectionTitle)),
+        Text(description!,
+            style: eventText(context, CLType.body, weight: FontWeight.w400)),
+      ],
+      if (event.isOver)
+        EventNotice(
+            event.status == 'canceled'
+                ? 'The organizer canceled this event.'
+                : 'This event has ended.',
+            icon: Icons.event_busy_outlined)
+      else if (_actions(event, blocked).isNotEmpty) ...[
+        Divider(height: 1, color: cl(context).border),
+        Wrap(spacing: 7, runSpacing: 6, children: _actions(event, blocked)),
+      ],
+    ]);
+  }
+
+  CLBadge _status(CalendarEvent event) {
+    final (label, tone) = switch (event.status) {
+      'canceled' => ('Canceled', CLBadgeTone.gold),
+      'ended' => ('Ended', CLBadgeTone.grey),
+      'live' => ('In progress', CLBadgeTone.green),
+      _ when event.isRescheduled => ('Rescheduled', CLBadgeTone.gold),
+      _ when event.canManage && event.access != 'only_me' => (
+          'Hosting',
+          CLBadgeTone.pink
+        ),
+      _ when event.access == 'only_me' => ('Only me', CLBadgeTone.grey),
+      _ => switch (event.attendance) {
+          'joined' => ('Joined', CLBadgeTone.green),
+          'invited' => ('Invitation', CLBadgeTone.gold),
+          'request_pending' => ('Request pending', CLBadgeTone.gold),
+          'invitation_declined' => ('Invitation declined', CLBadgeTone.grey),
+          _ => (eventAccessLabel(event.access), CLBadgeTone.grey),
+        },
+    };
+    return CLBadge(label: label, tone: tone);
+  }
+
+  List<Widget> _actions(CalendarEvent event, bool blocked) {
+    Widget action(
+      String label,
+      VoidCallback tap, {
+      IconData? icon,
+      CLBtnVariant variant = CLBtnVariant.primary,
+    }) =>
+        CLBtn(
+            label: label,
+            iconL: icon,
+            variant: variant,
+            size: CLBtnSize.sm,
+            onPressed: blocked ? null : tap);
+    void participate(String value) =>
+        _run(() => widget.api.participate(event.id, value));
+    final invite = event.inviteId;
+    return [
+      if (event.canManage) ...[
+        action('Edit event', () => _edit(event), icon: Icons.edit_outlined),
+        action('Cancel event', () => _cancel(event),
+            variant: CLBtnVariant.outline),
+      ] else if (event.attendance == 'invited' && invite != null) ...[
+        action('Accept invitation',
+            () => _run(() => widget.api.decide(event.id, invite, 'accepted')),
+            icon: Icons.check),
+        action('Decline',
+            () => _run(() => widget.api.decide(event.id, invite, 'declined')),
+            variant: CLBtnVariant.outline),
+      ] else if (event.attendance == 'request_pending')
+        action('Withdraw request', () => participate('leave'),
+            variant: CLBtnVariant.outline)
+      else if (event.joined)
+        action('Leave event', () => participate('leave'),
+            variant: CLBtnVariant.outline)
+      else if (event.canJoin)
+        action('Join event', () => participate('join'), icon: Icons.add)
+      else if (event.canRequest)
+        action('Request to join', () => participate('request'),
+            icon: Icons.add),
+    ];
+  }
+
+  Widget _management(CalendarEvent event) => EventSection(
+        title: 'Manage event',
+        children: [
+          EventRow(
+            title: 'Join requests',
+            subtitle: 'Review and approve requests',
+            leading: const EventGlyph(icon: Icons.people_outline),
+            onTap: () => _admin(event, requests: true),
+          ),
+          EventRow(
+            title: 'Invited people',
+            leading: const EventGlyph(icon: Icons.mail_outline),
+            onTap: () => _admin(event),
+          ),
+          if (!event.isOver) ...[
+            EventRow(
+              title: 'Invite people',
+              subtitle: 'Send an event invitation',
+              leading: const EventGlyph(icon: Icons.person_add_alt),
+              onTap: () => _invite(event),
+            ),
+            ..._links(event),
+          ],
+        ],
+      );
+
+  Widget _access(CalendarEvent event) {
+    final links = _links(event);
+    return EventSection(
+      title: 'Event access',
+      children: [
+        if (event.isRestricted)
+          const EventNotice('Invitation or approval is required to join.',
+              icon: Icons.lock_outline)
+        else ...[
+          ...links,
+          if (links.isEmpty)
+            EventNotice(
+                event.joined
+                    ? 'You’ve joined this event.'
+                    : event.meetingFormat == 'online'
+                        ? 'The meeting link is available to attendees.'
+                        : 'Eligible people can join this event.',
+                icon: Icons.people_outline),
+        ],
+      ],
+    );
+  }
+
+  List<Widget> _links(CalendarEvent event) {
+    if (event.isRestricted || event.isOver) return const [];
+    final room = event.conference;
+    final external = Uri.tryParse(event.externalMeetingUrl ?? '');
+    final venue = event.venue;
+    return [
+      if (room != null && room.slug.isNotEmpty)
+        EventRow(
+          title: 'Open conference',
+          subtitle: 'Chatterloop lobby',
+          leading: const EventGlyph(icon: Icons.videocam_outlined),
+          onTap: () => openEventUrl(Uri.parse(Endpoints.origin)
+              .replace(pathSegments: ['conference', room.slug])),
+        ),
+      if (external != null && external.hasAuthority)
+        EventRow(
+          title: 'Open meeting link',
+          subtitle: external.host,
+          leading: const EventGlyph(icon: Icons.link),
+          onTap: () => openEventUrl(external),
+        ),
+      if (widget.onMap != null &&
+          venue?.latitude != null &&
+          venue?.longitude != null)
+        EventRow(
+          title: 'View on map',
+          subtitle: venue!.label,
+          leading: const EventGlyph(icon: Icons.map_outlined),
+          onTap: () => widget.onMap!(event),
+        ),
+    ];
+  }
+}

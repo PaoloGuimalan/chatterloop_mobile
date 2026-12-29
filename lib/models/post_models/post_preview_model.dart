@@ -6,6 +6,7 @@
 // different shape from the Django serializer's (post_id/references/entity).
 // Both exist because both endpoints exist.
 
+import 'package:chatterloop_app/core/requests/event_api.dart';
 import 'package:chatterloop_app/models/messages_models/link_preview_model.dart';
 import 'package:chatterloop_app/models/user_models/community_model.dart';
 
@@ -258,6 +259,7 @@ class PostPreview {
   /// writes the avatar/cover AND files a post, which is how a changed picture
   /// shows up in the feed at all.
   final String contentType;
+  final CalendarEvent? event;
   final int sharesCount;
   final int savesCount;
   final Duration? sceneDuration;
@@ -314,6 +316,7 @@ class PostPreview {
     this.isArchived = false,
     this.privacyStatus = 'public',
     this.contentType = 'text',
+    this.event,
     this.sharesCount = 0,
     this.savesCount = 0,
     this.sceneDuration,
@@ -387,6 +390,7 @@ class PostPreview {
         isArchived: isArchived ?? this.isArchived,
         privacyStatus: privacyStatus ?? this.privacyStatus,
         contentType: contentType ?? this.contentType,
+        event: event,
         savesCount: savesCount ?? this.savesCount,
         sharesCount: sharesCount ?? this.sharesCount,
         sceneDuration: sceneDuration,
@@ -455,6 +459,7 @@ class PostPreview {
             patch['is_archived'] is bool ? patch['is_archived'] : isArchived,
         privacyStatus: patch['privacy_status']?.toString() ?? privacyStatus,
         contentType: patch['content_type']?.toString() ?? contentType,
+        event: event,
         savesCount: savesCount,
         sharesCount: sharesCount,
         sceneDuration: sceneDuration,
@@ -522,6 +527,9 @@ class PostPreview {
       // server-side, so an absent value means public rather than unknown.
       privacyStatus: (json["privacy_status"] ?? 'public').toString(),
       contentType: (json["content_type"] ?? 'text').toString(),
+      event: json['event'] is Map
+          ? CalendarEvent.fromJson(Map<String, dynamic>.from(json['event']))
+          : null,
       sharesCount: score['shares_count'] is num
           ? (score['shares_count'] as num).toInt()
           : 0,
