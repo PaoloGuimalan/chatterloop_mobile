@@ -43,7 +43,7 @@ class MapEventPins extends StatelessWidget {
     final active = controller.selectedEvent?.id == pin.id ||
         controller.routeEvent?.id == pin.id;
     final accent = eventRose(context);
-    final edge = (pin.main || active)
+    final edge = marker.atEdge
         ? mapFeedEdgeMarkerBounds(viewport, marker.point, rightControls)
         : null;
     final bounds = edge ??

@@ -1,4 +1,6 @@
 import 'package:chatterloop_app/core/requests/api_client.dart';
+import 'package:chatterloop_app/core/requests/map_directions_api.dart';
+import 'package:chatterloop_app/core/requests/map_item_icon.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/models/user_models/realm_model.dart';
 import 'package:dio/dio.dart';
@@ -169,6 +171,9 @@ class EventVenue {
     this.placeId,
     this.placeToken,
     this.mapItemId,
+    this.type = MapPlaceType.unknown,
+    this.isVerified = false,
+    this.personalBookmarkIcon,
   });
 
   factory EventVenue.fromJson(EventJson json) => EventVenue(
@@ -177,6 +182,12 @@ class EventVenue {
         instructions: json['instructions'] as String? ?? '',
         placeId: json['place_id']?.toString(),
         placeToken: json['place_token'] as String?,
+        type: MapPlaceType.fromJson(json['type']),
+        isVerified: json['is_verified'] == true,
+        personalBookmarkIcon: switch (json['personal_bookmark_icon']) {
+          final EventJson icon => MapItemIcon.fromJson(icon),
+          _ => null,
+        },
         latitude: _coordinate(json['latitude'], 90),
         longitude: _coordinate(json['longitude'], 180),
       );
@@ -189,6 +200,9 @@ class EventVenue {
   final String? placeId;
   final String? placeToken;
   final String? mapItemId;
+  final MapPlaceType type;
+  final bool isVerified;
+  final MapItemIcon? personalBookmarkIcon;
 
   EventJson toPayload(String directions) => {
         if (mapItemId != null)

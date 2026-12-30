@@ -12,7 +12,14 @@ import 'map_feed_camera.dart';
 
 typedef ProjectedMapItem = ({MapItem item, Offset point});
 typedef ProjectedMapPlace = ({MapPlace place, Offset point, bool atEdge});
-typedef ProjectedMapEvent = ({MapEventPin pin, Offset point});
+typedef ProjectedMapEvent = ({MapEventPin pin, Offset point, bool atEdge});
+
+String _venuePoint(LatLng point) =>
+    '${point.latitude.toStringAsFixed(6)},${point.longitude.toStringAsFixed(6)}';
+
+bool _sameVenue(MapEventPin event, MapPlace place) =>
+    (event.placeId != null && event.placeId == place.placeId) ||
+    _venuePoint(event.point) == _venuePoint(place.point);
 
 class MapFeedItemsController {
   MapFeedItemsController(this.api, this.handle, {this.activeOwnerId});
@@ -48,6 +55,9 @@ class MapFeedItemsController {
     _routeEvent = pin;
     _markerRevision++;
   }
+
+  bool hasEventAt(MapPlace place) =>
+      _events.any((pin) => _sameVenue(pin, place));
 
   MapItem? _selected;
   MapPlace? _focusedDetails;
@@ -299,11 +309,11 @@ class MapFeedItemsController {
 
   void project(
       MapLibreMapController map, Size size, double scale, EdgeInsets insets,
-      {MapPlace? focusedPlace}) {
+      {MapPlace? focusedPlace, bool preferVenueMarker = false}) {
     if (_disposed) return;
     if (_projecting) {
-      _nextProjection =
-          () => project(map, size, scale, insets, focusedPlace: focusedPlace);
+      _nextProjection = () => project(map, size, scale, insets,
+          focusedPlace: focusedPlace, preferVenueMarker: preferVenueMarker);
       return;
     }
     final items = {
@@ -333,9 +343,6 @@ class MapFeedItemsController {
             place.withOwnBookmark(item.useCustomPlaceIcon ? item.icon : null);
       }
     }
-    final visible = items
-        .where((item) => !places.containsKey(item.place.placeId))
-        .toList(growable: false);
     final edgePlaces = {
       if (focusedId != null) focusedId,
       for (final item in items)
@@ -346,14 +353,29 @@ class MapFeedItemsController {
     if (_linkedEvent case final pin?) events.putIfAbsent(pin.id, () => pin);
     if (routeEvent case final pin?) {
       events.putIfAbsent(pin.id, () => pin);
-      places.remove(pin.placeId);
     }
-    if (focusedId != null) {
-      events.removeWhere((_, pin) =>
-          pin.placeId == focusedId &&
-          pin.id != _focusedEvent &&
-          pin.id != routeEvent?.id);
+    final eventVenues =
+        events.values.map((pin) => pin.placeId).nonNulls.toSet();
+    final eventPoints =
+        events.values.map((pin) => _venuePoint(pin.point)).toSet();
+    final explicitVenue = preferVenueMarker ? focusedPlace : null;
+    if (explicitVenue != null) {
+      events.removeWhere((id, pin) =>
+          id != _focusedEvent &&
+          id != routeEvent?.id &&
+          _sameVenue(pin, explicitVenue));
     }
+    bool coveredByEvent(MapPlace place) =>
+        eventVenues.contains(place.placeId) ||
+        eventPoints.contains(_venuePoint(place.point));
+    final visible = items
+        .where((item) =>
+            !places.containsKey(item.place.placeId) &&
+            (!coveredByEvent(item.place) ||
+                (explicitVenue != null && item.id == selected?.id)))
+        .toList(growable: false);
+    places.removeWhere((id, place) =>
+        coveredByEvent(place) && !(explicitVenue != null && id == focusedId));
     if (visible.isEmpty && places.isEmpty && events.isEmpty) {
       if (projected.value.isNotEmpty) projected.value = [];
       if (projectedPlaces.value.isNotEmpty) projectedPlaces.value = [];
@@ -366,7 +388,7 @@ class MapFeedItemsController {
         places.values.toList(growable: false),
         events.values.toList(growable: false),
         edgePlaces,
-        focusedId,
+        focusedPlace,
         size,
         scale,
         insets));
@@ -378,7 +400,7 @@ class MapFeedItemsController {
       List<MapPlace> places,
       List<MapEventPin> events,
       Set<String> edgePlaces,
-      String? focusedKey,
+      MapPlace? focusedPlace,
       Size size,
       double scale,
       EdgeInsets insets) async {
@@ -407,7 +429,8 @@ class MapFeedItemsController {
             point.isFinite &&
             ((Offset.zero & size).contains(point) ||
                 item.id == selected?.id ||
-                (focusedKey != null && item.place.placeId == focusedKey) ||
+                (focusedPlace?.placeId != null &&
+                    item.place.placeId == focusedPlace?.placeId) ||
                 item.alwaysShowsAtEdge)) {
           visible.add((item: item, point: point));
         }
@@ -437,13 +460,14 @@ class MapFeedItemsController {
         final point = camera == null
             ? raw
             : mapFeedAnchorOffset(raw, pin.point, camera, size, insets);
+        final atEdge = pin.main ||
+            pin.id == _focusedEvent ||
+            pin.id == routeEvent?.id ||
+            (focusedPlace != null && _sameVenue(pin, focusedPlace));
         if (point != null &&
             point.isFinite &&
-            ((Offset.zero & size).contains(point) ||
-                pin.main ||
-                pin.id == _focusedEvent ||
-                pin.id == routeEvent?.id)) {
-          visibleEvents.add((pin: pin, point: point));
+            ((Offset.zero & size).contains(point) || atEdge)) {
+          visibleEvents.add((pin: pin, point: point, atEdge: atEdge));
         }
       }
       projectedEvents.value = visibleEvents;

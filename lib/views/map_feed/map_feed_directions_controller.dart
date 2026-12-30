@@ -34,6 +34,7 @@ class MapFeedDirectionsController extends ChangeNotifier {
   final _avoid = <MapAvoid>{};
   Set<MapAvoid> get avoid => Set.unmodifiable(_avoid);
   MapPlace? destination;
+  bool preferVenueMarker = false;
   bool directionsRequested = false;
   bool resumeAvailable = false;
   bool expanded = false;
@@ -173,7 +174,7 @@ class MapFeedDirectionsController extends ChangeNotifier {
     _searchRequest = null;
   }
 
-  void selectPlace(MapPlace place) {
+  void selectPlace(MapPlace place, {bool preferVenueMarker = false}) {
     if (guiding || resumeAvailable) _persistTrip(clear: true);
     _cancelSearch();
     searching = false;
@@ -182,6 +183,7 @@ class MapFeedDirectionsController extends ChangeNotifier {
     arrived = false;
     expanded = !_driving;
     destination = place;
+    this.preferVenueMarker = preferVenueMarker;
     _destinationReleased = false;
     resumeAvailable = false;
     directionsRequested = false;
@@ -390,7 +392,9 @@ class MapFeedDirectionsController extends ChangeNotifier {
           request.isCancelled ||
           !guiding ||
           !identical(destination, place) ||
-          saved.placeId == null) return;
+          saved.placeId == null) {
+        return;
+      }
       destination = MapPlace(place.name, place.address, place.point,
           placeId: saved.placeId,
           type: saved.type,
@@ -438,6 +442,7 @@ class MapFeedDirectionsController extends ChangeNotifier {
     _cancelRoute();
     if (guiding || resumeAvailable) _persistTrip(clear: true);
     destination = null;
+    preferVenueMarker = false;
     directionsRequested = false;
     resumeAvailable = false;
     guiding = false;
@@ -569,6 +574,7 @@ class MapFeedDirectionsController extends ChangeNotifier {
       routes = const [];
       selected = 0;
       destination = null;
+      preferVenueMarker = false;
       directionsRequested = false;
       resumeAvailable = false;
       guiding = false;
@@ -609,6 +615,7 @@ class MapFeedDirectionsController extends ChangeNotifier {
       final progress = (data['progress'] as num).toDouble();
       if (!progress.isFinite || progress < 0) return;
       destination = place;
+      preferVenueMarker = false;
       _destinationReleased = false;
       directionsRequested = true;
       resumeAvailable = true;

@@ -477,11 +477,6 @@ class _EventFormScreenState extends State<EventFormScreen> {
   void _setTime(bool starts, DateTime time) {
     setState(() {
       if (starts) {
-        final duration = _end.difference(_start);
-        if (!_end.isAfter(time)) {
-          _end = time.add(
-              duration > Duration.zero ? duration : const Duration(hours: 1));
-        }
         _start = time;
       } else {
         _end = time;
@@ -489,24 +484,33 @@ class _EventFormScreenState extends State<EventFormScreen> {
     });
   }
 
-  String? _validate() {
+  String? get _scheduleError {
     if (!_end.isAfter(_start)) {
-      return 'Choose an end time after the start time.';
+      return 'Choose an end date and time after the start.';
     }
     final zone = _usesVenueZone ? _venueZone : _fallbackZone;
-    if (zone == null || zone.isEmpty) {
-      if (!_usesVenueZone) return 'Couldn’t detect the device time zone.';
-    } else {
-      bool valid(DateTime time) {
-        final zoned = eventWallDate(time, zone);
-        return time.hour == zoned.hour &&
-            time.minute == zoned.minute &&
-            time.day == zoned.day;
-      }
+    if (zone == null || zone.isEmpty) return null;
+    final start = eventWallInstant(_start, zone);
+    final end = eventWallInstant(_end, zone);
+    if (start == null) {
+      return 'Choose a start time outside the daylight-saving gap.';
+    }
+    if (end == null) {
+      return 'Choose an end time outside the daylight-saving gap.';
+    }
+    final duration = end.difference(start);
+    if (duration <= Duration.zero) {
+      return 'Choose an end date and time after the start.';
+    }
+    if (duration > const Duration(days: 366)) {
+      return 'An event can last up to 366 days.';
+    }
+    return null;
+  }
 
-      if (!valid(_start) || !valid(_end)) {
-        return 'Choose a time outside the daylight-saving gap.';
-      }
+  String? _validate() {
+    if (!_usesVenueZone && _fallbackZone?.isNotEmpty != true) {
+      return 'Couldn’t detect the device time zone.';
     }
     if (!_occurrence &&
         !_onlyMe &&
@@ -581,7 +585,7 @@ class _EventFormScreenState extends State<EventFormScreen> {
   }
 
   Future<void> _save() async {
-    if (_saving) return;
+    if (_saving || _checkingZone || _scheduleError != null) return;
     if (!_form.currentState!.validate()) {
       setState(() => _error = 'Check the highlighted fields.');
       return;
@@ -619,6 +623,7 @@ class _EventFormScreenState extends State<EventFormScreen> {
     final venue = _venue;
     final material = MaterialLocalizations.of(context);
     final zone = _zone;
+    final scheduleError = _scheduleError;
     return CLScreen(
       backgroundColor: cl(context).bg,
       appBar: eventAppBar(context, _editing ? 'Edit event' : 'New event'),
@@ -665,6 +670,14 @@ class _EventFormScreenState extends State<EventFormScreen> {
                     material.formatTimeOfDay(TimeOfDay.fromDateTime(_end)),
                     icon: Icons.schedule, onTap: () => _pickTime(false)),
               ),
+              if (scheduleError != null)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(scheduleError,
+                      style: TextStyle(
+                          fontSize: CLType.caption,
+                          color: Theme.of(context).colorScheme.error)),
+                ),
               if (_checkingZone)
                 Text('Checking the venue time zone…',
                     style: eventText(context, CLType.caption, muted: true))
@@ -779,7 +792,9 @@ class _EventFormScreenState extends State<EventFormScreen> {
             CLBtn(
               label: _saving ? 'Saving…' : newText,
               block: true,
-              onPressed: _saving || _checkingZone ? null : _save,
+              onPressed: _saving || _checkingZone || scheduleError != null
+                  ? null
+                  : _save,
             ),
           ],
         ),

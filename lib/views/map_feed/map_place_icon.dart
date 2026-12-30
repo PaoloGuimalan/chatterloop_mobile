@@ -73,8 +73,9 @@ class MapPlaceIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ink = color ?? mapPlaceForeground(context);
-    if (bookmarkIcon case final selected?)
+    if (bookmarkIcon case final selected?) {
       return MapItemArt(selected, size: size, color: ink);
+    }
     final icon = switch (type) {
       MapPlaceType.amenity => Icons.storefront,
       MapPlaceType.building => Icons.corporate_fare,
@@ -131,6 +132,49 @@ class MapPlaceBadge extends StatelessWidget {
               size: 13,
               color: verified ? palette.brand : palette.text3,
               semanticLabel: verified ? 'Verified place' : 'Unverified place')),
+    );
+  }
+}
+
+class MapPlaceSearchIcon extends StatelessWidget {
+  const MapPlaceSearchIcon(
+      {super.key,
+      required this.type,
+      required this.suggested,
+      this.verified = false,
+      this.bookmarkIcon});
+
+  final MapPlaceType type;
+  final bool suggested;
+  final bool verified;
+  final MapItemIcon? bookmarkIcon;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = cl(context);
+    return SizedBox.square(
+      dimension: 32,
+      child: Stack(clipBehavior: Clip.none, children: [
+        Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color:
+                  suggested ? mapPlaceBackground(context) : palette.brandSoft,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: !suggested && type == MapPlaceType.unknown
+                ? Icon(Icons.location_on, color: palette.brand, size: 17)
+                : MapPlaceIcon(
+                    type: type,
+                    size: 18,
+                    color: suggested ? null : palette.brand,
+                    bookmarkIcon: suggested ? bookmarkIcon : null),
+          ),
+        ),
+        if (suggested)
+          Positioned(
+              top: -3, right: -3, child: MapPlaceBadge(verified: verified)),
+      ]),
     );
   }
 }

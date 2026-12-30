@@ -7,6 +7,7 @@ import 'package:chatterloop_app/core/design/theme_provider.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/location/device_location.dart';
 import 'package:chatterloop_app/core/location/map_navigation_audio.dart';
+import 'package:chatterloop_app/core/requests/event_api.dart';
 import 'package:chatterloop_app/core/requests/map_directions_api.dart';
 import 'package:chatterloop_app/core/requests/map_items_api.dart';
 import 'package:chatterloop_app/core/utils/map_feed_prefs.dart';
@@ -15,6 +16,7 @@ import 'package:chatterloop_app/models/map_theme.dart';
 import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_destination_overlay.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_directions_view.dart';
+import 'package:chatterloop_app/views/map_feed/map_feed_items_controller.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_items_widgets.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_location_overlays.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_road_snap.dart';
@@ -109,6 +111,8 @@ class _EditableMapItems extends MapItemsApi {
   );
   bool failNextSave = true;
   bool delayViewport = false;
+  List<MapPlace> places = const [];
+  List<MapEventPin> events = const [];
   final viewportReply = Completer<MapItemsViewport>();
 
   @override
@@ -128,7 +132,12 @@ class _EditableMapItems extends MapItemsApi {
       LatLngBounds bounds, double zoom, String? handle, CancelToken cancel,
       {List<LatLng>? footprint, bool includeEvents = false}) async {
     if (delayViewport) return viewportReply.future;
-    return (items: [if (item case final value?) value], places: const <MapPlace>[], events: const <MapEventPin>[], source: source);
+    return (
+      items: [if (item case final value?) value],
+      places: places,
+      events: events,
+      source: source
+    );
   }
 
   @override
@@ -166,6 +175,86 @@ class _EditableMapItems extends MapItemsApi {
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets(
+      'Event venue keeps its marker until chosen from search or bookmarks',
+      (tester) async {
+    final original = MapLibrePlatform.createInstance;
+    MapLibrePlatform.createInstance = _MapPlatform.new;
+    addTearDown(() => MapLibrePlatform.createInstance = original);
+    const channel = MethodChannel('plugins.flutter.io/maplibre_gl_0');
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel,
+        (call) async {
+      return switch (call.method) {
+        'map#getVisibleRegion' => {
+            'sw': [14.58, 120.98],
+            'ne': [14.62, 121.02]
+          },
+        'map#toScreenLocationBatch' => Float64List.fromList([
+            for (var i = 0;
+                i < (call.arguments['coordinates'] as Float64List).length;
+                i += 2) ...[190.0, 365.0],
+          ]),
+        _ => null,
+      };
+    });
+    addTearDown(() =>
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+
+    const venue =
+        MapPlace('Harbor Coffee', 'Manila', LatLng(14.6, 121), placeId: 'cafe');
+    const host = EventHost(name: 'Maya Santos', type: 'user');
+    const pin = MapEventPin(
+        id: 'cafe',
+        point: LatLng(14.6, 121),
+        placeId: 'cafe',
+        host: host,
+        main: true,
+        events: [
+          CalendarEvent(
+              id: 'event', title: 'Morning ride', host: host, joined: true)
+        ]);
+    final api = _EditableMapItems()
+      ..places = [venue]
+      ..events = [pin];
+    final items = MapFeedItemsController(api, null);
+    addTearDown(items.dispose);
+    late MapLibreMapController map;
+    const size = Size(390, 840);
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: MapLibreMap(
+      initialCameraPosition:
+          const CameraPosition(target: LatLng(14.6, 121), zoom: 17),
+      onMapCreated: (controller) => map = controller,
+    ))));
+    await tester.pumpAndSettle();
+    items.refresh(map, () {});
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+
+    items.project(map, size, 1, EdgeInsets.zero, focusedPlace: venue);
+    await tester.pumpAndSettle();
+    expect(items.projectedEvents.value.single.pin.id, pin.id);
+    expect(items.projectedEvents.value.single.atEdge, isTrue);
+    expect(items.projectedPlaces.value, isEmpty);
+    expect(items.projected.value, isEmpty);
+
+    items.project(map, size, 1, EdgeInsets.zero,
+        focusedPlace: venue, preferVenueMarker: true);
+    await tester.pumpAndSettle();
+    expect(items.projectedEvents.value, isEmpty);
+    expect(items.projectedPlaces.value.single.place.placeId, 'cafe');
+    expect(items.projected.value, isEmpty);
+
+    items.selected = api.item;
+    items.project(map, size, 1, EdgeInsets.zero,
+        focusedPlace: api.item!.destination, preferVenueMarker: true);
+    await tester.pumpAndSettle();
+    expect(items.projectedEvents.value, isEmpty);
+    expect(items.projectedPlaces.value, isEmpty);
+    expect(items.projected.value.single.item.id, api.item!.id);
+  });
+
   testWidgets('a saved edit replaces the focused pin and closes the editor',
       (tester) async {
     tester.view.devicePixelRatio = 1;

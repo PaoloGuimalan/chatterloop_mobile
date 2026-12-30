@@ -6,6 +6,7 @@ import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/requests/event_api.dart';
 import 'package:chatterloop_app/views/calendar/event_widgets.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_style.dart';
+import 'package:chatterloop_app/views/map_feed/map_place_icon.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -74,7 +75,24 @@ Future<({EventVenue? venue})?> showEventVenuePicker(
             hint: 'Search for a place',
             searchMinimum: 2,
             load: api.searchPlaces,
-            item: (sheet, item) => _venueRow(sheet, item),
+            sections: (items) {
+              final suggested = items.where((item) => item.placeId != null);
+              return {
+                'Suggested places': suggested,
+                suggested.isNotEmpty ? 'More places' : 'Places':
+                    items.where((item) => item.placeId == null),
+              };
+            },
+            item: (sheet, item) => EventRow(
+              title: item.label,
+              subtitle: item.address == item.label ? null : item.address,
+              leading: MapPlaceSearchIcon(
+                  type: item.type,
+                  suggested: item.placeId != null,
+                  verified: item.isVerified,
+                  bookmarkIcon: item.personalBookmarkIcon),
+              onTap: () => Navigator.pop(sheet, item),
+            ),
             empty: 'No Places found.',
           ),
           tall: true,

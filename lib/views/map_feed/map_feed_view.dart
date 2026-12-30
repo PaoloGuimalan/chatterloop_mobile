@@ -429,6 +429,9 @@ class _MapFeedViewState extends State<MapFeedView>
     if (destinationChanged) {
       final previous = _destination;
       _destination = _directions.destination;
+      if (_destination != null && _directions.preferVenueMarker) {
+        _items.selectEvent(null);
+      }
       if (!identical(_destination, _eventRouteDestination)) {
         _items.routeEvent = null;
         _eventRouteDestination = null;
@@ -506,9 +509,7 @@ class _MapFeedViewState extends State<MapFeedView>
     }
     _items.refresh(_map, () {
       _projectItems();
-      if (mounted &&
-          (_items.selectedEvent != null ||
-              (!_directions.guiding && _destination?.placeId != null))) {
+      if (mounted && (_items.selectedEvent != null || _destination != null)) {
         setState(() {});
       }
     },
@@ -548,7 +549,8 @@ class _MapFeedViewState extends State<MapFeedView>
     final size = _routeViewport;
     if (map == null || size == null || !_styleReady) return;
     _items.project(map, size, _mapScreenScale, _cameraInsets ?? EdgeInsets.zero,
-        focusedPlace: _directions.showsDestinationMarker ? _destination : null);
+        focusedPlace: _directions.showsDestinationMarker ? _destination : null,
+        preferVenueMarker: _directions.preferVenueMarker);
   }
 
   void _closeItems() {
@@ -561,7 +563,7 @@ class _MapFeedViewState extends State<MapFeedView>
     });
   }
 
-  void _selectItem(MapItem item) {
+  void _selectItem(MapItem item, {bool fromSavedList = false}) {
     if (_directions.guiding) return;
     if (_items.selected?.id == item.id && _directions.previewing) {
       _scheduleRouteFit();
@@ -573,7 +575,7 @@ class _MapFeedViewState extends State<MapFeedView>
       _itemsOpen = false;
       _savingPlace = false;
     });
-    _directions.selectPlace(item.destination);
+    _directions.selectPlace(item.destination, preferVenueMarker: fromSavedList);
     final safe = MediaQuery.paddingOf(context);
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
@@ -1979,6 +1981,8 @@ class _MapFeedViewState extends State<MapFeedView>
               destination != null &&
               routeEvent == null &&
               destination.placeId == null &&
+              (_directions.preferVenueMarker ||
+                  !_items.hasEventAt(destination)) &&
               item == null &&
               !_directionsLayout.searching)
             Positioned.fill(
@@ -2290,7 +2294,8 @@ class _MapFeedViewState extends State<MapFeedView>
                             handle: widget.scopeHandle,
                             source: _items.source,
                             selectedId: item?.id,
-                            onSelect: _selectItem,
+                            onSelect: (item) =>
+                                _selectItem(item, fromSavedList: true),
                             onClose: _closeItems,
                             onAddPin: _addItemAtMapCenter,
                           )

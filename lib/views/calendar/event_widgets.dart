@@ -120,6 +120,28 @@ DateTime eventWallDate(DateTime date, String zone) {
           date.minute, date.second);
 }
 
+DateTime? eventWallInstant(DateTime wallTime, String zone) {
+  final location = _location(zone);
+  if (location == null) return wallTime;
+  const day = Duration(days: 1);
+  Duration offsetAt(DateTime instant) =>
+      tz.TZDateTime.from(instant, location).timeZoneOffset;
+
+  // Match Django by choosing the earlier instant when a time occurs twice.
+  final offsets = {
+    offsetAt(wallTime.subtract(day)),
+    offsetAt(wallTime),
+    offsetAt(wallTime.add(day))
+  };
+  final matches = offsets
+      .map(wallTime.subtract)
+      .where((instant) =>
+          instant.add(offsetAt(instant)).isAtSameMomentAs(wallTime))
+      .toList()
+    ..sort();
+  return matches.firstOrNull;
+}
+
 Future<String?> eventDeviceZone() async {
   try {
     final zone = await _calendarPlatform.invokeMethod<String>('deviceTimeZone');
@@ -547,6 +569,7 @@ class EventSearchPicker<T> extends StatefulWidget {
       this.initialChildren = const [],
       this.empty = 'No results.',
       this.groupRows = false,
+      this.sections,
       this.searchMinimum = 0});
 
   final Future<EventPage<T>> Function(String query, int page) load;
@@ -556,6 +579,7 @@ class EventSearchPicker<T> extends StatefulWidget {
   final String empty;
   final int searchMinimum;
   final bool groupRows;
+  final Map<String, Iterable<T>> Function(List<T>)? sections;
 
   @override
   State<EventSearchPicker<T>> createState() => _EventSearchPickerState<T>();
@@ -636,7 +660,17 @@ class _EventSearchPickerState<T> extends State<EventSearchPicker<T>> {
                 onChanged: _search,
               ),
             ...widget.initialChildren,
-            if (widget.groupRows && _items.isNotEmpty)
+            if (widget.sections case final sections?) ...[
+              for (final group in sections(_items).entries)
+                if (group.value.isNotEmpty) ...[
+                  Semantics(
+                      header: true,
+                      child: Text(group.key,
+                          style: eventText(context, CLType.caption,
+                              muted: true, weight: FontWeight.w700))),
+                  for (final item in group.value) widget.item(context, item),
+                ],
+            ] else if (widget.groupRows && _items.isNotEmpty)
               EventSection(children: [
                 for (final (index, item) in _items.indexed) ...[
                   if (index > 0) Divider(height: 1, color: cl(context).border),

@@ -117,7 +117,7 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
 
   void _selectPlace(MapPlace place) {
     _focus.unfocus();
-    _directions.selectPlace(place);
+    _directions.selectPlace(place, preferVenueMarker: true);
   }
 
   void _measure(bool landscape) {
@@ -487,37 +487,11 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
         child: Row(
           spacing: 9,
           children: [
-            SizedBox.square(
-              dimension: 32,
-              child: place.placeId == null
-                  ? DecoratedBox(
-                      decoration: BoxDecoration(
-                          color: palette.brandSoft,
-                          borderRadius: BorderRadius.circular(8)),
-                      child: place.type == MapPlaceType.unknown
-                          ? Icon(Icons.location_on,
-                              color: palette.brand, size: 17)
-                          : MapPlaceIcon(
-                              type: place.type, size: 18, color: palette.brand),
-                    )
-                  : Stack(clipBehavior: Clip.none, children: [
-                      Positioned.fill(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                              color: mapPlaceBackground(context),
-                              borderRadius: BorderRadius.circular(8)),
-                          child: MapPlaceIcon(
-                              type: place.type,
-                              size: 18,
-                              bookmarkIcon: place.personalBookmarkIcon),
-                        ),
-                      ),
-                      Positioned(
-                          top: -3,
-                          right: -3,
-                          child: MapPlaceBadge(verified: place.isVerified)),
-                    ]),
-            ),
+            MapPlaceSearchIcon(
+                type: place.type,
+                suggested: place.placeId != null,
+                verified: place.isVerified,
+                bookmarkIcon: place.personalBookmarkIcon),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

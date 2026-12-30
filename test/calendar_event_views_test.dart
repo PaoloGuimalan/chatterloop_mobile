@@ -1,11 +1,14 @@
 import 'dart:async';
 
 import 'package:chatterloop_app/core/design/tokens.dart';
+import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/requests/event_api.dart';
+import 'package:chatterloop_app/core/requests/map_directions_api.dart';
 import 'package:chatterloop_app/core/requests/map_items_api.dart';
 import 'package:chatterloop_app/models/user_models/realm_model.dart';
 import 'package:chatterloop_app/views/calendar/calendar_view.dart';
 import 'package:chatterloop_app/views/calendar/event_details_view.dart';
+import 'package:chatterloop_app/views/calendar/event_form_view.dart';
 import 'package:chatterloop_app/views/calendar/event_venue_picker.dart';
 import 'package:chatterloop_app/views/calendar/event_widgets.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_event_pins.dart';
@@ -56,6 +59,20 @@ class _FixtureApi extends EventApi {
   @override
   Future<CalendarEvent> detail(String id, {String? occurrenceKey}) async =>
       _event;
+
+  @override
+  Future<EventPage<EventVenue>> searchPlaces(String search, int page) async => (
+        items: const [
+          EventVenue(label: 'Harbor Gallery', placeToken: 'provider-token'),
+          EventVenue(
+              label: 'Harbor Coffee',
+              address: '47 Marina View',
+              placeId: 'fixture-place',
+              type: MapPlaceType.amenity,
+              isVerified: true),
+        ],
+        more: false,
+      );
 
   @override
   Future<List<CalendarEvent>> calendar(DateTime start, DateTime end,
@@ -126,6 +143,96 @@ Future<void> _mount(WidgetTester tester, Widget widget,
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('Event form blocks reversed times and accepts an overnight date',
+      (tester) async {
+    await _mount(
+        tester,
+        EventFormScreen(
+            api: _FixtureApi(),
+            identity: _host,
+            deviceTimeZone: 'Asia/Manila',
+            initialDay: DateTime(2027, 1, 1),
+            now: () => DateTime.utc(2026, 12, 12)));
+    await tester.pumpAndSettle();
+    Future<void> tapPicker(Finder target) async {
+      final scroll = find.byType(Scrollable).first;
+      if (target.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(target, 120, scrollable: scroll);
+      }
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    final material =
+        MaterialLocalizations.of(tester.element(find.byType(EventFormScreen)));
+    await tapPicker(find
+        .text(material.formatTimeOfDay(const TimeOfDay(hour: 8, minute: 0))));
+    await tester.tap(find.byIcon(Icons.keyboard_outlined));
+    await tester.pumpAndSettle();
+    final dialog = find.byType(TimePickerDialog);
+    final timeInputs =
+        find.descendant(of: dialog, matching: find.byType(TextField));
+    await tester.enterText(timeInputs.first, '10');
+    await tester.enterText(timeInputs.last, '00');
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+
+    const error = 'Choose an end date and time after the start.';
+    expect(find.text(error), findsOneWidget);
+    final save = find.widgetWithText(CLBtn, 'Create event');
+    await tester.scrollUntilVisible(save, 200,
+        scrollable: find.byType(Scrollable).first);
+    expect(tester.widget<CLBtn>(save).onPressed, isNull);
+
+    final endDate = find.text('End date');
+    await tester.scrollUntilVisible(endDate, -180,
+        scrollable: find.byType(Scrollable).first);
+    final endPicker =
+        find.ancestor(of: endDate, matching: find.byType(Column)).first;
+    await tapPicker(
+        find.descendant(of: endPicker, matching: find.byType(InkWell)));
+    await tester.tap(find.descendant(
+        of: find.byType(DatePickerDialog), matching: find.text('2')));
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text(error), findsNothing);
+    await tester.scrollUntilVisible(save, 200,
+        scrollable: find.byType(Scrollable).first);
+    expect(tester.widget<CLBtn>(save).onPressed, isNotNull);
+  });
+
+  testWidgets('Venue search shows saved Places before provider results',
+      (tester) async {
+    final api = _FixtureApi();
+    EventVenue? chosen;
+    await _mount(
+        tester,
+        Scaffold(
+            body: Builder(
+                builder: (context) => TextButton(
+                    onPressed: () async {
+                      chosen = (await showEventVenuePicker(context, api: api))
+                          ?.venue;
+                    },
+                    child: const Text('Choose venue')))));
+    await tester.tap(find.text('Choose venue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Search Places'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Harbor');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Suggested places')).dy,
+        lessThan(tester.getTopLeft(find.text('More places')).dy));
+    expect(tester.getTopLeft(find.text('Harbor Coffee')).dy,
+        lessThan(tester.getTopLeft(find.text('Harbor Gallery')).dy));
+    await tester.tap(find.text('Harbor Coffee'));
+    await tester.pumpAndSettle();
+    expect(chosen?.placeId, 'fixture-place');
+  });
 
   testWidgets('Calendar grid stays in place during initial and scope loading',
       (tester) async {
@@ -221,7 +328,7 @@ void main() {
         events: [_event],
         placeId: 'fixture-place');
     controller.projectedEvents.value = [
-      (pin: pin, point: const Offset(190, 266))
+      (pin: pin, point: const Offset(190, 266), atEdge: true)
     ];
     controller.selectEvent(pin.id, linked: pin);
     var opened = false;
