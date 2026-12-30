@@ -333,7 +333,8 @@ class _CommunityProfileViewState extends State<CommunityProfileView>
                                       fontSize: CLType.body,
                                       color: p.text2,
                                       height: 1.45)),
-                              const SizedBox(height: 8),
+                              const SizedBox(
+                                  height: CLSpacing.profileSectionGap),
                               if (community.isMember &&
                                   supportsMobileMapFeed &&
                                   appStore.state.userAuth.user
@@ -344,13 +345,12 @@ class _CommunityProfileViewState extends State<CommunityProfileView>
                                     variant: CLBtnVariant.outline,
                                     onPressed: () => context.push(
                                         '/${Uri.encodeComponent(community.slug ?? community.realmId)}/map')),
-                                const SizedBox(height: 8),
+                                const SizedBox(
+                                    height: CLSpacing.profileSectionGap),
                               ],
                             ]),
                           ),
                         ])),
-                    if (!community.isPrivate || community.isMember)
-                      ProfileEventsWidget(entityId: community.entityId),
                     ColoredBox(
                       color: p.surface,
                       child: Padding(
@@ -441,12 +441,19 @@ class _CommunityProfileViewState extends State<CommunityProfileView>
                                   const Text('Member list is not available.',
                                       style: TextStyle(fontSize: CLType.body))
                               ]))),
+                    if (_section == 0)
+                      const SizedBox(height: CLSpacing.profileSectionGap),
+                    if (!community.isPrivate || community.isMember)
+                      ProfileEventsWidget(
+                          key: ValueKey(community.entityId),
+                          entityId: community.entityId),
                     if (_section == 0 &&
                         community.isMember &&
                         community.capabilities.values["can_submit_posts"] !=
                             false)
                       Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: CLSpacing.contentGutter),
                           child: ProfileComposerCard.forActingEntity(
                             community: community,
                             placeholder:
@@ -455,11 +462,6 @@ class _CommunityProfileViewState extends State<CommunityProfileView>
                               if (mounted) _load();
                             },
                           )),
-                    if (_section == 0 &&
-                        (!community.isMember ||
-                            community.capabilities.values["can_submit_posts"] ==
-                                false))
-                      const SizedBox(height: 10),
                     if (_section == 0)
                       for (final post in _posts)
                         Padding(

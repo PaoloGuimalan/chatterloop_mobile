@@ -376,9 +376,8 @@ class _RealmProfileScreenState extends State<RealmProfileScreen> {
                             child: _actions(p, realm),
                           ),
                         ),
-                        const SizedBox(height: 10),
                         _details(p, realm),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: CLSpacing.profileSectionGap),
                         if (realm.type == 'page')
                           ProfileEventsWidget(entityId: realm.entityId),
                         // A page is an entity like any other here. NOT gated on
@@ -734,7 +733,6 @@ class _RealmProfileScreenState extends State<RealmProfileScreen> {
       return CLBtn(
         label: _isConnectionActionLoading ? "Sending…" : "Add Contact",
         iconL: Icons.person_add_alt,
-        variant: CLBtnVariant.soft,
         block: true,
         onPressed: _isConnectionActionLoading ? null : _addRealmContact,
       );

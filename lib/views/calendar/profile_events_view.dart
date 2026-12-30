@@ -69,8 +69,8 @@ class _ProfileEventsPreviewState extends State<_ProfileEventsPreview> {
           final events = snapshot.hasError ? null : snapshot.data?.items;
           if (events == null) return const SizedBox.shrink();
           return Padding(
-            padding: const EdgeInsets.fromLTRB(
-                CLSpacing.contentGutter, 0, CLSpacing.contentGutter, 8),
+            padding: const EdgeInsets.fromLTRB(CLSpacing.contentGutter, 0,
+                CLSpacing.contentGutter, CLSpacing.profileSectionGap),
             child: ProfileEventsCard(
               events: events,
               onMore: () => _open(

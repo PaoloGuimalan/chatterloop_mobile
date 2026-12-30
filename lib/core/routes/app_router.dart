@@ -15,6 +15,7 @@ import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/configs/mobile_map_feed.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/requests/event_api.dart';
+import 'package:chatterloop_app/core/routes/map_feed_navigation.dart';
 import 'package:chatterloop_app/core/ui/system_update_controller.dart';
 import 'package:chatterloop_app/models/call_models/incoming_call_alert_model.dart';
 import 'package:chatterloop_app/views/auth/login_view.dart';
@@ -425,6 +426,7 @@ GoRouter buildAppRouter(
                     MapFeedView(
                       eventId: s.uri.queryParameters['event'],
                       eventOccurrence: s.uri.queryParameters['occurrence'],
+                      eventRequest: s.extra is int ? s.extra as int : null,
                     ),
                   ),
                 ),
@@ -716,14 +718,8 @@ GoRouter buildAppRouter(
                     openNotifications: openNotifications,
                     onBack: back,
                     onMap: canUseMap
-                        ? (event) => context.push<void>(Uri(
-                              path: '/map',
-                              queryParameters: {
-                                'event': event.id,
-                                if (event.occurrenceKey case final slot?)
-                                  'occurrence': slot,
-                              },
-                            ).toString())
+                        ? (event) => openEventOnMap(context, event,
+                            returnToMap: s.extra == eventDetailsFromMap)
                         : null,
                   ),
                 ),

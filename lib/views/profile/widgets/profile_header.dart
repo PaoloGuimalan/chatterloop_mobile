@@ -121,7 +121,7 @@ class ProfileHeader extends StatelessWidget {
     this.connectionStats,
     this.actions,
     this.online = false,
-    this.bottomSpacing = 8,
+    this.bottomSpacing = CLSpacing.profileSectionGap,
     this.type,
   });
 

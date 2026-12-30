@@ -190,7 +190,7 @@ class CLSpacing {
   static const contentGutter = 14.0;
 
   /// Vertical space between adjacent sections on a profile.
-  static const profileSectionGap = 18.0;
+  static const profileSectionGap = 8.0;
 
   static const railWidth = 76.0;
   static const headerHeight = 60.0;

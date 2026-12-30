@@ -2,17 +2,12 @@ import 'package:chatterloop_app/core/configs/mobile_map_feed.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/requests/event_api.dart';
+import 'package:chatterloop_app/core/routes/map_feed_navigation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 const eventRose = Color(0xffd44774);
-
-String eventMapLocation(CalendarEvent event) =>
-    Uri(path: '/map', queryParameters: {
-      'event': event.id,
-      if (event.occurrenceKey case final slot?) 'occurrence': slot,
-    }).toString();
 
 class EventAnnouncementCard extends StatelessWidget {
   const EventAnnouncementCard(
@@ -161,8 +156,7 @@ class EventAnnouncementCard extends StatelessWidget {
                               mapAvailable)
                             TextButton(
                                 style: secondaryButton,
-                                onPressed: () =>
-                                    context.go(eventMapLocation(item)),
+                                onPressed: () => openEventOnMap(context, item),
                                 child: const Text('Map')),
                           if (onOpenPost != null)
                             TextButton(

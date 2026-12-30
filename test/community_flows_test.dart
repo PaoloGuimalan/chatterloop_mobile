@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:async';
 import 'package:chatterloop_app/core/requests/invites_api.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_card.dart';
+import 'package:chatterloop_app/views/calendar/profile_events_view.dart';
 import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/material.dart';
@@ -272,10 +273,17 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.text('About'), findsNothing);
-    expect(find.byType(ProfileComposerCard), findsOneWidget);
+    final events = find.byType(ProfileEventsWidget);
+    final composer = find.byType(ProfileComposerCard);
+    expect(tester.getRect(find.text('Posts')).bottom,
+        lessThan(tester.getRect(events).top));
+    expect(tester.getRect(events).bottom, tester.getRect(composer).top);
     await tester.tap(find.text('Members'));
     await tester.pumpAndSettle();
-    expect(find.text('Member list is not available.'), findsOneWidget);
+    final memberList = find.text('Member list is not available.');
+    expect(tester.getRect(memberList).bottom,
+        lessThan(tester.getRect(events).top));
+    expect(composer, findsNothing);
     expect(api.member, isTrue);
   });
 

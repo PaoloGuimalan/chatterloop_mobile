@@ -532,7 +532,6 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
       rows.add(CLBtn(
         label: isConnectionActionLoading ? "Sending…" : "Add Contact",
         size: CLBtnSize.md,
-        variant: CLBtnVariant.soft,
         onPressed: isConnectionActionLoading ? null : _addContact,
       ));
     } else if (profile!.hasConnection == true &&
@@ -697,7 +696,6 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                             gender: profile!.gender,
                             online: online,
                             type: profile!.type,
-                            bottomSpacing: CLSpacing.profileSectionGap,
                             // OWNER ONLY, and "owner" means the acting entity
                             // IS this profile - the same rule the composer and
                             // the post options use. Everyone else gets no camera

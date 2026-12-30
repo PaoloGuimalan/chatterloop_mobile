@@ -215,7 +215,7 @@ void main() {
     expect(
         tester.getTopLeft(contactsCard).dy -
             tester.getBottomLeft(detailsCard).dy,
-        18);
+        CLSpacing.profileSectionGap);
   });
 
   testWidgets('owner counts come before Diary and omit the mutual row',
@@ -251,7 +251,7 @@ void main() {
       final composer = find.byType(ProfileComposerCard);
       expect(find.text('Diary'), findsNothing);
       expect(tester.getTopLeft(composer).dy - tester.getBottomLeft(contacts).dy,
-          18);
+          CLSpacing.profileSectionGap);
     });
   }
 
@@ -266,8 +266,10 @@ void main() {
     final diary =
         find.ancestor(of: find.text('Diary'), matching: find.byType(CLCard));
     final composer = find.byType(ProfileComposerCard);
-    expect(tester.getTopLeft(diary).dy - tester.getBottomLeft(contacts).dy, 18);
-    expect(tester.getTopLeft(composer).dy - tester.getBottomLeft(diary).dy, 18);
+    expect(tester.getTopLeft(diary).dy - tester.getBottomLeft(contacts).dy,
+        CLSpacing.profileSectionGap);
+    expect(tester.getTopLeft(composer).dy - tester.getBottomLeft(diary).dy,
+        CLSpacing.profileSectionGap);
   });
 
   testWidgets('posts follow Contacts by one gap when the composer is absent',
@@ -280,7 +282,8 @@ void main() {
         matching: find.byType(CLCard));
     final posts = find.byType(CLSectionEmpty);
     expect(find.byType(ProfileComposerCard), findsNothing);
-    expect(tester.getTopLeft(posts).dy - tester.getBottomLeft(contacts).dy, 18);
+    expect(tester.getTopLeft(posts).dy - tester.getBottomLeft(contacts).dy,
+        CLSpacing.profileSectionGap);
   });
 
   testWidgets('a locked profile hides its counts', (tester) async {
@@ -295,7 +298,8 @@ void main() {
     final notice = find.ancestor(
         of: find.text('This account is private'),
         matching: find.byType(CLCard));
-    expect(tester.getTopLeft(notice).dy - tester.getBottomLeft(details).dy, 18);
+    expect(tester.getTopLeft(notice).dy - tester.getBottomLeft(details).dy,
+        CLSpacing.profileSectionGap);
   });
 
   testWidgets('a signed-out session hides profile counts', (tester) async {

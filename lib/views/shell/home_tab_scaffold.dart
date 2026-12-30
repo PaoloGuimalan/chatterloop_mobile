@@ -140,6 +140,12 @@ class _HomeTabScaffoldState extends State<HomeTabScaffold> {
     final index = widget.navigationShell.currentIndex;
     if (index == _lastTabIndex) return;
     _lastTabIndex = index;
+    // Avoid moving the native map surface with the tab slide.
+    if (index == mobileMapBranchIndex) {
+      _tabSlide = Offset.zero;
+      _tabSlideDur = Duration.zero;
+      return;
+    }
     // Jump to the start offset with NO animation, then slide back to rest on
     // the next frame - AnimatedSlide animates only the second change, giving a
     // one-directional slide-in (not a down-then-up wobble).
@@ -147,7 +153,7 @@ class _HomeTabScaffoldState extends State<HomeTabScaffold> {
     _tabSlideDur = Duration.zero;
     setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || widget.navigationShell.currentIndex != index) return;
       setState(() {
         _tabSlideDur = _kTabSlideMs;
         _tabSlide = Offset.zero;
@@ -348,6 +354,7 @@ class _HomeTabScaffoldState extends State<HomeTabScaffold> {
                     ),
                   ),
                 Expanded(
+                  key: const ValueKey('home-tab-content'),
                   child: MapFeedTabBar(
                     enabled: isMapTab,
                     bar: bottomBar,

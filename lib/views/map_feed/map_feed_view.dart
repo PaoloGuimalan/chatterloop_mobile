@@ -11,6 +11,7 @@ import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/requests/map_directions_api.dart';
 import 'package:chatterloop_app/core/requests/event_api.dart';
 import 'package:chatterloop_app/core/requests/map_items_api.dart';
+import 'package:chatterloop_app/core/routes/map_feed_navigation.dart';
 import 'package:chatterloop_app/core/utils/map_feed_prefs.dart';
 import 'package:chatterloop_app/views/shell/map_feed_tab_bar.dart';
 import 'package:dio/dio.dart';
@@ -42,6 +43,7 @@ import 'map_feed_theme.dart';
 import 'map_navigation_cue.dart';
 
 typedef _StyleVariant = ({int? themeId, Brightness brightness});
+typedef _EventLink = ({String id, String? occurrence, int? request});
 
 enum _FocusMode { freeRoam, follow, autoFocus }
 
@@ -54,6 +56,7 @@ class MapFeedView extends StatefulWidget {
     this.scopeHandle,
     this.eventId,
     this.eventOccurrence,
+    this.eventRequest,
   });
 
   final DateTime Function() now;
@@ -62,6 +65,7 @@ class MapFeedView extends StatefulWidget {
   final String? scopeHandle;
   final String? eventId;
   final String? eventOccurrence;
+  final int? eventRequest;
 
   @override
   State<MapFeedView> createState() => _MapFeedViewState();
@@ -71,7 +75,8 @@ class _MapFeedViewState extends State<MapFeedView>
     with SingleTickerProviderStateMixin {
   Timer? _eventRefresh;
   bool _calendarAvailable = false;
-  String? _loadedEventLink;
+  _EventLink? _loadedEventLink;
+  _EventLink? _pendingEventLink;
   CameraPosition? _mapResumeCamera;
   bool _openingEventDetails = false;
   MapPlace? _eventRouteDestination;
@@ -230,9 +235,11 @@ class _MapFeedViewState extends State<MapFeedView>
   void didUpdateWidget(covariant MapFeedView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.eventId != widget.eventId ||
-        oldWidget.eventOccurrence != widget.eventOccurrence) {
+        oldWidget.eventOccurrence != widget.eventOccurrence ||
+        oldWidget.eventRequest != widget.eventRequest) {
       _loadedEventLink = null;
-      if (_styleReady) unawaited(_openLinkedMapEvent());
+      _pendingEventLink = null;
+      unawaited(_openLinkedMapEvent());
     }
   }
 
@@ -287,7 +294,10 @@ class _MapFeedViewState extends State<MapFeedView>
       _directions.setAccount(account);
       if (account != null) unawaited(_restoreLastLocation(account));
     }
-    if (_mapVisible && !wasVisible) _refreshItems(invalidate: true);
+    if (_mapVisible && !wasVisible) {
+      _refreshItems(invalidate: true);
+      unawaited(_openLinkedMapEvent());
+    }
     if (_location != location) {
       _location?.position.removeListener(_onPositionChanged);
       _location = location;
@@ -317,6 +327,7 @@ class _MapFeedViewState extends State<MapFeedView>
   bool get _showSpeed => _driving && _speedEnabled;
   bool get _following =>
       _locationEnabled &&
+      (_pendingEventLink == null || _directions.guiding) &&
       _items.selectedEvent == null &&
       !_directions.previewing &&
       switch (_focusMode) {
@@ -521,6 +532,8 @@ class _MapFeedViewState extends State<MapFeedView>
   void _onItemAccountChanged(String entityId) {
     if (!mounted || entityId == _itemAccount) return;
     _itemAccount = entityId;
+    _loadedEventLink = null;
+    _pendingEventLink = null;
     _calendarAvailable = false;
     _items.includeEvents = false;
     _items.activeOwnerId = entityId;
@@ -592,45 +605,72 @@ class _MapFeedViewState extends State<MapFeedView>
 
   Future<void> _openLinkedMapEvent() async {
     final id = widget.eventId;
-    final occurrence = widget.eventOccurrence;
-    final key = '$id:$occurrence';
-    if (id == null || id.isEmpty || _loadedEventLink == key) return;
-    _loadedEventLink = key;
+    if (!_styleReady || !_mapVisible || id == null || id.isEmpty) return;
+    final link = (
+      id: id,
+      occurrence: widget.eventOccurrence,
+      request: widget.eventRequest
+    );
+    if (_loadedEventLink == link || _pendingEventLink == link) return;
+    final account = _itemAccount;
+    _pendingEventLink = link;
     try {
       final api = await EventApi.open();
-      final event = await api.detail(id, occurrenceKey: occurrence);
-      if (!mounted || _loadedEventLink != key) return;
-      final venue = event.venue;
-      final lat = venue?.latitude;
-      final lng = venue?.longitude;
-      if (venue == null || lat == null || lng == null) return;
-      if (event.isOver) {
-        if (!_directions.guiding) {
-          _directions.selectPlace(MapPlace(
+      final event = await api.detail(id, occurrenceKey: link.occurrence);
+      if (!mounted ||
+          !_mapVisible ||
+          !_styleReady ||
+          _itemAccount != account ||
+          _pendingEventLink != link) {
+        return;
+      }
+      _loadedEventLink = link;
+      _pendingEventLink = null;
+      _focusEventVenue(event);
+    } catch (_) {
+      // Map Feed remains usable when a linked event is no longer visible.
+    } finally {
+      if (_itemAccount == account && _pendingEventLink == link) {
+        _pendingEventLink = null;
+      }
+    }
+  }
+
+  void _focusEventVenue(CalendarEvent event) {
+    final venue = event.venue;
+    final lat = venue?.latitude;
+    final lng = venue?.longitude;
+    if (event.isRestricted || venue == null || lat == null || lng == null) {
+      return;
+    }
+    final point = LatLng(lat, lng);
+    if (event.isOver) {
+      if (_directions.guiding) return;
+      _items.selectEvent(null);
+      _directions.selectPlace(
+          MapPlace(
             venue.label.isEmpty ? 'Dropped pin' : venue.label,
             venue.address,
-            LatLng(lat, lng),
+            point,
             placeId: venue.placeId,
             isDroppedPin: venue.placeId == null,
             type: venue.type,
             isVerified: venue.isVerified,
-          ));
-        }
-        return;
-      }
-      final pin = MapEventPin(
-          id: venue.placeId ??
-              'pin:${lat.toStringAsFixed(6)},${lng.toStringAsFixed(6)}',
-          point: LatLng(lat, lng),
-          placeId: venue.placeId,
-          host: event.host,
-          events: [event],
-          main: true,
-          live: event.status == 'live');
-      _openMapEvent(pin);
-    } catch (_) {
-      // Map Feed remains usable when a linked event is no longer visible.
+          ),
+          preferVenueMarker: true);
+      _focusEventPoint(point);
+      return;
     }
+    _openMapEvent(MapEventPin(
+      id: venue.placeId ??
+          'pin:${lat.toStringAsFixed(6)},${lng.toStringAsFixed(6)}',
+      point: point,
+      placeId: venue.placeId,
+      host: event.host,
+      events: [event],
+      main: true,
+      live: event.status == 'live',
+    ));
   }
 
   void _closeEventPanel() {
@@ -649,22 +689,29 @@ class _MapFeedViewState extends State<MapFeedView>
     });
     _projectItems();
     if (!_directions.guiding && !_directions.directionsRequested) {
-      final safe = MediaQuery.paddingOf(context);
-      _inspectMapPoint(
-          pin.point, safe + const EdgeInsets.fromLTRB(20, 56, 52, 115),
-          minZoom: 16);
+      _focusEventPoint(pin.point);
     }
   }
+
+  void _focusEventPoint(LatLng point) => _inspectMapPoint(
+      point,
+      MediaQuery.paddingOf(context) +
+          const EdgeInsets.fromLTRB(20, 56, 52, 115),
+      minZoom: 16);
 
   Future<void> _openEventDetails(CalendarEvent event) async {
     if (_openingEventDetails) return;
     _openingEventDetails = true;
     final camera = _map?.cameraPosition;
+    CalendarEvent? requestedEvent;
     try {
-      await context.push<void>(event.location);
+      requestedEvent = await context.push<CalendarEvent>(event.location,
+          extra: eventDetailsFromMap);
     } finally {
       _openingEventDetails = false;
-      if (mounted &&
+      if (mounted && requestedEvent != null) {
+        _focusEventVenue(requestedEvent);
+      } else if (mounted &&
           !kIsWeb &&
           (defaultTargetPlatform == TargetPlatform.android ||
               defaultTargetPlatform == TargetPlatform.iOS)) {
@@ -999,6 +1046,7 @@ class _MapFeedViewState extends State<MapFeedView>
     final point = _cachedLocation;
     final map = _map;
     if (_cachedCameraApplied ||
+        _pendingEventLink != null ||
         !_styleReady ||
         map == null ||
         point == null ||
@@ -1585,7 +1633,8 @@ class _MapFeedViewState extends State<MapFeedView>
           _styleReady = true;
         });
         _refreshItems(invalidate: true);
-        unawaited(_openLinkedMapEvent());
+        await _openLinkedMapEvent();
+        if (!mounted || _map != map || style != _style) return;
         if (_directions.destination != null) {
           unawaited(_drawDirections());
           _projectPosition();
