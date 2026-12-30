@@ -27,6 +27,7 @@ import 'package:chatterloop_app/views/notes/note_editor_view.dart';
 import 'package:chatterloop_app/views/calendar/calendar_view.dart';
 import 'package:chatterloop_app/views/calendar/event_details_view.dart';
 import 'package:chatterloop_app/views/calendar/event_widgets.dart';
+import 'package:chatterloop_app/views/calendar/profile_events_view.dart';
 import 'package:chatterloop_app/views/auth/setup_view.dart';
 import 'package:chatterloop_app/views/calls/active_call_view.dart';
 import 'package:chatterloop_app/views/calls/incoming_call_view.dart';
@@ -677,6 +678,21 @@ GoRouter buildAppRouter(
                 ),
               ),
             ),
+          ),
+          GoRoute(
+            path: '/events/profile/:entityId',
+            pageBuilder: (c, s) {
+              final entityId = s.pathParameters['entityId']!;
+              return _clPage(
+                  s,
+                  _EventApiScreen(
+                    key: ValueKey(entityId),
+                    title: 'Events',
+                    fallback: '/calendar',
+                    buildScreen: (_, api, back) => ProfileEventsScreen(
+                        api: api, entityId: entityId, onBack: back),
+                  ));
+            },
           ),
           GoRoute(
             path: '/events/:eventId',

@@ -37,6 +37,7 @@ class EventDetailsScreen extends StatefulWidget {
 
 class _EventDetailsScreenState extends State<EventDetailsScreen> {
   late Future<CalendarEvent> _event = _load();
+  late bool _showNotifications = widget.openNotifications;
   bool _working = false;
   String? _problem;
   String? _notice;
@@ -181,12 +182,20 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
         future: _event,
         builder: (context, snapshot) {
           final event = snapshot.data;
-          if (widget.openNotifications &&
+          if (_showNotifications &&
               event != null &&
               event.canManage &&
               event.access != 'only_me') {
-            return EventNotificationsScreen(
-                api: widget.api, event: event, onBack: widget.onBack);
+            void closeNotifications() =>
+                setState(() => _showNotifications = false);
+            return PopScope(
+              canPop: false,
+              onPopInvokedWithResult: (didPop, _) {
+                if (!didPop) closeNotifications();
+              },
+              child: EventNotificationsScreen(
+                  api: widget.api, event: event, onBack: closeNotifications),
+            );
           }
           return _details(snapshot);
         },
@@ -253,6 +262,23 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
                       ),
                     ]),
                   ],
+                  if (widget.onMap != null &&
+                      !event.isRestricted &&
+                      event.venue?.latitude != null &&
+                      event.venue?.longitude != null) ...[
+                    const SizedBox(height: 10),
+                    EventSection(children: [
+                      EventRow(
+                        title: 'View on map',
+                        subtitle: event.venue!.label.isEmpty
+                            ? 'Dropped pin'
+                            : event.venue!.label,
+                        leading:
+                            const EventGlyph(icon: Icons.location_on_outlined),
+                        onTap: () => widget.onMap!(event),
+                      )
+                    ]),
+                  ],
                   if ((event.joined || event.canManage) && !event.isOver) ...[
                     const SizedBox(height: 10),
                     const EventSection(children: [
@@ -268,6 +294,7 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
       );
 
   Widget _overview(CalendarEvent event, {required bool blocked}) {
+    final venue = event.venue;
     final date = event.startsAt;
     final zone = widget.viewerTimeZone;
     final local = date == null
@@ -278,7 +305,6 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
     final original = date == null || event.timeZone.isEmpty
         ? null
         : eventWallTime(date, event.timeZone);
-    final venue = event.venue;
     final description = event.description;
     final actions = _actions(event, blocked);
     final times = eventRange(event, zone: zone, includeDate: true);
@@ -491,7 +517,6 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
     if (event.isRestricted || event.isOver) return const [];
     final room = event.conference;
     final external = Uri.tryParse(event.externalMeetingUrl ?? '');
-    final venue = event.venue;
     return [
       if (room != null && room.slug.isNotEmpty)
         EventRow(
@@ -507,15 +532,6 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
           subtitle: external.host,
           leading: const EventGlyph(icon: Icons.link),
           onTap: () => openEventUrl(external),
-        ),
-      if (widget.onMap != null &&
-          venue?.latitude != null &&
-          venue?.longitude != null)
-        EventRow(
-          title: 'View on map',
-          subtitle: venue!.label,
-          leading: const EventGlyph(icon: Icons.map_outlined),
-          onTap: () => widget.onMap!(event),
         ),
     ];
   }

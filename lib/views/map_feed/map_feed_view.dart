@@ -599,11 +599,25 @@ class _MapFeedViewState extends State<MapFeedView>
     try {
       final api = await EventApi.open();
       final event = await api.detail(id, occurrenceKey: occurrence);
-      if (!mounted || _loadedEventLink != key || event.isOver) return;
+      if (!mounted || _loadedEventLink != key) return;
       final venue = event.venue;
       final lat = venue?.latitude;
       final lng = venue?.longitude;
       if (venue == null || lat == null || lng == null) return;
+      if (event.isOver) {
+        if (!_directions.guiding) {
+          _directions.selectPlace(MapPlace(
+            venue.label.isEmpty ? 'Dropped pin' : venue.label,
+            venue.address,
+            LatLng(lat, lng),
+            placeId: venue.placeId,
+            isDroppedPin: venue.placeId == null,
+            type: venue.type,
+            isVerified: venue.isVerified,
+          ));
+        }
+        return;
+      }
       final pin = MapEventPin(
           id: venue.placeId ??
               'pin:${lat.toStringAsFixed(6)},${lng.toStringAsFixed(6)}',

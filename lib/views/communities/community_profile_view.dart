@@ -15,6 +15,7 @@ import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
 import 'package:chatterloop_app/models/user_models/community_model.dart';
 import 'package:chatterloop_app/models/user_models/realm_model.dart';
 import 'package:chatterloop_app/views/profile/widgets/profile_header.dart';
+import 'package:chatterloop_app/views/calendar/profile_events_view.dart';
 import 'community_widgets.dart';
 import 'package:chatterloop_app/core/ui/cl_alerts.dart';
 import 'package:chatterloop_app/core/reusables/widgets/confirm_dialog.dart';
@@ -345,14 +346,23 @@ class _CommunityProfileViewState extends State<CommunityProfileView>
                                         '/${Uri.encodeComponent(community.slug ?? community.realmId)}/map')),
                                 const SizedBox(height: 8),
                               ],
-                              CommunitySectionTabs(
-                                  labels: const ['Posts', 'Members'],
-                                  selected: _section,
-                                  onSelected: (value) =>
-                                      setState(() => _section = value)),
                             ]),
                           ),
                         ])),
+                    if (!community.isPrivate || community.isMember)
+                      ProfileEventsWidget(entityId: community.entityId),
+                    ColoredBox(
+                      color: p.surface,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: CommunitySectionTabs(
+                          labels: const ['Posts', 'Members'],
+                          selected: _section,
+                          onSelected: (value) =>
+                              setState(() => _section = value),
+                        ),
+                      ),
+                    ),
                     if (community.isPrivate && !community.isMember)
                       const Padding(
                           padding: EdgeInsets.all(14),

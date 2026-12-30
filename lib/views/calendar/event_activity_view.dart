@@ -203,18 +203,10 @@ class _EventNotificationsScreenState extends State<EventNotificationsScreen> {
   @override
   Widget build(BuildContext context) => CLScreen(
         backgroundColor: cl(context).bg,
-        appBar: AppBar(
-          leading: widget.onBack == null
-              ? null
-              : BackButton(onPressed: widget.onBack),
-          title: const Text('Notifications'),
-          actions: [
-            Padding(
-              padding: const EdgeInsets.only(right: CLSpacing.contentGutter),
-              child: Center(child: CLCountPill(count: _count)),
-            ),
-          ],
-        ),
+        appBar: eventAppBar(context, 'Notifications',
+            subtitle: widget.event.title,
+            onBack: widget.onBack,
+            action: CLCountPill(count: _count)),
         body: RefreshIndicator(
           onRefresh: _load,
           child: ListView(

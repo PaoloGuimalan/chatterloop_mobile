@@ -253,18 +253,33 @@ class EventAvatar extends StatelessWidget {
 }
 
 AppBar eventAppBar(BuildContext context, String title,
-    {Widget? action, VoidCallback? onBack}) {
+    {String? subtitle, Widget? action, VoidCallback? onBack}) {
   final p = cl(context);
+  final heading = Text(title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+          fontSize: CLType.screenTitle, fontWeight: FontWeight.w700));
   return AppBar(
     backgroundColor: p.surface,
     foregroundColor: p.text,
     titleSpacing: 0,
     leading: BackButton(onPressed: onBack),
-    title: Text(title,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(
-            fontSize: CLType.screenTitle, fontWeight: FontWeight.w700)),
+    toolbarHeight: subtitle == null ? null : 58,
+    title: subtitle == null
+        ? heading
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              heading,
+              Text(subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: eventText(context, CLType.caption,
+                      muted: true, weight: FontWeight.w400))
+            ],
+          ),
     actions: [
       if (action != null)
         Padding(

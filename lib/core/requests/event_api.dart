@@ -7,12 +7,57 @@ import 'package:dio/dio.dart';
 
 typedef EventJson = Map<String, dynamic>;
 typedef EventPage<T> = ({List<T> items, bool more});
+typedef ProfileEventsPage = ({
+  ProfileEventOwner owner,
+  List<ProfileEvent> items,
+  bool more,
+});
 
 String eventLocation(String eventId, {String? occurrenceKey}) => Uri(
       pathSegments: ['', 'events', eventId],
       queryParameters:
           occurrenceKey == null ? null : {'occurrence': occurrenceKey},
     ).toString();
+
+enum ProfileEventScope { all, hosted, joined }
+
+class ProfileEventOwner {
+  ProfileEventOwner.fromJson(EventJson json)
+      : id = '${json['id'] ?? ''}',
+        name = '${json['name'] ?? ''}',
+        handle = '${json['handle'] ?? ''}',
+        type = '${json['type'] ?? ''}',
+        profile = json['profile'] as String?;
+
+  final String id;
+  final String name;
+  final String handle;
+  final String type;
+  final String? profile;
+}
+
+class ProfileEvent {
+  ProfileEvent.fromJson(EventJson json)
+      : id = '${json['id'] ?? ''}',
+        occurrence = json['occurrence_id'] as String?,
+        title = '${json['title'] ?? ''}',
+        startsAt = _date(json['starts_at']),
+        endsAt = _date(json['ends_at']),
+        venue = json['venue_label'] as String?,
+        access = '${json['access'] ?? 'public'}',
+        hosted = json['relation'] == 'hosted';
+
+  final String id;
+  final String? occurrence;
+  final String title;
+  final DateTime? startsAt;
+  final DateTime? endsAt;
+  final String? venue;
+  final String access;
+  final bool hosted;
+
+  String get location => eventLocation(id, occurrenceKey: occurrence);
+}
 
 enum CalendarScope {
   all('All events'),
@@ -399,6 +444,24 @@ class EventApi {
 
   Future<CalendarEvent> detail(String id, {String? occurrenceKey}) async =>
       CalendarEvent.fromJson(await _request(_event(id, occurrenceKey)));
+
+  Future<ProfileEventsPage> profileEvents(String entityId,
+      {ProfileEventScope scope = ProfileEventScope.all,
+      int page = 1,
+      int pageSize = 20}) async {
+    final data = await _request(
+        '$_root' 'profiles/${Uri.encodeComponent(entityId)}/',
+        query: {
+          'scope': scope.name,
+          'page': page,
+          'page_size': pageSize,
+        });
+    return (
+      owner: ProfileEventOwner.fromJson(_json(data['owner']) ?? const {}),
+      items: _results(data, ProfileEvent.fromJson),
+      more: data['next'] != null,
+    );
+  }
 
   Future<CalendarEvent> seriesForEdit(String id) async =>
       CalendarEvent.fromJson(await _request(_event(id), query: {'edit': '1'}));

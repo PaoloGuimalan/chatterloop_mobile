@@ -1,4 +1,5 @@
 import 'widgets/submissions_feed.dart';
+import 'package:chatterloop_app/views/calendar/profile_events_view.dart';
 // Read-only profile for a page/realm - the counterpart to
 // user_profile_view.dart, and deliberately built on the same ProfileHeader
 // hero so the two read as one screen with different content rather than two
@@ -378,6 +379,8 @@ class _RealmProfileScreenState extends State<RealmProfileScreen> {
                         const SizedBox(height: 10),
                         _details(p, realm),
                         const SizedBox(height: 16),
+                        if (realm.type == 'page')
+                          ProfileEventsWidget(entityId: realm.entityId),
                         // A page is an entity like any other here. NOT gated on
                         // is_admin: administering a page isn't being it. While
                         // you're acting as your personal account this profile is

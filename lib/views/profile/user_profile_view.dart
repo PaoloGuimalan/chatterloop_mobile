@@ -1,4 +1,5 @@
 import 'widgets/submissions_feed.dart';
+import 'package:chatterloop_app/views/calendar/profile_events_view.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/redux/state.dart';
@@ -743,6 +744,8 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                         // profile's feed just to render an empty section is a
                         // request that can only ever come back empty.
                         if (profile!.canView) ...[
+                          if (auth.auth == true)
+                            ProfileEventsWidget(entityId: profile!.entityId),
                           // Sits directly above the feed, like web's. Gated on
                           // the same canView as the feed itself: writing on a
                           // profile means tagging its owner in a post, and a
