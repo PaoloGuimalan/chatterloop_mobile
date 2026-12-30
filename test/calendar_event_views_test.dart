@@ -2,19 +2,25 @@ import 'dart:async';
 
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
+import 'package:chatterloop_app/core/redux/store.dart';
+import 'package:chatterloop_app/core/redux/types.dart';
 import 'package:chatterloop_app/core/requests/event_api.dart';
 import 'package:chatterloop_app/core/requests/map_items_api.dart';
+import 'package:chatterloop_app/models/redux_models/dispatch_model.dart';
 import 'package:chatterloop_app/models/user_models/realm_model.dart';
+import 'package:chatterloop_app/models/user_models/user_auth_model.dart';
 import 'package:chatterloop_app/views/calendar/calendar_view.dart';
 import 'package:chatterloop_app/views/calendar/event_details_view.dart';
 import 'package:chatterloop_app/views/calendar/event_form_view.dart';
 import 'package:chatterloop_app/views/calendar/event_venue_picker.dart';
 import 'package:chatterloop_app/views/calendar/event_widgets.dart';
+import 'package:chatterloop_app/views/calendar/profile_events_view.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_event_pins.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_items_controller.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 const _host = EventHost(name: 'Marina Makers', type: 'community');
@@ -51,6 +57,7 @@ class _FixtureApi extends EventApi {
   _FixtureApi() : super(client: Dio());
 
   final searches = <(CalendarScope, Completer<List<CalendarEvent>>)>[];
+  final profileLoads = <Completer<ProfileEventsPage>>[];
   final decisions = <(String, String, String)>[];
   final acknowledgements = <List<String>>[];
   var requestStatus = 'pending';
@@ -71,6 +78,16 @@ class _FixtureApi extends EventApi {
   Future<EventPage<RealmPerson>> members(
           String id, String search, int page) async =>
       (items: const [_member], more: false);
+
+  @override
+  Future<ProfileEventsPage> profileEvents(String entityId,
+      {ProfileEventScope scope = ProfileEventScope.all,
+      int page = 1,
+      int pageSize = 20}) {
+    final result = Completer<ProfileEventsPage>();
+    profileLoads.add(result);
+    return result.future;
+  }
 
   @override
   Future<EventNotificationsPage> notifications(String id, int page) async => (
@@ -128,6 +145,76 @@ Future<void> _mount(WidgetTester tester, Widget widget,
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('profile Events stays visible through loading, retry and refresh',
+      (tester) async {
+    final previousAuth = appStore.state.userAuth;
+    appStore.dispatch(DispatchModel(
+        setUserAuthT,
+        UserAuth(
+            true,
+            UserAccount.fromDjangoJwt({'id': 'member', 'username': 'jamie'},
+                personalEntityId: 'viewer-entity'))));
+    addTearDown(
+        () => appStore.dispatch(DispatchModel(setUserAuthT, previousAuth)));
+
+    final api = _FixtureApi();
+    final router = GoRouter(routes: [
+      GoRoute(
+          path: '/',
+          builder: (_, __) => Scaffold(
+              body: ProfileEventsWidget(entityId: 'profile', api: api))),
+      GoRoute(
+          path: '/events/profile/profile',
+          builder: (_, __) => const Scaffold(body: Text('All profile events'))),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(MaterialApp.router(
+      routerConfig: router,
+      theme: buildCLTheme(Brightness.light),
+    ));
+
+    final skeleton = find.byType(CLSkeleton);
+    final viewMore = find.widgetWithText(TextButton, 'View more');
+    expect(find.text('Events'), findsOneWidget);
+    expect(tester.widget<TextButton>(viewMore).onPressed, isNotNull);
+    expect(skeleton, findsNWidgets(2)); // Title and date in one event row.
+    expect(find.text('No upcoming events'), findsNothing);
+
+    api.profileLoads.single.completeError(StateError('Connection interrupted'));
+    await tester.pumpAndSettle();
+    expect(find.text('Events'), findsOneWidget);
+    expect(find.text('Couldn’t load events'), findsOneWidget);
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    expect(skeleton, findsNWidgets(2));
+
+    final owner = ProfileEventOwner.fromJson({'id': 'profile'});
+    final item = ProfileEvent.fromJson({
+      'id': 'harbor-sketch-walk',
+      'title': 'Harbor sketch walk',
+      'starts_at': '2027-01-09T10:00:00',
+    });
+    api.profileLoads.last.complete((owner: owner, items: [item], more: false));
+    await tester.pumpAndSettle();
+    expect(find.text(item.title), findsOneWidget);
+    expect(skeleton, findsNothing);
+
+    await tester.tap(viewMore);
+    await tester.pumpAndSettle();
+    expect(find.text('All profile events'), findsOneWidget);
+    router.pop();
+    await tester.pumpAndSettle();
+    expect(api.profileLoads, hasLength(3));
+    expect(find.text(item.title), findsOneWidget);
+    expect(skeleton, findsNothing);
+
+    api.profileLoads.last
+        .complete((owner: owner, items: <ProfileEvent>[], more: false));
+    await tester.pumpAndSettle();
+    expect(find.text('Events'), findsOneWidget);
+    expect(find.text('No upcoming events'), findsOneWidget);
+  });
 
   testWidgets('Event form blocks reversed times and accepts an overnight date',
       (tester) async {

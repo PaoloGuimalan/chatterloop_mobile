@@ -20,9 +20,10 @@ String _dateLine(ProfileEvent event) {
 }
 
 class ProfileEventsWidget extends StatelessWidget {
-  const ProfileEventsWidget({super.key, required this.entityId});
+  const ProfileEventsWidget({super.key, required this.entityId, this.api});
 
   final String entityId;
+  final EventApi? api;
 
   @override
   Widget build(BuildContext context) {
@@ -37,15 +38,18 @@ class ProfileEventsWidget extends StatelessWidget {
         return viewer.isEmpty
             ? const SizedBox.shrink()
             : _ProfileEventsPreview(
-                key: ValueKey((entityId, viewer)), entityId: entityId);
+                key: ValueKey((entityId, viewer)),
+                entityId: entityId,
+                api: api);
       },
     );
   }
 }
 
 class _ProfileEventsPreview extends StatefulWidget {
-  const _ProfileEventsPreview({super.key, required this.entityId});
+  const _ProfileEventsPreview({super.key, required this.entityId, this.api});
   final String entityId;
+  final EventApi? api;
 
   @override
   State<_ProfileEventsPreview> createState() => _ProfileEventsPreviewState();
@@ -55,27 +59,44 @@ class _ProfileEventsPreviewState extends State<_ProfileEventsPreview> {
   late Future<ProfileEventsPage> _events = _load();
 
   Future<ProfileEventsPage> _load() async =>
-      (await EventApi.open()).profileEvents(widget.entityId, pageSize: 2);
+      (widget.api ?? await EventApi.open())
+          .profileEvents(widget.entityId, pageSize: 2);
+
+  void _reload() {
+    final events = _load();
+    setState(() {
+      _events = events;
+    });
+  }
 
   Future<void> _open(String location) async {
     await context.push<void>(location);
-    if (mounted) setState(() => _events = _load());
+    if (mounted) _reload();
   }
 
   @override
   Widget build(BuildContext context) => FutureBuilder<ProfileEventsPage>(
         future: _events,
         builder: (context, snapshot) {
-          final events = snapshot.hasError ? null : snapshot.data?.items;
-          if (events == null) return const SizedBox.shrink();
+          final loading = !snapshot.hasData &&
+              snapshot.connectionState != ConnectionState.done;
           return Padding(
             padding: const EdgeInsets.fromLTRB(CLSpacing.contentGutter, 0,
                 CLSpacing.contentGutter, CLSpacing.profileSectionGap),
-            child: ProfileEventsCard(
-              events: events,
-              onMore: () => _open(
-                  '/events/profile/${Uri.encodeComponent(widget.entityId)}'),
-              onEvent: (event) => _open(event.location),
+            child: AnimatedSize(
+              alignment: Alignment.topCenter,
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              child: ProfileEventsCard(
+                events: snapshot.data?.items ?? const [],
+                loading: loading,
+                onRetry: !loading && snapshot.hasError ? _reload : null,
+                onMore: () => _open(
+                    '/events/profile/${Uri.encodeComponent(widget.entityId)}'),
+                onEvent: (event) => _open(event.location),
+              ),
             ),
           );
         },
@@ -87,16 +108,20 @@ class ProfileEventsCard extends StatelessWidget {
       {super.key,
       required this.events,
       required this.onMore,
-      required this.onEvent});
+      required this.onEvent,
+      this.loading = false,
+      this.onRetry});
   final List<ProfileEvent> events;
   final VoidCallback onMore;
   final ValueChanged<ProfileEvent> onEvent;
+  final bool loading;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
     final p = cl(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final empty = events.isEmpty;
+    final empty = events.isEmpty && !loading && onRetry == null;
     return CLCard(
       padding: const EdgeInsets.all(1),
       child: ClipRRect(
@@ -143,7 +168,21 @@ class ProfileEventsCard extends StatelessWidget {
                   ),
                 ]),
               ),
-              if (empty)
+              if (loading)
+                const _ProfileEventSkeleton()
+              else if (onRetry != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(11, 0, 11, 4),
+                  child: Row(children: [
+                    Expanded(
+                      child: Text('Couldn’t load events',
+                          style:
+                              eventText(context, CLType.caption, muted: true)),
+                    ),
+                    TextButton(onPressed: onRetry, child: const Text('Retry')),
+                  ]),
+                )
+              else if (empty)
                 Container(
                   constraints: const BoxConstraints(minHeight: 39),
                   padding:
@@ -196,6 +235,42 @@ class ProfileEventsCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _ProfileEventSkeleton extends StatelessWidget {
+  const _ProfileEventSkeleton();
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        label: 'Loading upcoming events',
+        liveRegion: true,
+        child: TickerMode(
+          enabled: !MediaQuery.disableAnimationsOf(context),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(11, 0, 11, 4),
+            child: LayoutBuilder(
+              builder: (context, constraints) => SizedBox(
+                height: 44,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    CLSkeleton(
+                        width: constraints.maxWidth * .43,
+                        height: 12,
+                        borderRadius: BorderRadius.circular(3.5)),
+                    const SizedBox(height: 7),
+                    CLSkeleton(
+                        width: constraints.maxWidth * .32,
+                        height: 9,
+                        borderRadius: BorderRadius.circular(3.5)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
 class _CalendarIllustration extends CustomPainter {
