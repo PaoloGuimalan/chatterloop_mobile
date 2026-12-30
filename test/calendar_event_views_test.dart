@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/requests/event_api.dart';
-import 'package:chatterloop_app/core/requests/map_directions_api.dart';
 import 'package:chatterloop_app/core/requests/map_items_api.dart';
 import 'package:chatterloop_app/models/user_models/realm_model.dart';
 import 'package:chatterloop_app/views/calendar/calendar_view.dart';
@@ -59,20 +58,6 @@ class _FixtureApi extends EventApi {
   @override
   Future<CalendarEvent> detail(String id, {String? occurrenceKey}) async =>
       _event;
-
-  @override
-  Future<EventPage<EventVenue>> searchPlaces(String search, int page) async => (
-        items: const [
-          EventVenue(label: 'Harbor Gallery', placeToken: 'provider-token'),
-          EventVenue(
-              label: 'Harbor Coffee',
-              address: '47 Marina View',
-              placeId: 'fixture-place',
-              type: MapPlaceType.amenity,
-              isVerified: true),
-        ],
-        more: false,
-      );
 
   @override
   Future<List<CalendarEvent>> calendar(DateTime start, DateTime end,
@@ -204,9 +189,28 @@ void main() {
     expect(tester.widget<CLBtn>(save).onPressed, isNotNull);
   });
 
-  testWidgets('Venue search shows saved Places before provider results',
+  testWidgets(
+      'Venue search requests up to 10 results and shows saved Places first',
       (tester) async {
-    final api = _FixtureApi();
+    final requests = <RequestOptions>[];
+    final client = Dio();
+    addTearDown(client.close);
+    client.interceptors.add(InterceptorsWrapper(onRequest: (request, handler) {
+      requests.add(request);
+      handler.resolve(Response<EventJson>(requestOptions: request, data: {
+        'places': [
+          {'name': 'Harbor Gallery', 'place_token': 'provider-token'},
+          {
+            'name': 'Harbor Coffee',
+            'address': '47 Marina View',
+            'place_id': 'fixture-place',
+            'type': 'amenity',
+            'is_verified': true,
+          },
+        ],
+      }));
+    }));
+    final api = EventApi(client: client);
     EventVenue? chosen;
     await _mount(
         tester,
@@ -225,6 +229,8 @@ void main() {
     await tester.enterText(find.byType(TextField), 'Harbor');
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
+    expect(requests.single.path, '/api/maps/places');
+    expect(requests.single.queryParameters, {'q': 'Harbor', 'limit': 10});
     expect(tester.getTopLeft(find.text('Suggested places')).dy,
         lessThan(tester.getTopLeft(find.text('More places')).dy));
     expect(tester.getTopLeft(find.text('Harbor Coffee')).dy,

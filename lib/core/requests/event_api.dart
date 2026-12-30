@@ -430,7 +430,7 @@ class EventApi {
       return (items: const <EventVenue>[], more: false);
     }
     final json =
-        await _request('/api/maps/places', query: {'q': search, 'limit': 15});
+        await _request('/api/maps/places', query: {'q': search, 'limit': 10});
     return (
       items: (json['places'] as List? ?? const [])
           .whereType<EventJson>()
