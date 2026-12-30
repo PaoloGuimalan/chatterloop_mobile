@@ -24,69 +24,82 @@ Future<({EventVenue? venue})?> showEventVenuePicker(
   EventHost? host,
   EventPinMapBuilder? pinMapBuilder,
 }) async {
-  final mode = await showEventSheet<_VenueMode>(
-    context,
-    'Choose a venue',
-    Builder(
-      builder: (sheet) => EventSheetList(children: [
-        EventRow(
-          title: 'Search Places',
-          subtitle: 'Find an establishment, landmark, or address.',
-          leading: const EventGlyph(icon: Icons.search),
-          onTap: () => Navigator.pop(sheet, _VenueMode.search),
-        ),
-        EventRow(
-          title: 'Use a saved Map Item',
-          subtitle: 'Select a Place or pin you already saved.',
-          leading: const EventGlyph(icon: Icons.bookmark_outline),
-          onTap: () => Navigator.pop(sheet, _VenueMode.saved),
-        ),
-        EventRow(
-          title: 'Pin on map',
-          subtitle: 'Drop a pin at the meeting location.',
-          leading: const EventGlyph(icon: Icons.location_on_outlined),
-          onTap: () => Navigator.pop(sheet, _VenueMode.pin),
-        ),
-        if (current != null)
-          CLBtn(
-            label: 'Remove venue',
-            variant: CLBtnVariant.ghost,
-            onPressed: () => Navigator.pop(sheet, _VenueMode.remove),
+  while (true) {
+    if (!context.mounted) return null;
+    final mode = await showEventSheet<_VenueMode>(
+      context,
+      'Choose a venue',
+      Builder(
+        builder: (sheet) => EventSheetList(children: [
+          EventRow(
+            title: 'Search Places',
+            subtitle: 'Find an establishment, landmark, or address.',
+            leading: const EventGlyph(icon: Icons.search),
+            onTap: () => Navigator.pop(sheet, _VenueMode.search),
           ),
-      ]),
-    ),
-  );
-  if (!context.mounted || mode == null) return null;
-  if (mode == _VenueMode.remove) return (venue: null);
-  final selection = switch (mode) {
-    _VenueMode.search => showEventSheet<EventVenue>(
-        context,
-        'Search Places',
-        EventSearchPicker<EventVenue>(
-          hint: 'Search for a place',
-          searchMinimum: 2,
-          load: api.searchPlaces,
-          item: (sheet, item) => _venueRow(sheet, item),
-          empty: 'No Places found.',
+          EventRow(
+            title: 'Use a saved Map Item',
+            subtitle: 'Select a Place or pin you already saved.',
+            leading: const EventGlyph(icon: Icons.bookmark_outline),
+            onTap: () => Navigator.pop(sheet, _VenueMode.saved),
+          ),
+          EventRow(
+            title: 'Pin on map',
+            subtitle: 'Drop a pin at the meeting location.',
+            leading: const EventGlyph(icon: Icons.location_on_outlined),
+            onTap: () => Navigator.pop(sheet, _VenueMode.pin),
+          ),
+          if (current != null)
+            CLBtn(
+              label: 'Remove venue',
+              variant: CLBtnVariant.ghost,
+              onPressed: () => Navigator.pop(sheet, _VenueMode.remove),
+            ),
+        ]),
+      ),
+    );
+    if (!context.mounted || mode == null) return null;
+    if (mode == _VenueMode.remove) return (venue: null);
+    var back = false;
+    void goBack(BuildContext sheet) {
+      back = true;
+      Navigator.pop(sheet);
+    }
+
+    final selection = switch (mode) {
+      _VenueMode.search => showEventSheet<EventVenue>(
+          context,
+          'Search Places',
+          EventSearchPicker<EventVenue>(
+            hint: 'Search for a place',
+            searchMinimum: 2,
+            load: api.searchPlaces,
+            item: (sheet, item) => _venueRow(sheet, item),
+            empty: 'No Places found.',
+          ),
+          tall: true,
+          onBack: goBack,
         ),
-        tall: true,
-      ),
-    _VenueMode.saved => showEventSheet<EventVenue>(
-        context,
-        'Saved Map Items',
-        _SavedVenuePicker(api: api, host: host),
-        tall: true,
-      ),
-    _VenueMode.pin => showEventSheet<EventVenue>(
-        context,
-        'Pin on map',
-        EventPinPicker(current: current, mapBuilder: pinMapBuilder),
-        tall: true,
-      ),
-    _ => null,
-  };
-  final venue = await selection;
-  return venue == null ? null : (venue: venue);
+      _VenueMode.saved => showEventSheet<EventVenue>(
+          context,
+          'Saved Map Items',
+          _SavedVenuePicker(api: api, host: host),
+          tall: true,
+          onBack: goBack,
+        ),
+      _VenueMode.pin => showEventSheet<EventVenue>(
+          context,
+          'Pin on map',
+          EventPinPicker(current: current, mapBuilder: pinMapBuilder),
+          tall: true,
+          onBack: goBack,
+        ),
+      _ => null,
+    };
+    final venue = await selection;
+    if (back) continue;
+    return venue == null ? null : (venue: venue);
+  }
 }
 
 Widget _venueRow(BuildContext context, EventVenue venue) => EventRow(

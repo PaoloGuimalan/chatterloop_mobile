@@ -44,6 +44,7 @@ class MapFeedDirectionsView extends StatefulWidget {
     required this.onEnableLocation,
     required this.onLayout,
     this.itemsPanel,
+    this.eventPanel,
     this.itemDetails,
     this.placeMetadata,
     this.placeDetails,
@@ -65,6 +66,7 @@ class MapFeedDirectionsView extends StatefulWidget {
   final VoidCallback onEnableLocation;
   final ValueChanged<MapFeedPanelLayout> onLayout;
   final Widget? itemsPanel;
+  final Widget? eventPanel;
   final Widget? itemDetails;
   final Widget? placeMetadata;
   final Widget? placeDetails;
@@ -174,11 +176,14 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
               limits.maxHeight - top - 60 - (keyboard > 0 ? 0 : safe.bottom));
           _measure(landscape);
           return PopScope(
-            canPop: !direction.searching && widget.itemsPanel == null,
+            canPop: !direction.searching &&
+                widget.itemsPanel == null &&
+                widget.eventPanel == null,
             onPopInvokedWithResult: (didPop, _) {
               if (!didPop && direction.searching) {
                 _closeSearch();
-              } else if (!didPop && widget.itemsPanel != null) {
+              } else if (!didPop &&
+                  (widget.itemsPanel != null || widget.eventPanel != null)) {
                 widget.onCloseItems?.call();
               }
             },
@@ -212,7 +217,9 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
                     child: _instruction(context),
                   ),
                 if (!direction.searching &&
-                    (widget.itemsPanel != null || direction.showPanel))
+                    (widget.eventPanel != null ||
+                        widget.itemsPanel != null ||
+                        direction.showPanel))
                   Positioned(
                     bottom: bottomInset + (landscape && !docked ? 8 : 0),
                     left: landscape ? left : 0,
@@ -236,9 +243,11 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
                             child: SingleChildScrollView(
                               key: ValueKey(widget.savingPlace
                                   ? 'save-place'
-                                  : widget.itemsPanel == null
-                                      ? 'directions'
-                                      : 'items-list'),
+                                  : widget.eventPanel != null
+                                      ? 'event-details'
+                                      : widget.itemsPanel == null
+                                          ? 'directions'
+                                          : 'items-list'),
                               primary: false,
                               padding: EdgeInsets.fromLTRB(
                                 landscape ? 12 : left,
@@ -246,7 +255,8 @@ class _MapFeedDirectionsViewState extends State<MapFeedDirectionsView> {
                                 landscape ? 12 : right,
                                 10 + safe.bottom * (1 - widget.tabProgress),
                               ),
-                              child: widget.itemsPanel ??
+                              child: widget.eventPanel ??
+                                  widget.itemsPanel ??
                                   _panel(context, landscape),
                             ),
                           ),

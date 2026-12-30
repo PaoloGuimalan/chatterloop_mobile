@@ -36,6 +36,7 @@ class CalendarEvent {
     this.canManage = false,
     this.canJoin = false,
     this.canRequest = false,
+    bool? canLeave,
     this.inviteId,
     this.startsAt,
     this.endsAt,
@@ -50,7 +51,7 @@ class CalendarEvent {
     this.startsLocal,
     this.endsLocal,
     this.isRescheduled = false,
-  });
+  }) : canLeave = canLeave ?? (joined && !canManage);
 
   factory CalendarEvent.fromJson(EventJson json) => CalendarEvent(
         id: '${json['id']}',
@@ -64,6 +65,7 @@ class CalendarEvent {
         canManage: json['can_manage'] == true,
         canJoin: json['can_join'] == true,
         canRequest: json['can_request'] == true,
+        canLeave: json['can_leave'] as bool?,
         inviteId: json['invite_id'] as String?,
         startsAt: _date(json['starts_at']),
         endsAt: _date(json['ends_at']),
@@ -102,6 +104,7 @@ class CalendarEvent {
   final bool canManage;
   final bool canJoin;
   final bool canRequest;
+  final bool canLeave;
   final String? inviteId;
   final DateTime? startsAt;
   final DateTime? endsAt;
@@ -493,6 +496,11 @@ class EventApi {
           await _request('${_event(id)}members/',
               query: {'search': search, 'page': page}),
           RealmPerson.fromMemberJson);
+
+  Future<void> removeMember(String id, String memberId) async {
+    await _request('${_event(id)}members/${Uri.encodeComponent(memberId)}/',
+        method: 'DELETE');
+  }
 
   Future<EventNotificationsPage> notifications(String id, int page) async {
     final json =

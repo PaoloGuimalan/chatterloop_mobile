@@ -116,8 +116,12 @@ class _FixtureApi extends EventApi {
   }
 }
 
-Future<void> _mount(WidgetTester tester, Widget widget) => tester.pumpWidget(
-      MaterialApp(theme: buildCLTheme(Brightness.light), home: widget),
+Future<void> _mount(WidgetTester tester, Widget widget,
+        {TargetPlatform? platform}) =>
+    tester.pumpWidget(
+      MaterialApp(
+          theme: buildCLTheme(Brightness.light).copyWith(platform: platform),
+          home: widget),
     );
 
 void main() {
@@ -175,8 +179,8 @@ void main() {
     await tester.pumpAndSettle();
     final management = find.byWidgetPredicate(
         (widget) => widget is EventSection && widget.title == 'Manage event');
-    final notifications = find.descendant(
-        of: management, matching: find.text('Notifications'));
+    final notifications =
+        find.descendant(of: management, matching: find.text('Notifications'));
     expect(notifications, findsOneWidget);
     expect(tester.getTopLeft(notifications).dy,
         lessThan(tester.getTopLeft(find.text('Join requests')).dy));
@@ -204,7 +208,7 @@ void main() {
 
   testWidgets('Event pin stays rose when the event is the route destination',
       (tester) async {
-    tester.view.physicalSize = const Size(390, 750);
+    tester.view.physicalSize = const Size(320, 750);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -255,6 +259,22 @@ void main() {
         .color;
     final rose = eventRose(tester.element(pinFinder));
     expect(pinColor(), rose);
+    expect(find.text('Hosted by'), findsOneWidget);
+    expect(find.text(_host.name), findsOneWidget);
+    expect(find.text('When'), findsOneWidget);
+    expect(find.text('Event access'), findsOneWidget);
+    expect(find.text('Attendance'), findsOneWidget);
+    expect(find.text('Joined'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Attendance')).dy,
+      greaterThan(tester.getTopLeft(find.text('When')).dy),
+    );
+    final viewEvent = tester.getCenter(find.text('View event'));
+    final directions = tester.getCenter(find.text('Directions'));
+    final viewPlace = tester.getCenter(find.text('View Place'));
+    expect([directions.dy, viewPlace.dy], everyElement(viewEvent.dy));
+    expect(directions.dx, greaterThan(viewEvent.dx));
+    expect(viewPlace.dx, greaterThan(directions.dx));
     await tester.tap(find.text('View event'));
     expect(opened, isTrue);
 
@@ -302,8 +322,15 @@ void main() {
         },
         child: const Text('Choose venue'),
       ));
-    })));
+    })), platform: TargetPlatform.iOS);
     await tester.tap(find.text('Choose venue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pin on map'));
+    await tester.pumpAndSettle();
+    final back =
+        find.widgetWithIcon(BackButton, Icons.arrow_back_ios_new_rounded);
+    expect(back, findsOneWidget);
+    await tester.tap(back);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Pin on map'));
     await tester.pumpAndSettle();

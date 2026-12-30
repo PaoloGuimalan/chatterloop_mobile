@@ -10,6 +10,8 @@ import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/utils/date_words.dart';
 import 'package:chatterloop_app/core/utils/notification_actions.dart';
 import 'package:chatterloop_app/models/notifications_models/notifications_v2_model.dart';
+import 'package:chatterloop_app/views/calendar/event_widgets.dart'
+    show EventGlyph;
 import 'package:flutter/material.dart';
 
 /// type -> the small badge glyph on the avatar (detail rows only).
@@ -163,29 +165,34 @@ class CLNotificationRow extends StatelessWidget {
             child: Stack(
               clipBehavior: Clip.none,
               children: [
-                CLAvatar(
-                  id: n.fromUser?.entityId ?? n.fromUserID,
-                  // Presence only on the COMPACT row. The detail row puts the
-                  // notification's type badge at right:-3/bottom:-3 below,
-                  // which is exactly where the presence marker sits - two
-                  // things in one corner, the badge drawn over the dot. The
-                  // badge is the more useful of the two here: a notification
-                  // is about something that already happened, so what kind of
-                  // event it was beats whether the sender is online now.
-                  //
-                  // `fromUserID` is deliberately NOT a fallback: it is an
-                  // account id on older rows, and presence is keyed by entity
-                  // id, so passing it would not light the dot - it would only
-                  // look like it should.
-                  entityId: detail ? null : n.fromUser?.entityId,
-                  name: senderName,
-                  src: n.fromUser?.profile,
-                  // So a platform bot reads as the platform rather than as a
-                  // person with the initials "CM".
-                  kind: n.fromUser?.type,
-                  size: avatarSize,
-                ),
-                if (detail)
+                if (n.type.startsWith('event_') || n.redirect?.type == 'event')
+                  EventGlyph(size: avatarSize)
+                else
+                  CLAvatar(
+                    id: n.fromUser?.entityId ?? n.fromUserID,
+                    // Presence only on the COMPACT row. The detail row puts the
+                    // notification's type badge at right:-3/bottom:-3 below,
+                    // which is exactly where the presence marker sits - two
+                    // things in one corner, the badge drawn over the dot. The
+                    // badge is the more useful of the two here: a notification
+                    // is about something that already happened, so what kind of
+                    // event it was beats whether the sender is online now.
+                    //
+                    // `fromUserID` is deliberately NOT a fallback: it is an
+                    // account id on older rows, and presence is keyed by entity
+                    // id, so passing it would not light the dot - it would only
+                    // look like it should.
+                    entityId: detail ? null : n.fromUser?.entityId,
+                    name: senderName,
+                    src: n.fromUser?.profile,
+                    // So a platform bot reads as the platform rather than as a
+                    // person with the initials "CM".
+                    kind: n.fromUser?.type,
+                    size: avatarSize,
+                  ),
+                if (detail &&
+                    !n.type.startsWith('event_') &&
+                    n.redirect?.type != 'event')
                   Positioned(
                     right: -3,
                     bottom: -3,

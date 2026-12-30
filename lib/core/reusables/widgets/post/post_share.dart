@@ -2,6 +2,7 @@
 // use their own entry points from the share menu.
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
+import 'package:chatterloop_app/core/reusables/widgets/event_announcement_card.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/requests/api_client.dart';
 import 'package:chatterloop_app/core/requests/feed_api.dart';
@@ -342,6 +343,10 @@ class _SharedPostPreviewRecursiveState
                     baseStyle:
                         TextStyle(fontSize: CLType.caption, color: p.text2),
                     linkColor: p.text))),
+          ],
+          if (post.contentType == 'event') ...[
+            const SizedBox(height: 10),
+            EventAnnouncementCard(event: post.event, showActions: false),
           ],
           if (post.caption.isNotEmpty) ...[
             const SizedBox(height: 8),

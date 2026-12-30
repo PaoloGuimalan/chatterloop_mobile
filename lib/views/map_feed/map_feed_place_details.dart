@@ -113,15 +113,12 @@ class PlaceMetadata extends StatelessWidget {
     final verified = place.isVerified;
     final accent = verified ? palette.brand : palette.text2;
     final address = includeAddress ? place.address.trim() : '';
-    final padding = address.isEmpty ? 8.0 : 6.0;
-    final metadata = Row(children: [
-      _PlaceField(
-          label: 'Place type', verticalPadding: padding, child: Text(type)),
-      _PlaceField(
+    return MapDetailsMetadata(
+      summary: address.isEmpty ? null : (label: 'Address', value: address),
+      first: (label: 'Place type', value: Text(type)),
+      second: (
         label: 'Verification',
-        divider: true,
-        verticalPadding: padding,
-        child: Row(spacing: 5, children: [
+        value: Row(spacing: 5, children: [
           Icon(Icons.verified,
               size: 16, color: verified ? palette.brand : palette.text3),
           Flexible(
@@ -129,49 +126,100 @@ class PlaceMetadata extends StatelessWidget {
                   style: TextStyle(color: accent))),
         ]),
       ),
-    ]);
+    );
+  }
+}
+
+class MapDetailsMetadata extends StatelessWidget {
+  const MapDetailsMetadata({
+    super.key,
+    this.summary,
+    this.summaryVerticalPadding = 6,
+    this.footer,
+    required this.first,
+    required this.second,
+  });
+
+  final ({String label, String value})? summary;
+  final double summaryVerticalPadding;
+  final ({String label, String value})? footer;
+  final ({String label, Widget value}) first;
+  final ({String label, Widget value}) second;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = cl(context);
+    final summary = this.summary;
+    final footer = this.footer;
+    final padding = summary == null ? 8.0 : 6.0;
+    final metadata = IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _MetadataField(
+            label: first.label,
+            verticalPadding: padding,
+            child: first.value,
+          ),
+          _MetadataField(
+            label: second.label,
+            divider: true,
+            verticalPadding: padding,
+            child: second.value,
+          ),
+        ],
+      ),
+    );
     return DecoratedBox(
       decoration: BoxDecoration(
         color: palette.surface2,
         border: Border.all(color: palette.border),
         borderRadius: BorderRadius.circular(CLRadii.sm),
       ),
-      child: address.isEmpty
-          ? metadata
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                      border:
-                          Border(bottom: BorderSide(color: palette.border))),
-                  child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 10,
-                      children: [
-                        Text('Address',
-                            style: TextStyle(
-                                color: palette.text2,
-                                fontSize: CLType.caption)),
-                        Expanded(
-                            child: Text(address,
-                                style: TextStyle(
-                                    color: palette.text,
-                                    fontSize: CLType.caption,
-                                    fontWeight: FontWeight.w700))),
-                      ]),
-                ),
-                metadata,
-              ],
-            ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (summary != null)
+            _line(palette, summary,
+                padding: summaryVerticalPadding,
+                border: Border(bottom: BorderSide(color: palette.border))),
+          metadata,
+          if (footer != null)
+            _line(palette, footer,
+                padding: 8,
+                border: Border(top: BorderSide(color: palette.border))),
+        ],
+      ),
     );
   }
+
+  Widget _line(CLPalette palette, ({String label, String value}) field,
+          {required double padding, required Border border}) =>
+      Container(
+        padding: EdgeInsets.symmetric(horizontal: 10, vertical: padding),
+        decoration: BoxDecoration(border: border),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 10,
+          children: [
+            Text(field.label,
+                style:
+                    TextStyle(color: palette.text2, fontSize: CLType.caption)),
+            Expanded(
+              child: Text(field.value,
+                  style: TextStyle(
+                      color: palette.text,
+                      fontSize: CLType.caption,
+                      fontWeight: FontWeight.w700)),
+            ),
+          ],
+        ),
+      );
 }
 
-class _PlaceField extends StatelessWidget {
-  const _PlaceField(
+class _MetadataField extends StatelessWidget {
+  const _MetadataField(
       {required this.label,
       required this.child,
       required this.verticalPadding,

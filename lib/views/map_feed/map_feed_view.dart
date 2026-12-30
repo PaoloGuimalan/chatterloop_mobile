@@ -617,6 +617,11 @@ class _MapFeedViewState extends State<MapFeedView>
     }
   }
 
+  void _closeEventPanel() {
+    setState(() => _items.selectEvent(null));
+    _projectItems();
+  }
+
   void _openMapEvent(MapEventPin pin) {
     if (!_directions.guiding && !_directions.directionsRequested) {
       _directions.clearDestination();
@@ -1747,11 +1752,6 @@ class _MapFeedViewState extends State<MapFeedView>
     final eventPin = _items.selectedEvent;
     final routeEvent = _items.routeEvent;
     final mapKey = _mapViewportKey;
-    final eventPanelLeft = safeInsets.left +
-        (landscape && _directionsLayout.landscape
-            ? landscapeDirectionsWidth + _controlsMargin
-            : 10);
-    final eventPanelBottom = bottomControlInset + panelLift + 10;
     final itemAccount = _itemAccount;
     final showDestinationMarker = _directions.showsDestinationMarker;
     final ownBookmark = _items.ownBookmark(destination?.placeId, itemAccount);
@@ -1955,46 +1955,6 @@ class _MapFeedViewState extends State<MapFeedView>
                     insets: viewportInsets,
                     rightControls: rightControls,
                     onTap: _openMapEvent)),
-          if (eventPin != null && !_directionsLayout.searching)
-            Positioned(
-                left: eventPanelLeft,
-                right: landscape ? null : safeInsets.right + 10,
-                width: landscape
-                    ? math.max(
-                        0.0,
-                        math.min(
-                            350.0,
-                            screen.width -
-                                eventPanelLeft -
-                                safeInsets.right -
-                                56))
-                    : null,
-                bottom: eventPanelBottom,
-                child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                        maxHeight: math.max(
-                            0.0,
-                            math.min(
-                                screen.height * .44,
-                                screen.height -
-                                    eventPanelBottom -
-                                    safeInsets.top -
-                                    12))),
-                    child: MapEventPanel(
-                        pin: eventPin,
-                        onOpen: (event) => unawaited(_openEventDetails(event)),
-                        onClose: () {
-                          setState(() => _items.selectEvent(null));
-                          _projectItems();
-                        },
-                        onDirections: _directions.guiding
-                            ? null
-                            : () => _openEventDirections(eventPin),
-                        onPlace: eventPin.placeId != null &&
-                                !_directions.guiding
-                            ? () =>
-                                unawaited(_openEventPlace(eventPin.placeId!))
-                            : null))),
           if (_styleReady)
             Positioned.fill(
                 child: MapItemPins(
@@ -2194,6 +2154,7 @@ class _MapFeedViewState extends State<MapFeedView>
                           _directions.closeSearch();
                           setState(() {
                             _savingPlace = false;
+                            _items.selectEvent(null);
                             _itemsOpen = !_itemsOpen;
                           });
                         }, const Icon(Icons.bookmarks_rounded, size: 21),
@@ -2234,7 +2195,26 @@ class _MapFeedViewState extends State<MapFeedView>
                           context.go('/map');
                         }
                       },
-                onCloseItems: showItemPanel ? _closeItems : null,
+                onCloseItems: eventPin != null
+                    ? _closeEventPanel
+                    : showItemPanel
+                        ? _closeItems
+                        : null,
+                eventPanel: eventPin == null
+                    ? null
+                    : MapEventPanel(
+                        pin: eventPin,
+                        onOpen: (event) => unawaited(_openEventDetails(event)),
+                        onClose: _closeEventPanel,
+                        onDirections: _directions.guiding
+                            ? null
+                            : () => _openEventDirections(eventPin),
+                        onPlace: eventPin.placeId != null &&
+                                !_directions.guiding
+                            ? () =>
+                                unawaited(_openEventPlace(eventPin.placeId!))
+                            : null,
+                      ),
                 savingPlace: _savingPlace,
                 itemIcon: resolvedPlace == null
                     ? destinationArt

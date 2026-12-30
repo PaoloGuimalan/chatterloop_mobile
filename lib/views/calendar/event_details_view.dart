@@ -314,6 +314,15 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
         subtitle: 'Hosted by · ${event.host.typeLabel}',
         leading: EventAvatar(event.host),
       ),
+      EventInfo(
+        Icons.lock_outline,
+        'Event access',
+        subtitle: switch (event.access) {
+          'only_me' => 'Only me',
+          'private' => 'Private',
+          _ => 'Public',
+        },
+      ),
       Divider(height: 1, color: cl(context).border),
       if (times.isNotEmpty)
         EventInfo(Icons.schedule, times,
@@ -350,8 +359,8 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
             event.status == 'canceled'
                 ? 'The organizer canceled this event.'
                 : 'This event has ended.',
-            icon: Icons.event_busy_outlined)
-      else if (actions.isNotEmpty) ...[
+            icon: Icons.event_busy_outlined),
+      if (actions.isNotEmpty) ...[
         Divider(height: 1, color: cl(context).border),
         MapItemActions(children: actions),
       ],
@@ -395,6 +404,12 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
     void participate(String value) =>
         _run(() => widget.api.participate(event.id, value));
     final invite = event.inviteId;
+    if (event.isOver) {
+      return [
+        if (event.canLeave)
+          action('Leave event', () => participate('leave'), primary: false),
+      ];
+    }
     return [
       if (event.canManage) ...[
         action('Edit event', () => _edit(event), icon: Icons.edit_outlined),
@@ -408,13 +423,13 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
             primary: false),
       ] else if (event.attendance == 'request_pending')
         action('Withdraw request', () => participate('leave'), primary: false)
-      else if (event.joined)
-        action('Leave event', () => participate('leave'), primary: false)
       else if (event.canJoin)
         action('Join event', () => participate('join'), icon: Icons.add)
       else if (event.canRequest)
         action('Request to join', () => participate('request'),
             icon: Icons.add),
+      if (event.canLeave)
+        action('Leave event', () => participate('leave'), primary: false),
     ];
   }
 

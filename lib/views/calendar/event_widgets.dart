@@ -193,18 +193,20 @@ class EventGlyph extends StatelessWidget {
   const EventGlyph(
       {super.key,
       this.icon = Icons.calendar_month_outlined,
-      this.bare = false});
+      this.bare = false,
+      this.size = 36});
 
   final IconData icon;
   final bool bare;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
     final glyph = Icon(icon, size: bare ? 28 : 20, color: eventRose(context));
     if (bare) return glyph;
     return Container(
-      width: 36,
-      height: 36,
+      width: size,
+      height: size,
       decoration: BoxDecoration(
         color: eventRoseSurface(context),
         borderRadius: BorderRadius.circular(CLRadii.sm),
@@ -469,7 +471,7 @@ class EventChoices<T> extends StatelessWidget {
 }
 
 Future<T?> showEventSheet<T>(BuildContext context, String title, Widget child,
-    {bool tall = false}) {
+    {bool tall = false, ValueChanged<BuildContext>? onBack}) {
   final p = cl(context);
   return showModalBottomSheet<T>(
     context: context,
@@ -492,9 +494,14 @@ Future<T?> showEventSheet<T>(BuildContext context, String title, Widget child,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 8, 2),
+                padding: EdgeInsets.fromLTRB(onBack == null ? 16 : 8, 8, 8, 2),
                 child: Row(
                   children: [
+                    if (onBack != null)
+                      BackButton(
+                        color: p.text,
+                        onPressed: () => onBack(sheet),
+                      ),
                     Expanded(
                         child: Text(title,
                             style: eventText(sheet, CLType.screenTitle))),
@@ -539,6 +546,7 @@ class EventSearchPicker<T> extends StatefulWidget {
       this.hint,
       this.initialChildren = const [],
       this.empty = 'No results.',
+      this.groupRows = false,
       this.searchMinimum = 0});
 
   final Future<EventPage<T>> Function(String query, int page) load;
@@ -547,6 +555,7 @@ class EventSearchPicker<T> extends StatefulWidget {
   final List<Widget> initialChildren;
   final String empty;
   final int searchMinimum;
+  final bool groupRows;
 
   @override
   State<EventSearchPicker<T>> createState() => _EventSearchPickerState<T>();
@@ -627,7 +636,15 @@ class _EventSearchPickerState<T> extends State<EventSearchPicker<T>> {
                 onChanged: _search,
               ),
             ...widget.initialChildren,
-            for (final item in _items) widget.item(context, item),
+            if (widget.groupRows && _items.isNotEmpty)
+              EventSection(children: [
+                for (final (index, item) in _items.indexed) ...[
+                  if (index > 0) Divider(height: 1, color: cl(context).border),
+                  widget.item(context, item),
+                ],
+              ])
+            else
+              for (final item in _items) widget.item(context, item),
             if (_loading)
               const Padding(
                 padding: EdgeInsets.all(12),

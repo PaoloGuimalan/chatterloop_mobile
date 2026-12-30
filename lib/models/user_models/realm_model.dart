@@ -247,6 +247,7 @@ class RealmPerson {
   /// The MEMBER ROW's id, which the role endpoint takes (member_id). Members
   /// only.
   final String memberId;
+  final bool canRemove;
 
   /// The realm id carried ON THE ROW (`member.realm`). Web passes this to both
   /// remove and role rather than the realm the screen was opened with, and so
@@ -270,6 +271,7 @@ class RealmPerson {
     this.role,
     this.roleId,
     this.memberId = '',
+    this.canRemove = false,
     this.realmId = '',
     this.removalId = '',
   });
@@ -337,6 +339,7 @@ class RealmPerson {
       role: json["role"]?.toString(),
       roleId: int.tryParse(json["role_id"]?.toString() ?? ""),
       memberId: (json["member_id"] ?? "").toString(),
+      canRemove: json["can_remove"] == true,
       realmId: (json["realm"] ?? "").toString(),
       // The ENTITY id, despite the endpoint calling the field `account_ids` -
       // web passes `member.entity.id` there, not `entity.details.id`. Sending

@@ -254,6 +254,7 @@ class _EventInviteAdminScreenState extends State<EventInviteAdminScreen> {
           ),
           Expanded(
             child: EventSearchPicker<EventInvite>(
+              groupRows: true,
               key: ValueKey('$_status-$_revision'),
               load: (_, page) => widget.api.invitations(
                 widget.event.id,
@@ -261,7 +262,7 @@ class _EventInviteAdminScreenState extends State<EventInviteAdminScreen> {
                 _status == 'all' ? null : _status,
                 page,
               ),
-              item: (context, invite) => CLCard(child: _row(invite)),
+              item: (context, invite) => _row(invite),
               empty: widget.requests ? 'No join requests.' : 'No invitations.',
             ),
           ),
@@ -293,17 +294,12 @@ class _EventInviteAdminScreenState extends State<EventInviteAdminScreen> {
         if (_isOpen && invite.status == 'pending')
           Align(
             alignment: Alignment.centerRight,
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              spacing: 4,
               children: [
                 if (widget.requests) ...[
-                  CLBtn(
-                      label: 'Decline',
-                      variant: CLBtnVariant.ghost,
-                      size: CLBtnSize.sm,
-                      onPressed:
-                          disabled ? null : () => _decide(invite, 'reject')),
                   CLBtn(
                       label: 'Approve',
                       iconL: Icons.check,
@@ -311,6 +307,12 @@ class _EventInviteAdminScreenState extends State<EventInviteAdminScreen> {
                       size: CLBtnSize.sm,
                       onPressed:
                           disabled ? null : () => _decide(invite, 'approve')),
+                  CLBtn(
+                      label: 'Decline',
+                      variant: CLBtnVariant.ghost,
+                      size: CLBtnSize.sm,
+                      onPressed:
+                          disabled ? null : () => _decide(invite, 'reject')),
                 ] else
                   CLBtn(
                       label: 'Withdraw',

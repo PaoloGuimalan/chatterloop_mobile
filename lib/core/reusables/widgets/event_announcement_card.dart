@@ -16,10 +16,14 @@ String eventMapLocation(CalendarEvent event) =>
 
 class EventAnnouncementCard extends StatelessWidget {
   const EventAnnouncementCard(
-      {super.key, required this.event, this.onOpenPost});
+      {super.key,
+      required this.event,
+      this.onOpenPost,
+      this.showActions = true});
 
   final CalendarEvent? event;
   final VoidCallback? onOpenPost;
+  final bool showActions;
 
   @override
   Widget build(BuildContext context) {
@@ -44,9 +48,11 @@ class EventAnnouncementCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(CLRadii.xs),
     );
     const buttonPadding = EdgeInsets.symmetric(horizontal: 14);
-    final secondaryButton = OutlinedButton.styleFrom(
+    final secondaryButton = TextButton.styleFrom(
       shape: buttonShape,
       padding: buttonPadding,
+      backgroundColor: p.input,
+      foregroundColor: p.text,
     );
     String time(DateTime value) =>
         material.formatTimeOfDay(TimeOfDay.fromDateTime(value));
@@ -124,44 +130,47 @@ class EventAnnouncementCard extends StatelessWidget {
                       if (showLocation && item.conference != null)
                         _information(context, Icons.videocam_outlined,
                             'Chatterloop Conference'),
-                      const SizedBox(height: 4),
-                      Wrap(spacing: 8, runSpacing: 6, children: [
-                        FilledButton(
-                          style: FilledButton.styleFrom(
-                              backgroundColor: p.brand,
-                              shape: buttonShape,
-                              padding: buttonPadding,
-                              foregroundColor: Colors.white),
-                          onPressed: () => context.push(item.location),
-                          child: Text(!item.isOver && item.canRequest
-                              ? 'Request to join'
-                              : 'View event'),
-                        ),
-                        if (showLocation)
-                          if (item.conference?.slug case final String slug
-                              when slug.isNotEmpty)
-                            OutlinedButton(
-                                style: secondaryButton,
-                                onPressed: () => launchUrl(
-                                    Uri(
-                                        scheme: 'https',
-                                        host: 'chatterloop.app',
-                                        pathSegments: ['conference', slug]),
-                                    mode: LaunchMode.externalApplication),
-                                child: const Text('Conference')),
-                        if (showLocation && item.venue != null && mapAvailable)
-                          OutlinedButton(
-                              style: secondaryButton,
-                              onPressed: () =>
-                                  context.go(eventMapLocation(item)),
-                              child: const Text('Map')),
-                        if (onOpenPost != null)
-                          OutlinedButton(
-                            style: secondaryButton,
-                            onPressed: onOpenPost,
-                            child: const Text('View post'),
+                      if (showActions) const SizedBox(height: 4),
+                      if (showActions)
+                        Wrap(spacing: 8, runSpacing: 6, children: [
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                                backgroundColor: p.brand,
+                                shape: buttonShape,
+                                padding: buttonPadding,
+                                foregroundColor: Colors.white),
+                            onPressed: () => context.push(item.location),
+                            child: Text(!item.isOver && item.canRequest
+                                ? 'Request to join'
+                                : 'View event'),
                           ),
-                      ]),
+                          if (showLocation)
+                            if (item.conference?.slug case final String slug
+                                when slug.isNotEmpty)
+                              TextButton(
+                                  style: secondaryButton,
+                                  onPressed: () => launchUrl(
+                                      Uri(
+                                          scheme: 'https',
+                                          host: 'chatterloop.app',
+                                          pathSegments: ['conference', slug]),
+                                      mode: LaunchMode.externalApplication),
+                                  child: const Text('Conference')),
+                          if (showLocation &&
+                              item.venue != null &&
+                              mapAvailable)
+                            TextButton(
+                                style: secondaryButton,
+                                onPressed: () =>
+                                    context.go(eventMapLocation(item)),
+                                child: const Text('Map')),
+                          if (onOpenPost != null)
+                            TextButton(
+                              style: secondaryButton,
+                              onPressed: onOpenPost,
+                              child: const Text('View post'),
+                            ),
+                        ]),
                     ]),
               ),
             ]),

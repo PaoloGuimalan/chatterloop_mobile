@@ -201,23 +201,25 @@ class _ReplyTargetCardState extends State<ReplyTargetCard> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             PostCard(post: post, showEngagement: false, showOptions: false),
-            Divider(height: 1, color: p.border2),
-            InkWell(
-              onTap: () =>
-                  context.push('/post/${Uri.encodeComponent(_postId)}'),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                child: Text(
-                  'Open post',
-                  style: TextStyle(
-                    fontSize: CLType.label,
-                    fontWeight: FontWeight.w600,
-                    color: p.brand,
+            if (!post.isScene) ...[
+              Divider(height: 1, color: p.border2),
+              InkWell(
+                onTap: () =>
+                    context.push('/post/${Uri.encodeComponent(_postId)}'),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  child: Text(
+                    'Open post',
+                    style: TextStyle(
+                      fontSize: CLType.label,
+                      fontWeight: FontWeight.w600,
+                      color: p.brand,
+                    ),
                   ),
                 ),
               ),
-            ),
+            ],
           ],
         ),
       ),

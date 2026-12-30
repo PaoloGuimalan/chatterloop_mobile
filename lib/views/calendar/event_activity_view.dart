@@ -9,25 +9,69 @@ import 'package:chatterloop_app/models/user_models/realm_model.dart';
 import 'package:chatterloop_app/views/calendar/event_widgets.dart';
 import 'package:flutter/material.dart';
 
-class EventMembersScreen extends StatelessWidget {
+class EventMembersScreen extends StatefulWidget {
   const EventMembersScreen({super.key, required this.api, required this.event});
 
   final EventApi api;
   final CalendarEvent event;
 
   @override
+  State<EventMembersScreen> createState() => _EventMembersScreenState();
+}
+
+class _EventMembersScreenState extends State<EventMembersScreen> {
+  int _revision = 0;
+  bool _removing = false;
+  String? _error;
+
+  Future<void> _remove(RealmPerson member, String name) async {
+    final confirmed = await showEventSheet<bool>(
+        context,
+        'Remove member',
+        EventSheetList(children: [
+          Text('Remove $name from this event?'),
+          Builder(
+              builder: (sheet) => EventDetailAction(
+                    label: 'Remove',
+                    primary: true,
+                    onPressed: () => Navigator.pop(sheet, true),
+                  )),
+        ]));
+    if (confirmed != true || !mounted || _removing) return;
+    setState(() {
+      _removing = true;
+      _error = null;
+    });
+    try {
+      await widget.api.removeMember(widget.event.id, member.memberId);
+      if (mounted) setState(() => _revision++);
+    } catch (error) {
+      if (mounted) {
+        setState(
+            () => _error = eventError(error, "Couldn't remove this member."));
+      }
+    } finally {
+      if (mounted) setState(() => _removing = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) => CLScreen(
         backgroundColor: cl(context).bg,
         appBar: eventAppBar(context, 'Joined members'),
         body: EventSearchPicker<RealmPerson>(
+          key: ValueKey(_revision),
+          groupRows: true,
           hint: 'Search joined members',
-          load: (search, page) => api.members(event.id, search, page),
+          load: (search, page) =>
+              widget.api.members(widget.event.id, search, page),
+          initialChildren: [if (_error != null) EventNotice(_error!)],
           empty: 'No joined members found.',
-          item: (context, member) => CLCard(
-            child: EventRow(
-              title: member.displayName.isEmpty
-                  ? member.handle
-                  : member.displayName,
+          item: (context, member) {
+            final name =
+                member.displayName.isEmpty ? member.handle : member.displayName;
+            return EventRow(
+              title: name,
               subtitle: member.handle.isEmpty ? null : '@${member.handle}',
               leading: CLAvatar(
                 id: member.entityId,
@@ -38,9 +82,17 @@ class EventMembersScreen extends StatelessWidget {
               ),
               trailing: member.role == 'owner'
                   ? const CLBadge(label: 'Host', tone: CLBadgeTone.pink)
-                  : null,
-            ),
-          ),
+                  : member.canRemove
+                      ? CLBtn(
+                          label: 'Remove',
+                          variant: CLBtnVariant.ghost,
+                          size: CLBtnSize.sm,
+                          onPressed:
+                              _removing ? null : () => _remove(member, name),
+                        )
+                      : null,
+            );
+          },
         ),
       );
 }

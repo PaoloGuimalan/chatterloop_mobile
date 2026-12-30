@@ -131,6 +131,15 @@ class MapEventPanel extends StatelessWidget {
     final p = cl(context);
     final first = pin.events.first;
     final many = pin.events.length > 1;
+    final start = first.startsAt;
+    final host = first.host.name;
+    final attendance = first.joined
+        ? 'Joined'
+        : switch (first.attendance) {
+            'request_pending' => 'Request pending',
+            'invited' => 'Invited',
+            _ => 'Not joined',
+          };
     final venue = first.venue;
     final venueLabel = venue == null
         ? ''
@@ -150,69 +159,82 @@ class MapEventPanel extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
         style: TextStyle(color: p.text2, fontSize: CLType.caption));
 
-    return Material(
-      color: p.surface,
-      elevation: 4,
-      borderRadius: BorderRadius.circular(CLRadii.md),
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 8,
-          children: [
-            MapItemHeading(
-              icon: Icon(Icons.event, color: eventRose(context), size: 20),
-              iconBackground: eventRoseSurface(context),
-              title: many ? 'Events at this Place' : first.title,
-              titleLines: 2,
-              details: [
-                if (venueLabel.isNotEmpty) detail(venueLabel),
-                if (!many && eventInfo(first).isNotEmpty)
-                  detail(eventInfo(first)),
-              ],
-              trailing: IconButton(
-                onPressed: onClose,
-                tooltip: 'Close events',
-                icon: const Icon(Icons.close, size: 18),
-              ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        MapItemHeading(
+          icon: Icon(Icons.event, color: eventRose(context), size: 20),
+          iconBackground: eventRoseSurface(context),
+          title: many ? 'Events at this Place' : first.title,
+          titleLines: 2,
+          details: [
+            if (venueLabel.isNotEmpty) detail(venueLabel),
+            if (!many && first.status == 'live') detail('In progress'),
+          ],
+          trailing: IconButton(
+            onPressed: onClose,
+            tooltip: 'Close events',
+            icon: const Icon(Icons.close, size: 18),
+          ),
+        ),
+        if (!many)
+          MapDetailsMetadata(
+            summary: host.isEmpty ? null : (label: 'Hosted by', value: host),
+            summaryVerticalPadding: 9,
+            footer: (label: 'Attendance', value: attendance),
+            first: (
+              label: 'When',
+              value: Text(start == null
+                  ? 'Time unavailable'
+                  : '${eventDate(start.toLocal(), long: true)}\n${eventRange(first)}'),
             ),
-            if (many)
-              for (final event in pin.events)
-                EventRow(
-                  leading: EventGlyph(
-                      icon: event.status == 'live'
-                          ? Icons.play_arrow
-                          : Icons.event),
-                  title: event.title,
-                  subtitle: eventInfo(event),
-                  onTap: () => onOpen(event),
-                ),
-            if (!many || onDirections != null || onPlace != null)
-              MapItemActions(children: [
-                if (!many)
-                  EventDetailAction(
+            second: (
+              label: 'Event access',
+              value: Text(eventAccessLabel(first.access)),
+            ),
+          )
+        else
+          for (final event in pin.events)
+            EventRow(
+              leading: EventGlyph(
+                  icon:
+                      event.status == 'live' ? Icons.play_arrow : Icons.event),
+              title: event.title,
+              subtitle: eventInfo(event),
+              onTap: () => onOpen(event),
+            ),
+        if (!many || onDirections != null || onPlace != null)
+          Row(
+            spacing: 8,
+            children: [
+              if (!many)
+                Expanded(
+                  child: EventDetailAction(
                     label: 'View event',
-                    icon: Icons.event_outlined,
                     onPressed: () => onOpen(first),
                     primary: true,
                   ),
-                if (onDirections != null)
-                  EventDetailAction(
+                ),
+              if (onDirections != null)
+                Expanded(
+                  child: EventDetailAction(
                     label: 'Directions',
-                    icon: Icons.directions_outlined,
                     onPressed: onDirections,
                     primary: many,
                   ),
-                if (onPlace != null)
-                  EventDetailAction(
-                      label: 'View Place',
-                      icon: Icons.place_outlined,
-                      onPressed: onPlace),
-              ]),
-          ],
-        ),
-      ),
+                ),
+              if (onPlace != null)
+                Expanded(
+                  child: EventDetailAction(
+                    label: 'View Place',
+                    onPressed: onPlace,
+                  ),
+                ),
+            ],
+          ),
+      ],
     );
   }
 }
