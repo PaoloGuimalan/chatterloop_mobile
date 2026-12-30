@@ -543,7 +543,10 @@ class _EventFormScreenState extends State<EventFormScreen> {
         'starts_local': wall.format(_start),
         'ends_local': wall.format(_end),
       },
-      if (updateVenue) 'venue': _venue?.toPayload(instructions),
+      if (event == null || _venueChanged)
+        'venue': _venue?.toPayload(instructions)
+      else if (updateVenue)
+        'venue': {'instructions': instructions},
     };
     if (_occurrence) return payload;
     final conference = event?.conference;
