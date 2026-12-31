@@ -685,8 +685,18 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
                 : Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: isCurrentUser
-                        ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                        ? CrossAxisAlignment.end
+                        : CrossAxisAlignment.start,
                     children: [
+                      if (_messageContent.isSharedEvent &&
+                          _messageContent.event != null &&
+                          content.trim().isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Text(content,
+                              style: TextStyle(
+                                  color: p.text, fontSize: CLType.body)),
+                        ),
                       EventMessageAnnouncement(
                         eventId: id,
                         hasSnapshot: _messageContent.hasEventSnapshot,

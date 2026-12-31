@@ -19,6 +19,8 @@ import 'package:chatterloop_app/core/media/widgets/timeline_view.dart';
 import 'package:chatterloop_app/core/media/widgets/trim_bar.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/requests/api_client.dart';
+import 'package:chatterloop_app/core/requests/event_api.dart';
+import 'package:chatterloop_app/core/reusables/widgets/event_announcement_card.dart';
 import 'package:chatterloop_app/core/requests/community_api.dart';
 import 'package:chatterloop_app/core/requests/moments_api.dart';
 import 'package:chatterloop_app/core/requests/newsfeed_api.dart';
@@ -75,6 +77,8 @@ import 'package:image_picker/image_picker.dart';
 /// posted as it is - no editor, no render.
 class CreateMomentScreen extends StatefulWidget {
   final PostPreview? sharedPost;
+  final CalendarEvent? sharedEvent;
+  bool get hasSharedContent => sharedPost != null || sharedEvent != null;
   final bool isScene;
   final Community? sceneCommunity;
 
@@ -86,11 +90,13 @@ class CreateMomentScreen extends StatefulWidget {
   const CreateMomentScreen({
     super.key,
     this.sharedPost,
+    this.sharedEvent,
     this.initialEdit,
     this.draftStore,
     this.isScene = false,
     this.sceneCommunity,
-  }) : assert(!isScene || sharedPost == null);
+  })  : assert(!isScene || sharedPost == null && sharedEvent == null),
+        assert(sharedPost == null || sharedEvent == null);
 
   @override
   State<CreateMomentScreen> createState() => _CreateMomentScreenState();
@@ -236,7 +242,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
       _audience = defaultPostPrivacy();
       _sceneCommunity = widget.sceneCommunity;
     }
-    _draftStore = widget.sharedPost != null
+    _draftStore = widget.hasSharedContent
         ? null
         : widget.draftStore ??
             (user.id.isEmpty
@@ -1444,12 +1450,12 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
   bool get _ready =>
       !_busy &&
       !_overShareLimit &&
-      (widget.sharedPost != null || _edit != null) &&
+      (widget.hasSharedContent || _edit != null) &&
       (widget.isScene ||
           ephemeralCharCount(_caption.text.trim()) <= momentCaptionMaxLength);
 
   bool get _overShareLimit =>
-      widget.sharedPost == null &&
+      !widget.hasSharedContent &&
       (_edit?.naturalDuration ?? Duration.zero) > _maxPublishDuration;
 
   /// A single photo is a photo moment; anything more plays as a video - a
@@ -1594,7 +1600,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
     } else {
       FocusScope.of(context).unfocus();
     }
-    if (widget.sharedPost != null) return _shareSharedPost();
+    if (widget.hasSharedContent) return _shareSharedPost();
 
     final edit = _edit!.withAutoFades();
     _player.pause();
@@ -1988,7 +1994,8 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
   Future<void> _shareSharedPost() async {
     setState(() => _phase = _Phase.posting);
     final error = await MomentsApi().createMomentRequest(
-      sharedPostId: widget.sharedPost!.postId,
+      sharedPostId: widget.sharedPost?.postId,
+      sharedEvent: widget.sharedEvent?.shareReference,
       caption: _caption.text.trim(),
       privacy: _audience,
       allowReplies: _allowReplies,
@@ -2308,7 +2315,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
 
   Widget _header({required bool holding}) {
     final edit = _edit;
-    final editing = widget.sharedPost == null;
+    final editing = !widget.hasSharedContent;
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 4, 12, 4),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -2429,7 +2436,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
 
   Widget _buildStageBox() {
     final edit = _edit;
-    final hasContent = widget.sharedPost != null || edit != null;
+    final hasContent = widget.hasSharedContent || edit != null;
     return ClipRRect(
       borderRadius: BorderRadius.circular(CLRadii.lg),
       child: Stack(
@@ -2868,7 +2875,7 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
 
   Widget _stage() {
     final shared = widget.sharedPost;
-    if (shared != null) {
+    if (widget.hasSharedContent) {
       return DecoratedBox(
         decoration: const BoxDecoration(
           gradient: LinearGradient(
@@ -2888,7 +2895,10 @@ class _CreateMomentScreenState extends State<CreateMomentScreen>
                 fit: BoxFit.scaleDown,
                 child: SizedBox(
                   width: math.min(constraints.maxWidth, 420),
-                  child: MomentSharedPostCard(post: shared, mediaHeight: 180),
+                  child: shared != null
+                      ? MomentSharedPostCard(post: shared, mediaHeight: 180)
+                      : EventAnnouncementCard(
+                          event: widget.sharedEvent, showActions: false),
                 ),
               ),
             ),

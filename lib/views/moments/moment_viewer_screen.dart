@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
+import 'package:chatterloop_app/core/reusables/widgets/event_announcement_card.dart';
 import 'package:chatterloop_app/core/media/media_engine.dart';
 import 'package:chatterloop_app/core/media/display_image.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
@@ -132,8 +133,11 @@ class _MomentViewerScreenState extends State<MomentViewerScreen>
   PostPreview? _shared;
   bool _sharedScenePlaying = false;
 
-  String get _sharedPostLabel =>
-      _shared?.contentType == 'event' ? 'Shared an event post' : 'Shared a post';
+  String get _sharedPostLabel => _current?.isSharedEvent == true
+      ? 'Shared an event'
+      : _shared?.contentType == 'event'
+          ? 'Shared an event post'
+          : 'Shared a post';
 
   /// The shared post could not be loaded (deleted, or not yours to see).
   bool _sharedGone = false;
@@ -934,7 +938,9 @@ class _MomentViewerScreenState extends State<MomentViewerScreen>
     final p = cl(context);
     final post = _shared;
     Widget child;
-    if (post != null) {
+    if (moment.isSharedEvent) {
+      child = EventAnnouncementCard(event: moment.post.event);
+    } else if (post != null) {
       child = MomentSharedPostCard(
         post: post,
         mediaHeight: 220,

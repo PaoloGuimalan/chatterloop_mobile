@@ -1,6 +1,9 @@
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/requests/event_api.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_send.dart';
+import 'package:chatterloop_app/core/reusables/widgets/post/post_share.dart';
+import 'package:chatterloop_app/core/ui/cl_alerts.dart';
 import 'package:chatterloop_app/core/utils/endpoints.dart';
 import 'package:chatterloop_app/views/calendar/event_activity_view.dart';
 import 'package:chatterloop_app/views/calendar/event_form_view.dart';
@@ -8,6 +11,7 @@ import 'package:chatterloop_app/views/calendar/event_invites_view.dart';
 import 'package:chatterloop_app/views/calendar/event_widgets.dart';
 import 'package:chatterloop_app/views/map_feed/map_feed_place_details.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 enum _ChangeScope { occurrence, series }
 
@@ -459,6 +463,22 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
     ];
   }
 
+  Future<void> _shareEvent(CalendarEvent event) async {
+    final choice = await showShareOptionsSheet(context);
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case ShareChoice.toFeed:
+        final shared = await showSharePostSheet(context, event: event);
+        if (shared && mounted) {
+          CLAlerts.show('Shared to your feed', type: CLAlertType.success);
+        }
+      case ShareChoice.inMessage:
+        await showSendPostSheet(context, event: event);
+      case ShareChoice.toMoment:
+        await context.push('/moments/new', extra: event);
+    }
+  }
+
   Widget _management(CalendarEvent event) => EventSection(
         title: 'Manage event',
         children: [
@@ -487,6 +507,11 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
             ),
             ..._links(event),
           ],
+          EventRow(
+            title: 'Share event',
+            leading: const EventGlyph(icon: Icons.share_outlined),
+            onTap: () => _shareEvent(event),
+          ),
         ],
       );
 

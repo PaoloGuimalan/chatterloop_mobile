@@ -209,20 +209,19 @@ class _EventFormScreenState extends State<EventFormScreen> {
           final result = await widget.api.hosts(search, page);
           return (
             items: result.items
-                .where((choice) => choice.realmId != widget.identity.realmId)
+                .where((choice) =>
+                    choice.type == 'community' || choice.type == 'group')
                 .toList(),
             more: result.more
           );
         },
-        initialChildren: [
-          Builder(
-              builder: (sheet) => EventRow(
-                    title: widget.identity.name,
-                    subtitle: widget.identity.typeLabel,
-                    leading: EventAvatar(widget.identity),
-                    onTap: () => Navigator.pop(sheet, widget.identity),
-                  )),
-        ],
+        sections: (choices) => {
+          (widget.identity.type == 'page' ? 'Your page' : 'Your profile'): [
+            widget.identity,
+          ],
+          'Communities': choices.where((choice) => choice.type == 'community'),
+          'Other realms': choices.where((choice) => choice.type == 'group'),
+        },
         item: (sheet, choice) => EventRow(
           title: choice.name,
           subtitle: choice.typeLabel,
@@ -582,8 +581,7 @@ class _EventFormScreenState extends State<EventFormScreen> {
         if (_meeting == 'external')
           'external_meeting_url': _external.text.trim(),
       },
-      if (audience != event?.announcementAudience)
-        'announcement_audience': audience,
+      if (event == null && audience != null) 'announcement_audience': audience,
     };
   }
 
@@ -761,7 +759,7 @@ class _EventFormScreenState extends State<EventFormScreen> {
                         ? Icons.public_outlined
                         : Icons.lock_outline,
                     onTap: _chooseAccess),
-                if (!_onlyMe && _host.isProfile) ...[
+                if (!_editing && !_onlyMe && _host.isProfile) ...[
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,

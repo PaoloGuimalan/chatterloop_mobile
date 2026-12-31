@@ -755,26 +755,30 @@ class NewsfeedApi {
   /// resolves both through the same table, which is why there's one list
   /// rather than a list per kind.
   Future<bool> sharePostRequest({
-    required String postId,
+    String? postId,
+    Map<String, dynamic>? sharedEvent,
     String caption = "",
     String privacy = "public",
     List<String> taggedEntityIds = const [],
     String? communityEntityId,
     bool? isAnonymous,
   }) {
+    assert((postId == null) != (sharedEvent == null));
     final payload = {
       if (communityEntityId != null) 'community_entity_id': communityEntityId,
       if (communityEntityId != null) 'is_anonymous': isAnonymous ?? false,
       'content': {
-        'isShared': true,
+        'isShared': sharedEvent == null,
+        if (sharedEvent != null) 'sharedEvent': sharedEvent,
         'references': [
-          {
-            'id': 1,
-            'name': null,
-            'reference': postId,
-            'caption': '',
-            'referenceMediaType': 'shared_post',
-          }
+          if (postId != null)
+            {
+              'id': 1,
+              'name': null,
+              'reference': postId,
+              'caption': '',
+              'referenceMediaType': 'shared_post',
+            }
         ],
         'data': caption,
       },
@@ -796,7 +800,9 @@ class NewsfeedApi {
         options: _identityOptions,
         data: {'token': JwtCodec.sign(payload)},
       ),
-      failure: "We couldn't share that post.",
+      failure: sharedEvent == null
+          ? "We couldn't share that post."
+          : "We couldn't share that event.",
       parse: (response) {
         final message = communityPublicationMessage(response.data);
         if (message != null) CLAlerts.info(message);

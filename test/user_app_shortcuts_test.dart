@@ -31,6 +31,10 @@ GoRouter shortcutRouter({String initialLocation = '/account'}) =>
       GoRoute(
           path: '/diary',
           builder: (_, __) => const Scaffold(body: Text('Diary destination'))),
+      GoRoute(
+          path: '/calendar',
+          builder: (_, __) =>
+              const Scaffold(body: Text('Calendar destination'))),
     ]);
 
 void main() {
@@ -70,6 +74,18 @@ void main() {
         ..clear(keepImplyContentTypeInterceptor: false)
         ..addAll(entry.value);
     }
+  });
+
+  testWidgets('Calendar opens directly from Apps', (tester) async {
+    final router = shortcutRouter();
+    addTearDown(router.dispose);
+    await tester.pumpWidget(MaterialApp.router(
+      theme: buildCLTheme(Brightness.light),
+      routerConfig: router,
+    ));
+    await tester.tap(find.text('Calendar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Calendar destination'), findsOneWidget);
   });
 
   testWidgets('Community is an Apps tile and uses its navigation callback',

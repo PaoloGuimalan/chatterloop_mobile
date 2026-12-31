@@ -626,6 +626,9 @@ GoRouter buildAppRouter(
             pageBuilder: (c, s) => _clPage(
                 s,
                 CreateMomentScreen(
+                    sharedEvent: s.extra is CalendarEvent
+                        ? s.extra as CalendarEvent
+                        : null,
                     sharedPost: s.extra is PostPreview
                         ? s.extra as PostPreview
                         : null)),

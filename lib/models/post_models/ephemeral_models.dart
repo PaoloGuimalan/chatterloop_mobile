@@ -217,6 +217,7 @@ class Moment {
   /// shared post's first media, or the original's when it is a re-share).
   final String? sharedThumbnail;
   final String? sharedMediaType;
+  final bool isSharedEvent;
 
   /// A moment the app encoded says what it was made from ("photo" or
   /// "video"), whether it has sound, and its poster - its first frame, as a
@@ -231,6 +232,7 @@ class Moment {
     required this.allowReplies,
     required this.seen,
     required this.isShared,
+    this.isSharedEvent = false,
     this.sharedThumbnail,
     this.sharedMediaType,
     this.madeFrom,
@@ -291,7 +293,10 @@ class Moment {
     final m = media;
     if (m == null || m.reference.isEmpty) return null;
     final poster = posterUrl;
-    if (m.isVideo && madeFrom == "photo" && hasAudio == false && poster != null) {
+    if (m.isVideo &&
+        madeFrom == "photo" &&
+        hasAudio == false &&
+        poster != null) {
       return (url: poster, isVideo: false, mediaType: "image/jpeg");
     }
     return (url: m.reference, isVideo: m.isVideo, mediaType: m.mediaType);
@@ -309,7 +314,9 @@ class Moment {
       // Absent = allowed: moments predating the toggle took replies.
       allowReplies: details["allow_replies"] != false,
       seen: json["seen"] == true,
-      isShared: json["file_type"] == "shared_post",
+      isShared:
+          const {'shared_post', 'shared_event'}.contains(json["file_type"]),
+      isSharedEvent: json["file_type"] == "shared_event",
       sharedThumbnail:
           (sharedThumb == null || sharedThumb.isEmpty) ? null : sharedThumb,
       sharedMediaType: shared["media_type"]?.toString(),

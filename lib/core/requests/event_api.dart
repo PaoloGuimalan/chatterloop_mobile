@@ -170,6 +170,10 @@ class CalendarEvent {
   bool get isRecurring => repeatFrequency != 'none';
   bool get isOver => status == 'ended' || status == 'canceled';
   bool get isRestricted => access == 'private' && !joined && !canManage;
+  EventJson get shareReference => {
+        'event_id': id,
+        if (occurrenceKey != null) 'occurrence_id': occurrenceKey,
+      };
   String get location => eventLocation(id, occurrenceKey: occurrenceKey);
 }
 

@@ -63,6 +63,33 @@ class _FixtureApi extends EventApi {
   var requestStatus = 'pending';
 
   @override
+  Future<EventPage<EventHost>> hosts(String search, int page) async {
+    if (search == 'ride') {
+      return (
+        items: const [
+          EventHost(name: 'Ride planning', type: 'group', realmId: 'chat')
+        ],
+        more: false,
+      );
+    }
+    return page == 1
+        ? (
+            items: const [
+              EventHost(name: 'Ride planning', type: 'group', realmId: 'chat'),
+              EventHost(name: 'Field Notes', type: 'page', realmId: 'page'),
+            ],
+            more: true,
+          )
+        : (
+            items: const [
+              EventHost(
+                  name: 'Weekend Riders', type: 'community', realmId: 'riders')
+            ],
+            more: false,
+          );
+  }
+
+  @override
   Future<CalendarEvent> detail(String id, {String? occurrenceKey}) async =>
       _event;
 
@@ -145,6 +172,45 @@ Future<void> _mount(WidgetTester tester, Widget widget,
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('Create for keeps the active Page first and groups paged hosts',
+      (tester) async {
+    await _mount(
+      tester,
+      EventFormScreen(
+        api: _FixtureApi(),
+        identity:
+            const EventHost(name: 'Field Notes', type: 'page', realmId: 'page'),
+        deviceTimeZone: 'Asia/Manila',
+      ),
+    );
+    await tester.tap(find.text('Field Notes'));
+    await tester.pumpAndSettle();
+
+    final sheet = find.byType(EventSearchPicker<EventHost>);
+    Finder inPicker(String label) =>
+        find.descendant(of: sheet, matching: find.text(label));
+    expect(inPicker('Field Notes'), findsOneWidget);
+    expect(inPicker('Your page'), findsOneWidget);
+    await tester.tap(inPicker('Load more'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(inPicker('Your page')).dy,
+        lessThan(tester.getTopLeft(inPicker('Communities')).dy));
+    expect(tester.getTopLeft(inPicker('Weekend Riders')).dy,
+        lessThan(tester.getTopLeft(inPicker('Other realms')).dy));
+
+    await tester.enterText(
+      find.descendant(of: sheet, matching: find.byType(TextField)),
+      'ride',
+    );
+    await tester.pumpAndSettle(const Duration(milliseconds: 350));
+    expect(inPicker('Field Notes'), findsOneWidget);
+    expect(inPicker('Communities'), findsNothing);
+    await tester.tap(inPicker('Ride planning'));
+    await tester.pumpAndSettle();
+    expect(sheet, findsNothing);
+    expect(find.text('Ride planning'), findsOneWidget);
+  });
 
   testWidgets('profile Events stays visible through loading, retry and refresh',
       (tester) async {

@@ -5,6 +5,7 @@ import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/reusables/widgets/event_announcement_card.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/requests/api_client.dart';
+import 'package:chatterloop_app/core/requests/event_api.dart';
 import 'package:chatterloop_app/core/requests/feed_api.dart';
 import 'package:chatterloop_app/core/requests/newsfeed_api.dart';
 import 'package:chatterloop_app/core/reusables/widgets/link_preview_card.dart';
@@ -24,24 +25,28 @@ import 'community_destination_picker.dart';
 /// Opens the full-screen share composer. Resolves true after a repost.
 Future<bool> showSharePostSheet(
   BuildContext context, {
-  required PostPreview post,
+  PostPreview? post,
+  CalendarEvent? event,
 }) async {
+  assert((post == null) != (event == null));
   // The destination policy depends on the route that opened the composer.
   final allowCommunity = communityDestinationAllowed(context);
   FocusManager.instance.primaryFocus?.unfocus();
   final result = await Navigator.of(context, rootNavigator: true).push<bool>(
     MaterialPageRoute(
-      builder: (_) =>
-          _SharePostScreen(post: post, allowCommunity: allowCommunity),
+      builder: (_) => _SharePostScreen(
+          post: post, event: event, allowCommunity: allowCommunity),
     ),
   );
   return result == true;
 }
 
 class _SharePostScreen extends StatefulWidget {
-  const _SharePostScreen({required this.post, required this.allowCommunity});
+  const _SharePostScreen(
+      {required this.post, required this.event, required this.allowCommunity});
 
-  final PostPreview post;
+  final PostPreview? post;
+  final CalendarEvent? event;
   final bool allowCommunity;
 
   @override
@@ -56,7 +61,7 @@ class _SharePostScreenState extends State<_SharePostScreen> {
   List<SearchResultUser> _tagged = const [];
   bool _anonymous = false;
   late final _privateSource =
-      widget.post.community?.isPrivate == true ? widget.post.community : null;
+      widget.post?.community?.isPrivate == true ? widget.post?.community : null;
   late Community? _community = widget.allowCommunity ? _privateSource : null;
 
   bool get _canShare =>
@@ -105,7 +110,8 @@ class _SharePostScreenState extends State<_SharePostScreen> {
 
     final community = _community;
     final ok = await NewsfeedApi(authToken: token).sharePostRequest(
-      postId: widget.post.postId,
+      postId: widget.post?.postId,
+      sharedEvent: widget.event?.shareReference,
       caption: _caption.text.trim(),
       privacy: community == null
           ? _privacy
@@ -128,7 +134,7 @@ class _SharePostScreenState extends State<_SharePostScreen> {
   Widget build(BuildContext context) {
     final p = cl(context);
     return PostComposerScreen(
-      title: 'Share post',
+      title: widget.event == null ? 'Share post' : 'Share event',
       submitLabel: _sharing ? 'Sharing…' : 'Share',
       author: _author,
       privacy: _privacy,
@@ -176,13 +182,16 @@ class _SharePostScreenState extends State<_SharePostScreen> {
                 selected: _tagged, onRemove: _sharing ? null : _removeTag),
           ],
           const SizedBox(height: 18),
-          Text('Post to share',
+          Text(widget.event == null ? 'Post to share' : 'Event to share',
               style: TextStyle(
                   color: p.text,
                   fontSize: CLType.sectionTitle,
                   fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
-          _SharedPostPreviewRecursive(post: widget.post),
+          if (widget.event case final event?)
+            EventAnnouncementCard(event: event, showActions: false)
+          else
+            _SharedPostPreviewRecursive(post: widget.post!),
         ],
       ),
     );

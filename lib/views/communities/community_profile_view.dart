@@ -335,19 +335,6 @@ class _CommunityProfileViewState extends State<CommunityProfileView>
                                       height: 1.45)),
                               const SizedBox(
                                   height: CLSpacing.profileSectionGap),
-                              if (community.isMember &&
-                                  supportsMobileMapFeed &&
-                                  appStore.state.userAuth.user
-                                      .canAccessMobileMap) ...[
-                                CLBtn(
-                                    label: 'Open map',
-                                    iconL: Icons.map_outlined,
-                                    variant: CLBtnVariant.outline,
-                                    onPressed: () => context.push(
-                                        '/${Uri.encodeComponent(community.slug ?? community.realmId)}/map')),
-                                const SizedBox(
-                                    height: CLSpacing.profileSectionGap),
-                              ],
                             ]),
                           ),
                         ])),
@@ -443,6 +430,51 @@ class _CommunityProfileViewState extends State<CommunityProfileView>
                               ]))),
                     if (_section == 0)
                       const SizedBox(height: CLSpacing.profileSectionGap),
+                    if (community.isMember &&
+                        supportsMobileMapFeed &&
+                        appStore.state.userAuth.user.canAccessMobileMap)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                            CLSpacing.contentGutter,
+                            0,
+                            CLSpacing.contentGutter,
+                            CLSpacing.profileSectionGap),
+                        child: CLCard(
+                          padding: EdgeInsets.zero,
+                          child: Material(
+                            type: MaterialType.transparency,
+                            child: ListTile(
+                              shape: RoundedRectangleBorder(
+                                  borderRadius:
+                                      BorderRadius.circular(CLRadii.md)),
+                              leading: Container(
+                                width: 36,
+                                height: 36,
+                                decoration: BoxDecoration(
+                                    color: p.brandSoft,
+                                    borderRadius:
+                                        BorderRadius.circular(CLRadii.sm)),
+                                child: Icon(Icons.map_outlined,
+                                    color: p.brand, size: 20),
+                              ),
+                              title: Text('Community map',
+                                  style: TextStyle(
+                                      fontSize: CLType.title,
+                                      color: p.text,
+                                      fontWeight: FontWeight.w700)),
+                              subtitle: Text(
+                                  'Explore places saved by this community',
+                                  style: TextStyle(
+                                      fontSize: CLType.caption,
+                                      color: p.text2)),
+                              trailing: Icon(Icons.chevron_right,
+                                  size: 18, color: p.text2),
+                              onTap: () => context.push(
+                                  '/${Uri.encodeComponent(community.slug ?? community.realmId)}/map'),
+                            ),
+                          ),
+                        ),
+                      ),
                     if (!community.isPrivate || community.isMember)
                       ProfileEventsWidget(
                           key: ValueKey(community.entityId),

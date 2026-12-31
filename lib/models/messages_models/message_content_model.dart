@@ -36,6 +36,7 @@ class MessageContent {
   final String? eventId;
   final CalendarEvent? event;
   final bool hasEventSnapshot;
+  final bool isSharedEvent;
 
   ReplyTarget? get sentPost {
     if (postcard != null) return postcard;
@@ -77,6 +78,7 @@ class MessageContent {
       this.eventId,
       this.event,
       this.hasEventSnapshot = false,
+      this.isSharedEvent = false,
       this.attachment});
 
   /// Every field is defensive - a real persisted message threw here (Null
@@ -147,6 +149,7 @@ class MessageContent {
         eventId: eventId,
         event: snapshot?.id == eventId ? snapshot : null,
         hasEventSnapshot: event?.containsKey('event') ?? false,
+        isSharedEvent: event?['shared_event'] == true,
         attachment: MessageAttachment.tryParse(json["attachment"]));
   }
 }

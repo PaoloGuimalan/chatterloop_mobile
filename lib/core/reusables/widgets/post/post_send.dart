@@ -16,6 +16,7 @@ import 'dart:async';
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/requests/conversations_api.dart';
+import 'package:chatterloop_app/core/requests/event_api.dart';
 import 'package:chatterloop_app/models/messages_models/send_post_targets_model.dart';
 import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
 import 'package:chatterloop_app/core/ui/cl_alerts.dart';
@@ -96,7 +97,8 @@ class _ShareOption extends StatelessWidget {
 /// Opens "Send in message". Resolves true once the post reached at least one
 /// conversation.
 Future<bool> showSendPostSheet(BuildContext context,
-    {required PostPreview post}) async {
+    {PostPreview? post, CalendarEvent? event}) async {
+  assert((post == null) != (event == null));
   final p = cl(context);
   final sent = await showModalBottomSheet<bool>(
     context: context,
@@ -110,16 +112,17 @@ Future<bool> showSendPostSheet(BuildContext context,
       // Lifts the sheet above the keyboard once the search or note is focused.
       padding: EdgeInsets.only(
           bottom: MediaQuery.of(sheetContext).viewInsets.bottom),
-      child: _SendPostSheet(post: post),
+      child: _SendPostSheet(post: post, event: event),
     ),
   );
   return sent == true;
 }
 
 class _SendPostSheet extends StatefulWidget {
-  final PostPreview post;
+  final PostPreview? post;
+  final CalendarEvent? event;
 
-  const _SendPostSheet({required this.post});
+  const _SendPostSheet({required this.post, required this.event});
 
   @override
   State<_SendPostSheet> createState() => _SendPostSheetState();
@@ -192,7 +195,8 @@ class _SendPostSheetState extends State<_SendPostSheet> {
     setState(() => _sending = true);
 
     final result = await ConversationsApi().sendPostRequest(
-      postId: widget.post.postId,
+      postId: widget.post?.postId,
+      sharedEvent: widget.event?.shareReference,
       targets: _selected.map((s) => s.target).toList(),
       note: _note.text.trim(),
     );
@@ -204,7 +208,11 @@ class _SendPostSheetState extends State<_SendPostSheet> {
       return;
     }
 
-    final kind = widget.post.isScene ? "Scene" : "Post";
+    final kind = widget.event != null
+        ? "Event"
+        : widget.post?.isScene == true
+            ? "Scene"
+            : "Post";
     CLAlerts.show(
         result.failed > 0
             ? "Sent to ${result.sent}, but ${result.failed} couldn't be reached"

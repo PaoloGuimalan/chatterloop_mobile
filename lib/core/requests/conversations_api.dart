@@ -355,8 +355,8 @@ class ConversationsApi {
       if (raw is! List) return const [];
       return raw
           .whereType<Map>()
-          .map((entry) =>
-              ChatCommand.fromJson(Map<String, dynamic>.from(entry)))
+          .map(
+              (entry) => ChatCommand.fromJson(Map<String, dynamic>.from(entry)))
           .where((command) => command.name.isNotEmpty)
           .toList();
     } catch (e) {
@@ -497,8 +497,8 @@ class ConversationsApi {
     ContentValidator()
         .printer('${_endpoints.apiUrl}${_endpoints.sendPostTargets}');
     try {
-      final response = await _dio.get(_endpoints.sendPostTargets,
-          queryParameters: {'q': query});
+      final response = await _dio
+          .get(_endpoints.sendPostTargets, queryParameters: {'q': query});
       final result = response.data["result"];
       if (response.data["status"] == false || result is! Map) return null;
       return SendPostTargets.fromJson(Map<String, dynamic>.from(result));
@@ -520,20 +520,25 @@ class ConversationsApi {
   /// how many did not. It counts as ONE share of the post however many chats
   /// it reaches.
   Future<({int sent, int failed})?> sendPostRequest({
-    required String postId,
+    String? postId,
+    Map<String, dynamic>? sharedEvent,
     required List<SendPostTarget> targets,
     String note = "",
   }) async {
+    assert((postId == null) != (sharedEvent == null));
     ContentValidator().printer('${_endpoints.apiUrl}${_endpoints.sendPost}');
     return reportedRequest(
       () => _dio.post(_endpoints.sendPost, data: {
         "token": JwtCodec.sign({
-          "postID": postId,
+          if (postId != null) "postID": postId,
+          if (sharedEvent != null) "sharedEvent": sharedEvent,
           "targets": targets.map((target) => target.toJson()).toList(),
           "content": note,
         }),
       }),
-      failure: "We couldn't send that post.",
+      failure: sharedEvent == null
+          ? "We couldn't send that post."
+          : "We couldn't send that event.",
       parse: (response) {
         final result = response.data["result"];
         if (result is! Map) return null;
