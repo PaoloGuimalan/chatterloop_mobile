@@ -79,7 +79,10 @@ class _EventFormScreenState extends State<EventFormScreen> {
       TextEditingController(text: widget.event?.venue?.instructions ?? '');
   late final _external =
       TextEditingController(text: widget.event?.externalMeetingUrl ?? '');
-  late EventHost _host = widget.event?.host ?? widget.identity;
+  late EventHost _host =
+      widget.event?.hostingCommunity ?? widget.event?.host ?? widget.identity;
+  String? _hostAs;
+  EventHost get _actingHost => _hostAs == 'self' ? widget.identity : _host;
   late String _access = widget.event?.access ?? 'public';
   late String _format = widget.event?.meetingFormat ?? 'in_person';
   late String _frequency = widget.event?.repeatFrequency ?? 'none';
@@ -235,8 +238,42 @@ class _EventFormScreenState extends State<EventFormScreen> {
     if (!mounted || host == null) return;
     setState(() {
       _host = host;
+      _hostAs = host.hostAsOptions.firstOrNull;
       if (!_host.isProfile && _onlyMe) _access = 'public';
     });
+  }
+
+  Future<void> _chooseHostAs() async {
+    final choice = await showEventSheet<String>(
+      context,
+      'Host as',
+      Builder(
+        builder: (sheet) => EventSheetList(children: [
+          ..._host.hostAsOptions.map((mode) {
+            final host = mode == 'self' ? widget.identity : _host;
+            return EventRow(
+              title: host.name,
+              titleContent: _HostName(
+                host,
+                verified: mode == 'self' ? _host.activeHostVerified : null,
+                fontSize: CLType.title,
+              ),
+              subtitle: host.typeLabel,
+              leading: EventAvatar(host),
+              trailing: Icon(
+                mode == _hostAs
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+                size: 19,
+                color: mode == _hostAs ? cl(sheet).brand : cl(sheet).text2,
+              ),
+              onTap: () => Navigator.pop(sheet, mode),
+            );
+          }),
+        ]),
+      ),
+    );
+    if (mounted && choice != null) setState(() => _hostAs = choice);
   }
 
   Future<void> _chooseRepeat() async {
@@ -562,6 +599,7 @@ class _EventFormScreenState extends State<EventFormScreen> {
       if (event == null) ...{
         'creation_key': _creationKey,
         if (_host.realmId != null) 'parent_id': _host.realmId,
+        if (_hostAs != null) 'host_as': _hostAs,
       },
       if (event == null || _access != event.access) 'access': _access,
       if (_fallbackZone?.isNotEmpty == true && (updateTime || updateVenue))
@@ -642,6 +680,20 @@ class _EventFormScreenState extends State<EventFormScreen> {
                 icon: _occurrence ? Icons.event_outlined : _hostIcon(_host),
                 onTap: _editing ? null : _chooseHost,
               ),
+              if (!_editing && _host.hostAsOptions.length > 1)
+                _FormPick(
+                  'Host as',
+                  _actingHost.name,
+                  subtitle: _actingHost.typeLabel,
+                  icon: _hostIcon(_actingHost),
+                  valueContent: _HostName(
+                    _actingHost,
+                    verified:
+                        _hostAs == 'self' ? _host.activeHostVerified : null,
+                    fontSize: CLType.bodySm,
+                  ),
+                  onTap: _chooseHostAs,
+                ),
             ]),
             const SizedBox(height: 10),
             EventSection(title: 'What', children: [
@@ -829,13 +881,42 @@ IconData _hostIcon(EventHost host) => switch (host.type) {
       _ => Icons.person_outline,
     };
 
+class _HostName extends StatelessWidget {
+  const _HostName(this.host, {this.verified, required this.fontSize});
+
+  final EventHost host;
+  final bool? verified;
+  final double fontSize;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        children: [
+          Flexible(
+            child: Text(host.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: eventText(context, fontSize)),
+          ),
+          ...clEntityMarkers(context,
+              isVerified: verified ?? host.isVerified,
+              isPage: host.type == 'page'),
+          if (host.type == 'community') ...[
+            const SizedBox(width: 4),
+            Icon(Icons.groups_outlined,
+                semanticLabel: 'Community', size: 17, color: cl(context).text3),
+          ],
+        ],
+      );
+}
+
 class _FormPick extends StatelessWidget {
   const _FormPick(this.label, this.value,
-      {required this.icon, this.subtitle, this.onTap});
+      {required this.icon, this.subtitle, this.onTap, this.valueContent});
   final String label;
   final String value;
   final IconData icon;
   final String? subtitle;
+  final Widget? valueContent;
   final VoidCallback? onTap;
 
   @override
@@ -866,7 +947,9 @@ class _FormPick extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       spacing: 3,
                       children: [
-                        Text(value, style: eventText(context, CLType.bodySm)),
+                        valueContent ??
+                            Text(value,
+                                style: eventText(context, CLType.bodySm)),
                         if (subtitle?.isNotEmpty == true)
                           Text(subtitle!,
                               style: eventText(context, CLType.caption,

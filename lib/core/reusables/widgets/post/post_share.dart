@@ -353,10 +353,6 @@ class _SharedPostPreviewRecursiveState
                         TextStyle(fontSize: CLType.caption, color: p.text2),
                     linkColor: p.text))),
           ],
-          if (post.contentType == 'event') ...[
-            const SizedBox(height: 10),
-            EventAnnouncementCard(event: post.event, showActions: false),
-          ],
           if (post.caption.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
@@ -369,6 +365,10 @@ class _SharedPostPreviewRecursiveState
                 color: p.text,
               ),
             ),
+          ],
+          if (post.contentType == 'event') ...[
+            const SizedBox(height: 10),
+            EventAnnouncementCard(event: post.event, showActions: false),
           ],
           if (post.linkPreview != null) ...[
             const SizedBox(height: 10),

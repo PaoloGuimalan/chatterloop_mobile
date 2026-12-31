@@ -74,6 +74,7 @@ class CalendarEvent {
     required this.id,
     required this.title,
     required this.host,
+    this.community,
     this.occurrenceKey,
     this.description,
     this.access = 'public',
@@ -124,6 +125,10 @@ class CalendarEvent {
             .toList(),
         meetingFormat: json['meeting_format'] as String?,
         host: EventHost.fromJson(_json(json['host']) ?? const {}),
+        community: switch (_json(json['community'])) {
+          final community? => EventHost.fromJson(community),
+          null => null,
+        },
         venue: switch (_json(json['venue'])) {
           final venue? => EventVenue.fromJson(venue),
           null => null,
@@ -142,6 +147,7 @@ class CalendarEvent {
   final String id;
   final String title;
   final EventHost host;
+  final EventHost? community;
   final String? occurrenceKey;
   final String? description;
   final String access;
@@ -170,6 +176,8 @@ class CalendarEvent {
   bool get isRecurring => repeatFrequency != 'none';
   bool get isOver => status == 'ended' || status == 'canceled';
   bool get isRestricted => access == 'private' && !joined && !canManage;
+  EventHost? get hostingCommunity =>
+      community ?? (host.type == 'community' ? host : null);
   EventJson get shareReference => {
         'event_id': id,
         if (occurrenceKey != null) 'occurrence_id': occurrenceKey,
@@ -184,14 +192,24 @@ class EventHost {
     this.entityId,
     this.realmId,
     this.profile,
+    this.hostAsOptions = const [],
+    this.isVerified = false,
+    this.activeHostVerified,
   });
 
-  factory EventHost.fromJson(EventJson json) => EventHost(
+  factory EventHost.fromJson(EventJson json, {bool? activeHostVerified}) =>
+      EventHost(
         entityId: json['entity_id']?.toString(),
         realmId: (json['realm_id'] ?? json['id'])?.toString(),
         type: json['type'] as String? ?? 'user',
         name: json['name'] as String? ?? '',
         profile: json['profile'] as String?,
+        hostAsOptions: (json['host_as_options'] as List? ?? const [])
+            .whereType<String>()
+            .where((mode) => mode == 'community' || mode == 'self')
+            .toList(),
+        isVerified: json['is_verified'] == true,
+        activeHostVerified: activeHostVerified,
       );
 
   final String? entityId;
@@ -199,6 +217,9 @@ class EventHost {
   final String type;
   final String name;
   final String? profile;
+  final List<String> hostAsOptions;
+  final bool isVerified;
+  final bool? activeHostVerified;
 
   bool get isProfile => type == 'user' || type == 'page';
 
@@ -488,9 +509,15 @@ class EventApi {
         method: 'POST', data: {'action': action});
   }
 
-  Future<EventPage<EventHost>> hosts(String search, int page) async => _page(
-      await _request('${_root}hosts/', query: {'q': search, 'page': page}),
-      EventHost.fromJson);
+  Future<EventPage<EventHost>> hosts(String search, int page) async {
+    final data =
+        await _request('${_root}hosts/', query: {'q': search, 'page': page});
+    return _page(
+      data,
+      (row) => EventHost.fromJson(row,
+          activeHostVerified: data['active_host_is_verified'] as bool?),
+    );
+  }
 
   Future<EventPage<EventVenue>> searchPlaces(String search, int page) async {
     if (search.trim().length < 2) {

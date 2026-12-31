@@ -377,6 +377,36 @@ void main() {
   });
 
   group('the Moments board', () {
+    testWidgets('an event tile shows the title from the tray response',
+        (tester) async {
+      final api = _serve({
+        '/moments/tray/': {
+          "results": [
+            {
+              "entity": _entity("e1", "Ana", "Reyes"),
+              "is_self": true,
+              "moment_count": 1,
+              "start_post_id": "m1",
+              "latest": {
+                "post_id": "m1",
+                "is_shared": true,
+                "event_preview": {
+                  "title": "Sunday coffee ride",
+                  "starts_at": "2027-01-10T10:00:00",
+                },
+              },
+            }
+          ],
+        },
+      });
+      await _pump(tester, const Scaffold(body: MomentsStrip()));
+      await _settle(tester);
+
+      expect(find.text('Sunday coffee ride'), findsOneWidget);
+      expect(find.text('Jan 10'), findsOneWidget);
+      expect(api.count('GET', '/moments/entity/'), 0);
+    });
+
     testWidgets('nothing to watch: a card fills the row beside Add Moment',
         (tester) async {
       _serve({

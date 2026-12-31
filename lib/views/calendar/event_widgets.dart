@@ -88,6 +88,7 @@ EventHost activeEventHost(UserAccount user) {
     profile: user.isActingAsEntity ? active?.profile : user.profile,
     entityId: user.entityId,
     realmId: user.isActingAsEntity ? active?.realmId : null,
+    isVerified: !user.isActingAsEntity && user.isBadged,
   );
 }
 
@@ -357,12 +358,14 @@ class EventRow extends StatelessWidget {
   const EventRow({
     super.key,
     required this.title,
+    this.titleContent,
     this.subtitle,
     this.leading = const EventGlyph(),
     this.trailing,
     this.onTap,
   });
   final String title;
+  final Widget? titleContent;
   final String? subtitle;
   final Widget leading;
   final Widget? trailing;
@@ -383,7 +386,8 @@ class EventRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: 3,
                   children: [
-                    Text(title, style: eventText(context, CLType.title)),
+                    titleContent ??
+                        Text(title, style: eventText(context, CLType.title)),
                     if (subtitle?.isNotEmpty == true)
                       Text(subtitle!,
                           style: eventText(context, CLType.caption,

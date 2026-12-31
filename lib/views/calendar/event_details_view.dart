@@ -341,7 +341,8 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
       ),
       EventRow(
         title: event.host.name,
-        subtitle: 'Hosted by · ${event.host.typeLabel}',
+        subtitle:
+            'Hosted by · ${event.hostingCommunity != null && event.host.entityId != event.hostingCommunity!.entityId ? event.hostingCommunity!.name : event.host.typeLabel}',
         leading: EventAvatar(event.host),
       ),
       EventInfo(

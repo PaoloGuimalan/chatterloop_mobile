@@ -103,6 +103,9 @@ class MomentPreview {
   final String? thumbnail;
   final String mediaType;
   final DateTime? expiresAt;
+  final bool isEvent;
+  final String? eventTitle;
+  final DateTime? eventStartsAt;
 
   const MomentPreview({
     required this.postId,
@@ -111,12 +114,16 @@ class MomentPreview {
     required this.thumbnail,
     required this.mediaType,
     this.expiresAt,
+    this.isEvent = false,
+    this.eventTitle,
+    this.eventStartsAt,
   });
 
   bool get isVideo => mediaType.contains("video");
 
   factory MomentPreview.fromJson(Map<String, dynamic> json) {
     final thumb = json["thumbnail"]?.toString();
+    final event = _map(json["event_preview"]);
     return MomentPreview(
       postId: (json["post_id"] ?? "").toString(),
       caption: (json["caption"] ?? "").toString(),
@@ -124,6 +131,9 @@ class MomentPreview {
       thumbnail: (thumb == null || thumb.isEmpty) ? null : thumb,
       mediaType: (json["media_type"] ?? "").toString(),
       expiresAt: _date(json["expires_at"]),
+      isEvent: json.containsKey("event_preview"),
+      eventTitle: event["title"]?.toString(),
+      eventStartsAt: _date(event["starts_at"]),
     );
   }
 }

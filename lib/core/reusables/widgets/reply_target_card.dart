@@ -168,18 +168,61 @@ class _ReplyTargetCardState extends State<ReplyTargetCard> {
               }
               final post = snapshot.data;
               if (post == null || post.isHiddenCommunityPost) {
-                return _compactCard(context, live: false);
+                return _unavailablePost(context);
               }
               return _postCard(context, post);
             },
           )
-        : _compactCard(context, live: live);
+        : !live &&
+                target.type == ReplyTarget.typePost &&
+                (widget.asMessage || widget.embedPost)
+            ? _unavailablePost(context)
+            : _compactCard(context, live: live);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 5),
       child: Row(
         mainAxisAlignment:
             widget.alignEnd ? MainAxisAlignment.end : MainAxisAlignment.start,
         children: [Flexible(child: card)],
+      ),
+    );
+  }
+
+  Widget _unavailablePost(BuildContext context) {
+    final p = cl(context);
+    return Material(
+      color: p.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(CLRadii.md),
+        side: BorderSide(color: p.border),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: p.surface2,
+                borderRadius: BorderRadius.circular(CLRadii.sm),
+              ),
+              child: Icon(Icons.article_outlined, size: 19, color: p.text2),
+            ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                'This ${widget.target.isScene ? 'Scene' : 'post'} is unavailable',
+                style: TextStyle(
+                  fontSize: CLType.bodySm,
+                  color: p.text2,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

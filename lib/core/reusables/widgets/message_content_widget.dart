@@ -645,6 +645,34 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
     return isChecked ? CLAccent.of(context) : Colors.white;
   }
 
+  Widget _textBubble(String content, bool isCurrentUser) {
+    final p = cl(context);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 270),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: isCurrentUser ? CLAccent.of(context) : p.border2,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 10),
+          child: buildFormattedMessage(
+            source: content,
+            members: widget.mentionMembers,
+            commands: widget.commandNames,
+            style: MessageFormatStyle(
+              base: TextStyle(
+                  fontSize: CLType.title,
+                  color: isCurrentUser ? Colors.white : p.text),
+              mentionColor:
+                  isCurrentUser ? Colors.white : CLAccent.textOf(context),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget messageTypeSwitch(
       String content,
       String messageType,
@@ -688,20 +716,18 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
                         ? CrossAxisAlignment.end
                         : CrossAxisAlignment.start,
                     children: [
-                      if (_messageContent.isSharedEvent &&
-                          _messageContent.event != null &&
-                          content.trim().isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Text(content,
-                              style: TextStyle(
-                                  color: p.text, fontSize: CLType.body)),
-                        ),
                       EventMessageAnnouncement(
                         eventId: id,
                         hasSnapshot: _messageContent.hasEventSnapshot,
                         event: _messageContent.event,
                       ),
+                      if (_messageContent.isSharedEvent &&
+                          _messageContent.event != null &&
+                          content.trim().isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: _textBubble(content, isCurrentUser),
+                        ),
                       if (showReactions)
                         buildReactionPill(_messageContent.reactions!, p),
                     ],
@@ -814,63 +840,7 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
                   ? CrossAxisAlignment.end
                   : CrossAxisAlignment.start,
               children: [
-                Container(
-                  decoration: BoxDecoration(
-                      color: isCurrentUser ? CLAccent.of(context) : p.border2,
-                      borderRadius: BorderRadius.circular(10)),
-                  child: Padding(
-                    padding:
-                        EdgeInsets.only(top: 10, bottom: 10, left: 7, right: 7),
-                    // THE FULL RENDERER for a quote too, not the flattened
-                    // preview. A quote used to take the plain-text form on the
-                    // reasoning that a heading or a code fence is debris at
-                    // this size - but the messages people quote most are bot
-                    // replies, which are model prose: headings, numbered
-                    // steps, bold and bullets. Flattened, that arrives as a
-                    // wall of run-together sentences, harder to read than the
-                    // formatting ever was.
-                    //
-                    // The COMPOSER's reply panel still flattens (see
-                    // _quotedPreview): it is a clamped two lines, where blocks
-                    // genuinely cannot render.
-                    child: isReply
-                        ? buildFormattedMessage(
-                            source: content,
-                            members: widget.mentionMembers,
-                            commands: widget.commandNames,
-                            style: MessageFormatStyle(
-                              base: TextStyle(
-                                  fontSize: CLType.title,
-                                  color: isCurrentUser ? Colors.white : p.text),
-                              mentionColor: isCurrentUser
-                                  ? Colors.white
-                                  : CLAccent.textOf(context),
-                            ),
-                          )
-                        : buildFormattedMessage(
-                            source: content,
-                            members: widget.mentionMembers,
-                            commands: widget.commandNames,
-                            style: MessageFormatStyle(
-                              base: TextStyle(
-                                  fontSize: CLType.title,
-                                  color: isCurrentUser ? Colors.white : p.text),
-                              // On your own (brand-coloured) bubble the text is
-                              // already white, so a mention is distinguished by
-                              // weight alone - a second colour there would either
-                              // be invisible or clash.
-                              // textOf, not of: on somebody else's bubble the
-                              // mention is a LABEL on an ordinary surface, and
-                              // in a channel the fill colour is too light to
-                              // read there. On your own bubble it stays white -
-                              // the bubble IS the accent.
-                              mentionColor: isCurrentUser
-                                  ? Colors.white
-                                  : CLAccent.textOf(context),
-                            ),
-                          ),
-                  ),
-                ),
+                _textBubble(content, isCurrentUser),
                 // Only on the full render, not the condensed reply-preview
                 // snippet (isReply here means "rendering as a reply
                 // preview", not "this message is a reply") - matches

@@ -604,10 +604,6 @@ class _PostCardState extends State<PostCard> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _header(context, post),
-        if (post.contentType == 'event')
-          Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: EventAnnouncementCard(event: post.event)),
         if (post.caption.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -637,6 +633,10 @@ class _PostCardState extends State<PostCard> {
               ),
             ),
           ),
+        if (post.contentType == 'event')
+          Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: EventAnnouncementCard(event: post.event)),
         if (post.isShared)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),

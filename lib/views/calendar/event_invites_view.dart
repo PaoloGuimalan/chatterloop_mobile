@@ -91,14 +91,12 @@ class _EventInvitePickerState extends State<EventInvitePicker> {
         children: [
           Flexible(
             child: EventSearchPicker<EventContact>(
-              hint: widget.event.host.type == 'community'
+              hint: widget.event.hostingCommunity != null
                   ? 'Search members'
                   : 'Search people',
               searchMinimum: 1,
               load: (query, page) => widget.api.inviteContacts(query, page,
-                  communityEntityId: widget.event.host.type == 'community'
-                      ? widget.event.host.entityId
-                      : null),
+                  communityEntityId: widget.event.hostingCommunity?.entityId),
               item: (context, person) => EventRow(
                 title: person.name,
                 subtitle: person.handle.isEmpty ? null : '@${person.handle}',

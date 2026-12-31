@@ -430,7 +430,8 @@ class _CommunityProfileViewState extends State<CommunityProfileView>
                               ]))),
                     if (_section == 0)
                       const SizedBox(height: CLSpacing.profileSectionGap),
-                    if (community.isMember &&
+                    if (_section == 0 &&
+                        community.isMember &&
                         supportsMobileMapFeed &&
                         appStore.state.userAuth.user.canAccessMobileMap)
                       Padding(
@@ -475,7 +476,8 @@ class _CommunityProfileViewState extends State<CommunityProfileView>
                           ),
                         ),
                       ),
-                    if (!community.isPrivate || community.isMember)
+                    if (_section == 0 &&
+                        (!community.isPrivate || community.isMember))
                       ProfileEventsWidget(
                           key: ValueKey(community.entityId),
                           entityId: community.entityId),

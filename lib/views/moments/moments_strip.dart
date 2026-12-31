@@ -3,6 +3,7 @@ import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/requests/moments_api.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post_video_widget.dart';
 import 'package:chatterloop_app/models/post_models/ephemeral_models.dart';
+import 'package:chatterloop_app/views/calendar/event_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -224,9 +225,15 @@ class _TileBackground extends StatelessWidget {
       children: [
         DecoratedBox(
           decoration: BoxDecoration(
-            gradient: preview?.isShared == true
-                ? _sharedGradient
-                : _placeholderGradient,
+            gradient: preview?.isEvent == true
+                ? const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xFF722144), Color(0xFFBD4A72)],
+                  )
+                : preview?.isShared == true
+                    ? _sharedGradient
+                    : _placeholderGradient,
           ),
         ),
         if (thumb != null && !isVideo)
@@ -267,10 +274,69 @@ class _RemainingBar extends StatelessWidget {
 }
 
 IconData? _typeIcon(MomentPreview? latest) {
-  if (latest == null) return null;
+  if (latest == null || latest.isEvent) return null;
   if (latest.isShared) return Icons.repeat_rounded;
   if (latest.isVideo) return Icons.play_circle_outline_rounded;
   return null;
+}
+
+class _EventTilePreview extends StatelessWidget {
+  const _EventTilePreview(this.preview);
+
+  final MomentPreview preview;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = cl(context);
+    final title = preview.eventTitle;
+    final start = preview.eventStartsAt?.toLocal();
+    return Positioned(
+      left: 7,
+      right: 7,
+      top: 32,
+      bottom: 29,
+      child: Center(
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: BorderRadius.circular(CLRadii.sm),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            spacing: 3,
+            children: [
+              Icon(Icons.event_outlined, size: 16, color: eventRose(context)),
+              Text(
+                title?.isNotEmpty == true ? title! : 'Event unavailable',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: p.text,
+                  fontSize: CLType.caption,
+                  height: 1.2,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              if (start != null)
+                Text(
+                  MaterialLocalizations.of(context).formatShortMonthDay(start),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.text2,
+                    fontSize: CLType.meta,
+                    height: 1.15,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// The newest unseen author, large: avatar and name on top, caption below.
@@ -303,6 +369,7 @@ class _FeaturedTile extends StatelessWidget {
                 ),
               ),
             ),
+            if (latest?.isEvent == true) _EventTilePreview(latest!),
             Positioned(
               left: 10,
               top: 10,
@@ -337,7 +404,8 @@ class _FeaturedTile extends StatelessWidget {
                 ],
               ),
             ),
-            if ((latest?.caption ?? "").trim().isNotEmpty)
+            if (latest?.isEvent != true &&
+                (latest?.caption ?? "").trim().isNotEmpty)
               Positioned(
                 left: 12,
                 right: 12,
@@ -397,6 +465,7 @@ class _MomentTile extends StatelessWidget {
                   ),
                 ),
               ),
+              if (latest?.isEvent == true) _EventTilePreview(latest!),
               if (icon != null)
                 Positioned(
                     top: 6,

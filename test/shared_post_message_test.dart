@@ -1,4 +1,5 @@
 import 'package:chatterloop_app/core/design/tokens.dart';
+import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/requests/api_client.dart';
 import 'package:chatterloop_app/core/reusables/widgets/message_content_widget.dart';
@@ -18,6 +19,7 @@ const event = {
   'ends_at': '2026-12-13T11:00:00Z',
 };
 const caption = 'Found a quiet coffee spot near the river.';
+const eventCaption = 'Bring your helmet. We’ll meet by the entrance.';
 
 void main() {
   late List<Interceptor> previous;
@@ -38,7 +40,7 @@ void main() {
           data: {
             'post_id': id,
             'content_type': id == 'event-post' ? 'event' : 'text',
-            'caption': id == 'event-post' ? null : caption,
+            'caption': id == 'event-post' ? eventCaption : caption,
             if (id == 'event-post') 'event': event,
             'date_posted': '2026-12-12T08:00:00Z',
             'entity': {
@@ -115,6 +117,8 @@ void main() {
 
       expect(requests, unorderedEquals(['event-post', 'regular-post']));
       expect(find.text('Sunday coffee ride'), findsOneWidget);
+      expect(tester.getTopLeft(find.text(eventCaption, findRichText: true)).dy,
+          lessThan(tester.getTopLeft(find.text('Sunday coffee ride')).dy));
       expect(find.text(caption, findRichText: true), findsOneWidget);
       final cards = tester.widgetList<PostCard>(find.byType(PostCard));
       expect(cards, hasLength(2));
@@ -127,4 +131,53 @@ void main() {
       expect(find.text('Opened event-post'), findsOneWidget);
     });
   }
+
+  testWidgets('the event share note follows its card in a chat bubble',
+      (tester) async {
+    const note = 'Want to ride with us on Sunday?';
+    await tester.pumpWidget(StoreProvider(
+      store: appStore,
+      child: MaterialApp(
+        theme: buildCLTheme(Brightness.light),
+        home: Scaffold(
+          body: MessageContentWidget(
+            messageContent: MessageContent.fromJson({
+              'messageType': 'event',
+              'messageID': 'event-message',
+              'conversationID': 'thread',
+              'sender': 'maya',
+              'messageDate': '2026-12-12T08:24:00Z',
+              'content': {
+                'event_id': 'ride',
+                'event': event,
+                'shared_event': true,
+                'text': note,
+              },
+            }),
+            currentUserID: 'maya',
+            conversationID: 'thread',
+            isSingleConversation: true,
+            onPressed: (_, __) {},
+            resolveSenderName: (_) => 'Maya',
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final noteText = find.text(note, findRichText: true);
+    final title = find.text('Sunday coffee ride');
+    expect(tester.getTopLeft(noteText).dy,
+        greaterThan(tester.getBottomLeft(title).dy));
+    final bubble = find.ancestor(
+        of: noteText,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).color ==
+                  CLAccent.of(tester.element(noteText)),
+        ));
+    expect(bubble, findsWidgets);
+    expect(requests, isEmpty);
+  });
 }
