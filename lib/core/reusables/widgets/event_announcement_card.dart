@@ -297,34 +297,90 @@ class EventAnnouncementStatus extends StatelessWidget {
       );
 }
 
+class EventMessageQuote extends StatelessWidget {
+  const EventMessageQuote(this.summary, {super.key, required this.alignEnd});
+
+  final String summary;
+  final bool alignEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = cl(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      child: Align(
+        alignment: alignEnd ? Alignment.centerRight : Alignment.centerLeft,
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 250),
+          decoration: BoxDecoration(
+            color: p.surface2,
+            border: Border.all(color: p.border),
+            borderRadius: BorderRadius.circular(CLRadii.sm),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 8,
+            children: [
+              const Icon(Icons.event_note_outlined, color: eventRose, size: 18),
+              Flexible(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Event',
+                        style:
+                            TextStyle(fontSize: CLType.meta, color: p.text2)),
+                    Text(summary,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: CLType.caption,
+                            fontWeight: FontWeight.w600)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class EventMessageAnnouncement extends StatelessWidget {
   const EventMessageAnnouncement({
     super.key,
     required this.eventId,
     required this.hasSnapshot,
     required this.event,
+    this.showActions = true,
   });
 
   final String eventId;
   final bool hasSnapshot;
   final CalendarEvent? event;
+  final bool showActions;
 
   @override
   Widget build(BuildContext context) => ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 310),
         child: hasSnapshot
-            ? EventAnnouncementCard(event: event)
+            ? EventAnnouncementCard(event: event, showActions: showActions)
             : _LegacyEventMessageAnnouncement(
                 key: ValueKey(eventId),
                 eventId: eventId,
+                showActions: showActions,
               ),
       );
 }
 
 class _LegacyEventMessageAnnouncement extends StatefulWidget {
-  const _LegacyEventMessageAnnouncement({super.key, required this.eventId});
+  const _LegacyEventMessageAnnouncement(
+      {super.key, required this.eventId, required this.showActions});
 
   final String eventId;
+  final bool showActions;
 
   @override
   State<_LegacyEventMessageAnnouncement> createState() =>
@@ -343,7 +399,8 @@ class _LegacyEventMessageAnnouncementState
           if (snapshot.connectionState != ConnectionState.done) {
             return const EventAnnouncementStatus('Loading event…');
           }
-          return EventAnnouncementCard(event: snapshot.data);
+          return EventAnnouncementCard(
+              event: snapshot.data, showActions: widget.showActions);
         },
       );
 }

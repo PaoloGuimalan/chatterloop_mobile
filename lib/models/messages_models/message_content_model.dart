@@ -36,6 +36,16 @@ class MessageContent {
   final String? eventId;
   final CalendarEvent? event;
   final bool hasEventSnapshot;
+
+  String get eventReplySummary {
+    if (isDeleted == true) return 'Message deleted';
+    if (eventId?.isNotEmpty != true || (hasEventSnapshot && event == null)) {
+      return 'Event unavailable';
+    }
+    final title = event?.title.trim();
+    return title?.isNotEmpty == true ? title! : 'Shared an event';
+  }
+
   final bool isSharedEvent;
 
   ReplyTarget? get sentPost {

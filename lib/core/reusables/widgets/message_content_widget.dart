@@ -546,6 +546,7 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
   bool get _isDownloadable =>
       _messageContent.messageType != "text" &&
       _messageContent.messageType != "notif" &&
+      _messageContent.messageType != "event" &&
       _messageContent.isDeleted != true &&
       _messageContent.content.trim().isNotEmpty;
 
@@ -573,9 +574,14 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
   ///
   /// A system notice ("notif") is excluded by [_isCopyable] rather than
   /// handled here - it is the app talking, not a message anyone wrote.
-  String get _copyText => _messageContent.messageType == "text"
-      ? _messageContent.content
-      : chatMediaUrl(_messageContent.content, _messageContent.attachment);
+  String get _copyText => switch (_messageContent.messageType) {
+        "text" => _messageContent.content,
+        "event" =>
+          _messageContent.isSharedEvent && _messageContent.event != null
+              ? _messageContent.content
+              : '',
+        _ => chatMediaUrl(_messageContent.content, _messageContent.attachment),
+      };
 
   /// Whether the menu offers Copy at all. There is nothing to put on a
   /// clipboard for an empty message or a system notice.
@@ -597,7 +603,8 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
     await Clipboard.setData(ClipboardData(text: _copyText));
     if (!mounted) return;
     CLAlerts.show(
-        _messageContent.messageType == "text"
+        _messageContent.messageType == "text" ||
+                _messageContent.messageType == "event"
             ? "Message copied"
             : "Link copied",
         type: CLAlertType.success);
@@ -673,6 +680,75 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
     );
   }
 
+  Widget _eventMessage(bool own,
+      {required bool showOptions, required bool showReactions}) {
+    final message = _messageContent;
+    final id = message.eventId;
+    final note = message.isSharedEvent && message.event != null
+        ? message.content.trim()
+        : '';
+    final p = cl(context);
+    final card = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment:
+          own ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      children: [
+        if (id == null || id.isEmpty)
+          const EventAnnouncementStatus('Event unavailable')
+        else
+          EventMessageAnnouncement(
+            eventId: id,
+            hasSnapshot: message.hasEventSnapshot,
+            event: message.event,
+            showActions: showOptions,
+          ),
+        if (note.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: _textBubble(note, own),
+          ),
+        if (showReactions)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: GestureDetector(
+                onTap: _openReactionsSheet,
+                child: buildReactionPill(message.reactions!, p)),
+          ),
+      ],
+    );
+    if (!showOptions) {
+      return Align(
+          alignment: own ? Alignment.centerRight : Alignment.centerLeft,
+          child: card);
+    }
+
+    Widget action(IconData glyph, String label, VoidCallback run) => IconButton(
+          constraints: const BoxConstraints.tightFor(width: 34, height: 40),
+          padding: EdgeInsets.zero,
+          tooltip: label,
+          onPressed: run,
+          icon: Icon(glyph, size: 19, color: p.text2),
+        );
+    final reply = action(Icons.reply, 'Reply to message',
+        () => _onPressed(true, message.messageID));
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      child: Row(
+        mainAxisAlignment:
+            own ? MainAxisAlignment.end : MainAxisAlignment.start,
+        children: [
+          if (own) ...[
+            action(Icons.delete, 'Delete message',
+                () => _deleteMessage(message.messageID)),
+            reply,
+          ],
+          Flexible(child: card),
+          if (!own) reply,
+        ],
+      ),
+    );
+  }
+
   Widget messageTypeSwitch(
       String content,
       String messageType,
@@ -703,36 +779,9 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
         (_messageContent.reactions?.isNotEmpty ?? false);
 
     if (messageType == 'event') {
-      final id = _messageContent.eventId;
-      return Align(
-        alignment: isCurrentUser ? Alignment.centerRight : Alignment.centerLeft,
-        child: isReply || isHoverPreview
-            ? const EventAnnouncementStatus('Shared an event')
-            : id == null || id.isEmpty
-                ? const EventAnnouncementStatus('Event unavailable')
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: isCurrentUser
-                        ? CrossAxisAlignment.end
-                        : CrossAxisAlignment.start,
-                    children: [
-                      EventMessageAnnouncement(
-                        eventId: id,
-                        hasSnapshot: _messageContent.hasEventSnapshot,
-                        event: _messageContent.event,
-                      ),
-                      if (_messageContent.isSharedEvent &&
-                          _messageContent.event != null &&
-                          content.trim().isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: _textBubble(content, isCurrentUser),
-                        ),
-                      if (showReactions)
-                        buildReactionPill(_messageContent.reactions!, p),
-                    ],
-                  ),
-      );
+      return _eventMessage(isCurrentUser,
+          showOptions: !isReply && !isHoverPreview,
+          showReactions: showReactions);
     }
 
     if (messageType == "text") {
@@ -2028,16 +2077,19 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
                                     ? MainAxisAlignment.end
                                     : MainAxisAlignment.start,
                             children: [
-                              Padding(
-                                padding: EdgeInsets.only(
-                                    left: 7, right: 7, bottom: 7),
-                                child: Text(
-                                  "replied to ${widget.resolveSenderName(_repliedTo!.sender)}",
-                                  style: TextStyle(
-                                      fontSize: CLType.caption,
-                                      color: Color(0xFF565656),
-                                      fontWeight: FontWeight.bold),
-                                  overflow: TextOverflow.ellipsis,
+                              Flexible(
+                                child: Padding(
+                                  padding: const EdgeInsets.only(
+                                      left: 7, right: 7, bottom: 7),
+                                  child: Text(
+                                    "replied to ${widget.resolveSenderName(_repliedTo!.sender)}",
+                                    style: TextStyle(
+                                        fontSize: CLType.caption,
+                                        color: cl(context).text2,
+                                        fontWeight: FontWeight.bold),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
                               )
                             ],
@@ -2051,6 +2103,12 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
                                     _messageContent.replyedtarget!.attached!,
                                 alignEnd:
                                     _messageContent.sender == _currentUserID)
+                          else if (_repliedTo!.messageType == 'event')
+                            EventMessageQuote(
+                              _repliedTo!.eventReplySummary,
+                              alignEnd:
+                                  _messageContent.sender == _currentUserID,
+                            )
                           else
                             Opacity(
                               opacity: 0.6,
@@ -2093,10 +2151,20 @@ class MessageContentWidgetState extends State<MessageContentWidget> {
                                 // menu hardcodes Material typography and has no
                                 // card padding. See message_reactions_dialog.dart.
                                 return CLMessageReactionsDialog(
+                                  // The compact event preview and the thread
+                                  // card have different button layouts.
+                                  animateMessage:
+                                      _messageContent.messageType != 'event',
                                   // Draws your existing pick as selected, so the
                                   // row shows the current state rather than
                                   // looking untouched.
                                   myReaction: _myReactionEmoji,
+                                  widgetAlignment:
+                                      _messageContent.messageType == 'event' &&
+                                              _messageContent.sender !=
+                                                  _currentUserID
+                                          ? Alignment.centerLeft
+                                          : Alignment.centerRight,
                                   id: _messageContent
                                       .messageID, // unique id for message
                                   reactions: _quickReactions,

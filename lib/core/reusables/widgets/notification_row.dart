@@ -105,9 +105,12 @@ class CLNotificationRow extends StatelessWidget {
     // Bold sender name + the stored sentence. The details text starts with the
     // sender's @handle ("@maria reacted ..."), so strip it when there's a real
     // display name to show instead - graceful fallback otherwise.
-    final senderName = (n.fromUser?.displayName.isNotEmpty == true)
-        ? n.fromUser!.displayName
-        : n.headline;
+    final isEventAnnouncement = n.type == 'event_post_created';
+    final senderName = isEventAnnouncement
+        ? (n.headline.trim().isEmpty ? 'New event' : n.headline.trim())
+        : (n.fromUser?.displayName.isNotEmpty == true)
+            ? n.fromUser!.displayName
+            : n.headline;
     var details = n.details;
     final handle = n.fromUser?.handle;
     if (handle != null && handle.isNotEmpty) {
@@ -235,7 +238,7 @@ class CLNotificationRow extends StatelessWidget {
                     // check" - the server maps it from is_badged for a user
                     // and is_verified for a realm. An Account's own
                     // is_verified is the email-confirmation gate, unrelated.
-                    if (n.fromUser?.isVerified == true)
+                    if (!isEventAnnouncement && n.fromUser?.isVerified == true)
                       WidgetSpan(
                         alignment: PlaceholderAlignment.middle,
                         child: Padding(
@@ -244,7 +247,7 @@ class CLNotificationRow extends StatelessWidget {
                         ),
                       ),
                     // Realm kind markers sit beside any verification badge.
-                    if (n.fromUser?.type == 'realm')
+                    if (!isEventAnnouncement && n.fromUser?.type == 'realm')
                       WidgetSpan(
                         alignment: PlaceholderAlignment.middle,
                         child: Padding(
@@ -259,7 +262,7 @@ class CLNotificationRow extends StatelessWidget {
                           ),
                         ),
                       ),
-                    if (n.fromUser?.type == 'bot')
+                    if (!isEventAnnouncement && n.fromUser?.type == 'bot')
                       WidgetSpan(
                         alignment: PlaceholderAlignment.middle,
                         child: Padding(

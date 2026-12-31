@@ -2,6 +2,8 @@ import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/requests/api_client.dart';
+import 'package:chatterloop_app/core/reusables/widgets/event_announcement_card.dart';
+import 'package:chatterloop_app/core/reusables/widgets/message_reactions_dialog.dart';
 import 'package:chatterloop_app/core/reusables/widgets/message_content_widget.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_card.dart';
 import 'package:chatterloop_app/models/messages_models/message_content_model.dart';
@@ -179,5 +181,125 @@ void main() {
         ));
     expect(bubble, findsWidgets);
     expect(requests, isEmpty);
+  });
+
+  for (final own in [false, true]) {
+    testWidgets(
+        'event quotes and actions align in a narrow group chat (own: $own)',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final sender = own ? 'maya' : 'jamie';
+      Map<String, Object?> message(String id, String type, Object content) => {
+            'messageID': id,
+            'messageType': type,
+            'conversationID': 'thread',
+            'conversationType': 'group',
+            'sender': sender,
+            'messageDate': '2026-12-12T08:24:00Z',
+            'content': content,
+          };
+      final parent = message('event-message', 'event', {
+        'event_id': 'ride',
+        'event': event,
+        'shared_event': true,
+      });
+      final reply = {
+        ...message('reply-message', 'text', 'I can join'),
+        'isReply': true,
+        'replyingTo': 'event-message',
+        'replyedmessage': [parent],
+      };
+      final replies = <String>[];
+      await tester.pumpWidget(StoreProvider(
+        store: appStore,
+        child: MaterialApp(
+          theme: buildCLTheme(Brightness.light),
+          home: Scaffold(
+            body: ListView(
+              children: [
+                for (final item in [parent, reply])
+                  MessageContentWidget(
+                    messageContent: MessageContent.fromJson(item),
+                    currentUserID: 'maya',
+                    conversationID: 'thread',
+                    isSingleConversation: false,
+                    onPressed: (_, id) => replies.add(id),
+                    resolveSenderName: (id) => id == 'maya' ? 'Maya' : 'Jamie',
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final eventBubble = find.byType(EventMessageAnnouncement);
+      final quote = find.byType(EventMessageQuote);
+      final quoteBox =
+          find.descendant(of: quote, matching: find.byType(Container));
+      final replyText = find.text('I can join', findRichText: true);
+      expect(quote, findsOneWidget);
+      expect(
+          find.descendant(of: quote, matching: find.text('Sunday coffee ride')),
+          findsOneWidget);
+      expect(tester.getBottomLeft(quoteBox).dy,
+          lessThan(tester.getTopLeft(replyText).dy));
+      final quoteRect = tester.getRect(quoteBox);
+      final replyRect = tester.getRect(replyText);
+      final eventRect = tester.getRect(eventBubble);
+      expect(own ? quoteRect.right : quoteRect.left,
+          closeTo(own ? eventRect.right : eventRect.left, 1));
+      expect(
+          own
+              ? quoteRect.right - replyRect.right
+              : replyRect.left - quoteRect.left,
+          closeTo(7, 1));
+      final eventReply = find.byTooltip('Reply to message');
+      expect(eventReply, findsOneWidget);
+      expect(
+          own
+              ? tester.getCenter(eventReply).dx < eventRect.left
+              : tester.getCenter(eventReply).dx > eventRect.right,
+          isTrue);
+      expect(find.byTooltip('Delete message'),
+          own ? findsOneWidget : findsNothing);
+      await tester.tap(eventReply);
+      expect(replies, ['event-message']);
+
+      await tester.longPress(eventBubble);
+      await tester.pumpAndSettle();
+      final menu = find.byType(CLMessageReactionsDialog);
+      expect(find.descendant(of: menu, matching: find.text('React')),
+          findsOneWidget);
+      expect(find.descendant(of: menu, matching: find.text('Delete')),
+          own ? findsOneWidget : findsNothing);
+      expect(find.descendant(of: menu, matching: find.text('Report')),
+          own ? findsNothing : findsOneWidget);
+      await tester.tap(find.descendant(of: menu, matching: find.text('Reply')));
+      await tester.pump(const Duration(milliseconds: 520));
+      await tester.pumpAndSettle();
+      expect(replies, ['event-message', 'event-message']);
+      expect(requests, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  test('event quotes distinguish private, deleted and older messages', () {
+    MessageContent withContent(Map<String, Object?> content,
+            {bool deleted = false}) =>
+        MessageContent.fromJson({
+          'messageType': 'event',
+          'content': content,
+          'isDeleted': deleted,
+        });
+    expect(withContent({'event_id': 'ride', 'event': null}).eventReplySummary,
+        'Event unavailable');
+    expect(
+        withContent({'event_id': 'ride', 'event': event}, deleted: true)
+            .eventReplySummary,
+        'Message deleted');
+    expect(
+        withContent({'event_id': 'ride'}).eventReplySummary, 'Shared an event');
   });
 }

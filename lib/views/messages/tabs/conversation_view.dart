@@ -26,6 +26,8 @@ import 'package:chatterloop_app/core/requests/sse_connection.dart';
 import 'package:chatterloop_app/core/reusables/loaders/spinning_loader.dart';
 import 'package:chatterloop_app/core/reusables/loaders/typing_loader.dart';
 import 'package:chatterloop_app/core/reusables/widgets/message_content_widget.dart';
+import 'package:chatterloop_app/core/reusables/widgets/event_announcement_card.dart'
+    show EventMessageQuote;
 import 'package:chatterloop_app/core/reusables/widgets/pending_content_widget.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post_video_widget.dart';
 import 'package:chatterloop_app/core/utils/media_downloader.dart';
@@ -1453,6 +1455,7 @@ class ConversationStateView extends State<ConversationView> {
   String get _quotedPreviewText {
     final quoted = _quotedMessage;
     if (quoted == null) return "";
+    if (quoted.messageType == 'event') return quoted.eventReplySummary;
     // A post message (a post sent with no note): which post.
     if (quoted.messageType == "post") {
       final card = quoted.sentPost;
@@ -1957,6 +1960,8 @@ class ConversationStateView extends State<ConversationView> {
     final Widget quote;
     if (card != null) {
       quote = ReplyTargetCard(target: card, alignEnd: true);
+    } else if (target.messageType == 'event') {
+      quote = EventMessageQuote(target.eventReplySummary, alignEnd: true);
     } else if (target.isDeleted == true) {
       quote = Opacity(
         opacity: 0.6,
@@ -2003,7 +2008,7 @@ class ConversationStateView extends State<ConversationView> {
             "replied to ${_resolveSenderName(target.sender)}",
             style: TextStyle(
                 fontSize: CLType.caption,
-                color: Color(0xFF565656),
+                color: p.text2,
                 fontWeight: FontWeight.bold),
             overflow: TextOverflow.ellipsis,
           ),

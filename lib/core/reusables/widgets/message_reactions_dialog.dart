@@ -60,15 +60,19 @@ class MessageBubble extends StatelessWidget {
     required this.id,
     required this.messageWidget,
     required this.alignment,
+    this.animate = true,
   });
 
   final String id;
   final Widget messageWidget;
   final Alignment alignment;
+  final bool animate;
 
   @override
-  Widget build(BuildContext context) =>
-      Align(alignment: alignment, child: Hero(tag: id, child: messageWidget));
+  Widget build(BuildContext context) => Align(
+        alignment: alignment,
+        child: animate ? Hero(tag: id, child: messageWidget) : messageWidget,
+      );
 }
 
 /// See-through route that lets the Hero above fly over the conversation.
@@ -125,6 +129,7 @@ class CLMessageReactionsDialog extends StatefulWidget {
     this.myReaction,
     this.widgetAlignment = Alignment.centerRight,
     this.menuItemsWidth = 0.45,
+    this.animateMessage = true,
   });
 
   final String id;
@@ -142,6 +147,7 @@ class CLMessageReactionsDialog extends StatefulWidget {
 
   /// Fraction of screen width, matching the package's own convention.
   final double menuItemsWidth;
+  final bool animateMessage;
 
   @override
   State<CLMessageReactionsDialog> createState() =>
@@ -202,6 +208,7 @@ class _CLMessageReactionsDialogState extends State<CLMessageReactionsDialog> {
                               id: widget.id,
                               messageWidget: widget.messageWidget,
                               alignment: widget.widgetAlignment,
+                              animate: widget.animateMessage,
                             ),
                           ),
                         ),
