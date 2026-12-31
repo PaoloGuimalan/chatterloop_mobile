@@ -1,5 +1,6 @@
 import 'package:chatterloop_app/core/configs/mobile_map_feed.dart';
 import 'package:chatterloop_app/core/design/tokens.dart';
+import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/redux/store.dart';
 import 'package:chatterloop_app/core/requests/event_api.dart';
 import 'package:chatterloop_app/core/routes/map_feed_navigation.dart';
@@ -8,6 +9,74 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 const eventRose = Color(0xffd44774);
+
+List<Widget> _eventIdentityMarkers(BuildContext context, EventHost host,
+    {bool compact = false}) {
+  if (host.type == 'group') return const [];
+  final muted = cl(context).text3;
+  return [
+    ...clEntityMarkers(context,
+        isVerified: host.type != 'bot' && host.isVerified,
+        isPage: host.type == 'page',
+        isBot: host.type == 'bot',
+        badgeSize: compact ? 11 : 13,
+        kindSize: compact ? 11 : 13),
+    if (host.type == 'community') ...[
+      const SizedBox(width: 4),
+      Icon(Icons.groups_outlined,
+          semanticLabel: 'Community', size: compact ? 13 : 16, color: muted),
+    ],
+  ];
+}
+
+List<InlineSpan> eventRealmNameSpans(BuildContext context, EventHost realm,
+    {bool compact = false}) {
+  final markers = _eventIdentityMarkers(context, realm, compact: compact);
+  return [
+    TextSpan(
+        text: realm.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+    if (markers.isNotEmpty)
+      WidgetSpan(
+        alignment: PlaceholderAlignment.middle,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: markers,
+        ),
+      ),
+  ];
+}
+
+class EventHostByline extends StatelessWidget {
+  const EventHostByline(this.host, {super.key, this.compact = false});
+
+  final EventHost? host;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final identity = host;
+    if (identity == null || identity.name.isEmpty)
+      return const SizedBox.shrink();
+    final p = cl(context);
+    final style = TextStyle(
+      color: p.text2,
+      fontSize: compact ? CLType.meta : CLType.caption,
+    );
+    return Row(
+      children: [
+        if (!compact) ...[
+          Text('Hosted by', style: style),
+          const SizedBox(width: 4),
+        ],
+        Flexible(
+          child: Text(identity.name,
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+        ),
+        ..._eventIdentityMarkers(context, identity, compact: compact),
+      ],
+    );
+  }
+}
 
 class EventAnnouncementCard extends StatelessWidget {
   const EventAnnouncementCard(
@@ -26,12 +95,11 @@ class EventAnnouncementCard extends StatelessWidget {
     if (item == null) return const EventAnnouncementStatus('Event unavailable');
     final p = cl(context);
     final status = switch (item.status) {
-      'canceled' => 'Canceled event',
-      'ended' => 'Event ended',
+      'canceled' => 'Canceled',
+      'ended' => 'Ended',
       'live' => 'In progress',
       _ when item.isRescheduled => 'Rescheduled',
-      _ when item.isRestricted => 'Private event',
-      _ => 'Event',
+      _ => null,
     };
     final material = MaterialLocalizations.of(context);
     final start = item.startsAt?.toLocal();
@@ -89,14 +157,12 @@ class EventAnnouncementCard extends StatelessWidget {
                         child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                          Text(status,
-                              style: TextStyle(
-                                  fontSize: CLType.caption, color: p.text2)),
                           Text(item.title,
                               style: TextStyle(
                                   fontSize: CLType.title,
                                   color: p.text,
                                   fontWeight: FontWeight.w700)),
+                          EventHostByline(item.host),
                         ])),
                   ]),
                 ),
@@ -106,9 +172,26 @@ class EventAnnouncementCard extends StatelessWidget {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (status != null || item.access == 'private')
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 5),
+                          child: Wrap(
+                            spacing: 5,
+                            runSpacing: 5,
+                            children: [
+                              if (status != null)
+                                CLBadge(label: status, tone: CLBadgeTone.grey),
+                              if (item.access == 'private')
+                                const CLBadge(
+                                    label: 'Private', tone: CLBadgeTone.grey),
+                            ],
+                          ),
+                        ),
                       if (start != null && end != null)
                         _information(context, Icons.schedule,
                             '${material.formatMediumDate(start)} · ${time(start)}–${time(end)}'),
+                      if (item.hostingRealm case final realm?)
+                        _hostingRealmInformation(context, realm),
                       if (item.isOver)
                         Text(
                             item.status == 'canceled'
@@ -140,8 +223,8 @@ class EventAnnouncementCard extends StatelessWidget {
                                 : 'View event'),
                           ),
                           if (showLocation)
-                            if (item.conference?.slug case final String slug
-                                when slug.isNotEmpty)
+                            if (item.conference?.slug.trim()
+                                case final String slug when slug.isNotEmpty)
                               TextButton(
                                   style: secondaryButton,
                                   onPressed: () => launchUrl(
@@ -152,7 +235,8 @@ class EventAnnouncementCard extends StatelessWidget {
                                       mode: LaunchMode.externalApplication),
                                   child: const Text('Conference')),
                           if (showLocation &&
-                              item.venue != null &&
+                              item.venue?.latitude != null &&
+                              item.venue?.longitude != null &&
                               mapAvailable)
                             TextButton(
                                 style: secondaryButton,
@@ -172,14 +256,21 @@ class EventAnnouncementCard extends StatelessWidget {
     );
   }
 
-  Widget _information(BuildContext context, IconData icon, String text) =>
+  Widget _hostingRealmInformation(BuildContext context, EventHost realm) =>
+      _information(context, Icons.handshake_outlined, 'Hosted with ',
+          suffix: eventRealmNameSpans(context, realm));
+
+  Widget _information(BuildContext context, IconData icon, String text,
+          {List<InlineSpan>? suffix}) =>
       Padding(
         padding: const EdgeInsets.only(bottom: 7),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Icon(icon, size: 17, color: cl(context).text2),
           const SizedBox(width: 8),
           Expanded(
-              child: Text(text, style: const TextStyle(fontSize: CLType.body))),
+            child: Text.rich(TextSpan(text: text, children: suffix),
+                style: const TextStyle(fontSize: CLType.body)),
+          ),
         ]),
       );
 }

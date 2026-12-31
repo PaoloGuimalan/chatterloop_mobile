@@ -79,8 +79,10 @@ class _EventFormScreenState extends State<EventFormScreen> {
       TextEditingController(text: widget.event?.venue?.instructions ?? '');
   late final _external =
       TextEditingController(text: widget.event?.externalMeetingUrl ?? '');
-  late EventHost _host =
-      widget.event?.hostingCommunity ?? widget.event?.host ?? widget.identity;
+  late EventHost _host = widget.event?.hostingCommunity ??
+      widget.event?.group ??
+      widget.event?.host ??
+      widget.identity;
   String? _hostAs;
   EventHost get _actingHost => _hostAs == 'self' ? widget.identity : _host;
   late String _access = widget.event?.access ?? 'public';

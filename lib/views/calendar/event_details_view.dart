@@ -1,6 +1,8 @@
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/requests/event_api.dart';
+import 'package:chatterloop_app/core/reusables/widgets/event_announcement_card.dart'
+    show eventRealmNameSpans;
 import 'package:chatterloop_app/core/reusables/widgets/post/post_send.dart';
 import 'package:chatterloop_app/core/reusables/widgets/post/post_share.dart';
 import 'package:chatterloop_app/core/ui/cl_alerts.dart';
@@ -264,6 +266,7 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
                         leading: const EventGlyph(icon: Icons.people_outline),
                         onTap: () => _openActivity(event, notifications: false),
                       ),
+                      if (!event.canManage) _shareRow(event),
                     ]),
                   ],
                   if (widget.onMap != null &&
@@ -310,6 +313,7 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
         ? null
         : eventWallTime(date, event.timeZone);
     final description = event.description;
+    final hostingRealm = event.hostingRealm;
     final actions = _actions(event, blocked);
     final times = eventRange(event, zone: zone, includeDate: true);
     final sourceTime = original != null &&
@@ -341,10 +345,21 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
       ),
       EventRow(
         title: event.host.name,
-        subtitle:
-            'Hosted by · ${event.hostingCommunity != null && event.host.entityId != event.hostingCommunity!.entityId ? event.hostingCommunity!.name : event.host.typeLabel}',
+        subtitle: 'Hosted by · ${event.host.typeLabel}',
         leading: EventAvatar(event.host),
       ),
+      if (hostingRealm != null)
+        EventInfo(
+          Icons.handshake_outlined,
+          'Hosted with',
+          subtitleContent: Text.rich(
+            TextSpan(
+                children:
+                    eventRealmNameSpans(context, hostingRealm, compact: true)),
+            style: eventText(context, CLType.caption,
+                muted: true, weight: FontWeight.w400),
+          ),
+        ),
       EventInfo(
         Icons.lock_outline,
         'Event access',
@@ -480,6 +495,12 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
     }
   }
 
+  Widget _shareRow(CalendarEvent event) => EventRow(
+        title: 'Share event',
+        leading: const EventGlyph(icon: Icons.share_outlined),
+        onTap: () => _shareEvent(event),
+      );
+
   Widget _management(CalendarEvent event) => EventSection(
         title: 'Manage event',
         children: [
@@ -508,11 +529,7 @@ class _EventDetailsScreenState extends State<EventDetailsScreen> {
             ),
             ..._links(event),
           ],
-          EventRow(
-            title: 'Share event',
-            leading: const EventGlyph(icon: Icons.share_outlined),
-            onTap: () => _shareEvent(event),
-          ),
+          _shareRow(event),
         ],
       );
 

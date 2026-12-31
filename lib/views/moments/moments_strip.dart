@@ -1,6 +1,8 @@
 import 'package:chatterloop_app/core/design/tokens.dart';
 import 'package:chatterloop_app/core/design/widgets.dart';
 import 'package:chatterloop_app/core/requests/moments_api.dart';
+import 'package:chatterloop_app/core/reusables/widgets/event_announcement_card.dart'
+    show EventHostByline;
 import 'package:chatterloop_app/core/reusables/widgets/post_video_widget.dart';
 import 'package:chatterloop_app/models/post_models/ephemeral_models.dart';
 import 'package:chatterloop_app/views/calendar/event_widgets.dart';
@@ -291,14 +293,14 @@ class _EventTilePreview extends StatelessWidget {
     final title = preview.eventTitle;
     final start = preview.eventStartsAt?.toLocal();
     return Positioned(
-      left: 7,
-      right: 7,
+      left: 4,
+      right: 4,
       top: 32,
       bottom: 29,
       child: Center(
         child: Container(
           width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
           decoration: BoxDecoration(
             color: p.surface,
             borderRadius: BorderRadius.circular(CLRadii.sm),
@@ -308,28 +310,41 @@ class _EventTilePreview extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             spacing: 3,
             children: [
-              Icon(Icons.event_outlined, size: 16, color: eventRose(context)),
-              Text(
-                title?.isNotEmpty == true ? title! : 'Event unavailable',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: p.text,
-                  fontSize: CLType.caption,
-                  height: 1.2,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              if (start != null)
-                Text(
-                  MaterialLocalizations.of(context).formatShortMonthDay(start),
-                  maxLines: 1,
+              Flexible(
+                child: Text(
+                  title?.isNotEmpty == true ? title! : 'Event unavailable',
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: p.text2,
-                    fontSize: CLType.meta,
-                    height: 1.15,
+                    color: p.text,
+                    fontSize: CLType.caption,
+                    height: 1.2,
+                    fontWeight: FontWeight.w700,
                   ),
+                ),
+              ),
+              if (preview.eventHost != null)
+                EventHostByline(preview.eventHost, compact: true),
+              if (start != null)
+                Row(
+                  spacing: 3,
+                  children: [
+                    Icon(Icons.event_outlined,
+                        size: 13, color: eventRose(context)),
+                    Flexible(
+                      child: Text(
+                        MaterialLocalizations.of(context)
+                            .formatShortMonthDay(start),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.text2,
+                          fontSize: CLType.meta,
+                          height: 1.15,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
             ],
           ),

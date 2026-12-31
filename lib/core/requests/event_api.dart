@@ -75,6 +75,7 @@ class CalendarEvent {
     required this.title,
     required this.host,
     this.community,
+    this.group,
     this.occurrenceKey,
     this.description,
     this.access = 'public',
@@ -129,6 +130,10 @@ class CalendarEvent {
           final community? => EventHost.fromJson(community),
           null => null,
         },
+        group: switch (_json(json['group'])) {
+          final group? => EventHost.fromJson(group),
+          null => null,
+        },
         venue: switch (_json(json['venue'])) {
           final venue? => EventVenue.fromJson(venue),
           null => null,
@@ -148,6 +153,7 @@ class CalendarEvent {
   final String title;
   final EventHost host;
   final EventHost? community;
+  final EventHost? group;
   final String? occurrenceKey;
   final String? description;
   final String access;
@@ -178,6 +184,16 @@ class CalendarEvent {
   bool get isRestricted => access == 'private' && !joined && !canManage;
   EventHost? get hostingCommunity =>
       community ?? (host.type == 'community' ? host : null);
+  EventHost? get hostingRealm {
+    final parent = community ?? group;
+    return host.isProfile &&
+            parent != null &&
+            parent.name.isNotEmpty &&
+            parent.entityId != host.entityId
+        ? parent
+        : null;
+  }
+
   EventJson get shareReference => {
         'event_id': id,
         if (occurrenceKey != null) 'occurrence_id': occurrenceKey,

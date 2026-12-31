@@ -326,10 +326,12 @@ TextStyle eventText(BuildContext context, double size,
         fontWeight: weight);
 
 class EventInfo extends StatelessWidget {
-  const EventInfo(this.icon, this.label, {super.key, this.subtitle});
+  const EventInfo(this.icon, this.label,
+      {super.key, this.subtitle, this.subtitleContent});
   final IconData icon;
   final String label;
   final String? subtitle;
+  final Widget? subtitleContent;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -343,7 +345,9 @@ class EventInfo extends StatelessWidget {
               spacing: 3,
               children: [
                 Text(label, style: eventText(context, CLType.title)),
-                if (subtitle?.isNotEmpty == true)
+                if (subtitleContent != null)
+                  subtitleContent!
+                else if (subtitle?.isNotEmpty == true)
                   Text(subtitle!,
                       style: eventText(context, CLType.caption,
                           muted: true, weight: FontWeight.w400)),

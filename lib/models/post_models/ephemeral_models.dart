@@ -8,6 +8,7 @@
 library;
 
 import 'package:chatterloop_app/models/post_models/post_preview_model.dart';
+import 'package:chatterloop_app/core/requests/event_api.dart';
 import 'package:flutter/material.dart';
 
 const thoughtMaxLength = 60;
@@ -105,6 +106,7 @@ class MomentPreview {
   final DateTime? expiresAt;
   final bool isEvent;
   final String? eventTitle;
+  final EventHost? eventHost;
   final DateTime? eventStartsAt;
 
   const MomentPreview({
@@ -116,6 +118,7 @@ class MomentPreview {
     this.expiresAt,
     this.isEvent = false,
     this.eventTitle,
+    this.eventHost,
     this.eventStartsAt,
   });
 
@@ -124,6 +127,7 @@ class MomentPreview {
   factory MomentPreview.fromJson(Map<String, dynamic> json) {
     final thumb = json["thumbnail"]?.toString();
     final event = _map(json["event_preview"]);
+    final host = _map(event["host"]);
     return MomentPreview(
       postId: (json["post_id"] ?? "").toString(),
       caption: (json["caption"] ?? "").toString(),
@@ -133,6 +137,7 @@ class MomentPreview {
       expiresAt: _date(json["expires_at"]),
       isEvent: json.containsKey("event_preview"),
       eventTitle: event["title"]?.toString(),
+      eventHost: host.isEmpty ? null : EventHost.fromJson(host),
       eventStartsAt: _date(event["starts_at"]),
     );
   }
