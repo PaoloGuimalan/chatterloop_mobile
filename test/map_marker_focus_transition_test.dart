@@ -8,7 +8,7 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('Marker focus transition defaults on and remembers being off',
+  testWidgets('Marker focus transition defaults off and remembers being on',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     final preferences = ThemeController();
@@ -26,13 +26,13 @@ void main() {
     ));
     final toggle = find.byType(SwitchListTile);
     expect(find.text('Marker focus transition'), findsOneWidget);
-    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+    expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
-    expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
 
     await restored.load();
-    expect(restored.mapMarkerFocusTransition, isFalse);
+    expect(restored.mapMarkerFocusTransition, isTrue);
   });
 
   for (final tilt in [0.0, 60.0]) {

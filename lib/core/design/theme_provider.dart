@@ -27,7 +27,7 @@ class ThemeController extends ChangeNotifier {
   bool get mapBuildingTransparency => _mapBuildingTransparency;
   bool _mapLocationMarker3D = false;
   bool get mapLocationMarker3D => _mapLocationMarker3D;
-  bool _mapMarkerFocusTransition = true;
+  bool _mapMarkerFocusTransition = false;
   bool get mapMarkerFocusTransition => _mapMarkerFocusTransition;
 
   Future<void> load() async {
@@ -40,7 +40,7 @@ class ThemeController extends ChangeNotifier {
         prefs.getBool(_mapBuildingTransparencyKey) ?? true;
     _mapLocationMarker3D = prefs.getBool(_mapLocationMarker3DKey) ?? false;
     _mapMarkerFocusTransition =
-        prefs.getBool(_mapMarkerFocusTransitionKey) ?? true;
+        prefs.getBool(_mapMarkerFocusTransitionKey) ?? false;
     if (themeId != null) {
       try {
         _mapFeedTheme = await mapThemeStore.load(themeId);

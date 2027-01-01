@@ -1484,7 +1484,7 @@ class _MapFeedViewState extends State<MapFeedView>
         previous == marker ||
         start == null ||
         _reduceMotion ||
-        _themePreferences?.mapMarkerFocusTransition == false) {
+        _themePreferences?.mapMarkerFocusTransition != true) {
       await _moveCamera(map, update);
       return;
     }
