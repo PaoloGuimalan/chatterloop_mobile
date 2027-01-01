@@ -11,6 +11,7 @@ const _mapFeedThemeKey = 'cl_map_feed_theme';
 const _mapDayNightCycleKey = 'cl_map_feed_day_night_cycle';
 const _mapBuildingTransparencyKey = 'cl_map_feed_building_transparency';
 const _mapLocationMarker3DKey = 'cl_map_feed_location_marker_3d';
+const _mapMarkerFocusTransitionKey = 'cl_map_feed_marker_focus_transition';
 
 class ThemeController extends ChangeNotifier {
   ThemeController({this.mapThemeStore = const MapThemeStore()});
@@ -26,6 +27,8 @@ class ThemeController extends ChangeNotifier {
   bool get mapBuildingTransparency => _mapBuildingTransparency;
   bool _mapLocationMarker3D = false;
   bool get mapLocationMarker3D => _mapLocationMarker3D;
+  bool _mapMarkerFocusTransition = true;
+  bool get mapMarkerFocusTransition => _mapMarkerFocusTransition;
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -36,6 +39,8 @@ class ThemeController extends ChangeNotifier {
     _mapBuildingTransparency =
         prefs.getBool(_mapBuildingTransparencyKey) ?? true;
     _mapLocationMarker3D = prefs.getBool(_mapLocationMarker3DKey) ?? false;
+    _mapMarkerFocusTransition =
+        prefs.getBool(_mapMarkerFocusTransitionKey) ?? true;
     if (themeId != null) {
       try {
         _mapFeedTheme = await mapThemeStore.load(themeId);
@@ -102,6 +107,17 @@ class ThemeController extends ChangeNotifier {
       throw Exception('Couldn’t save the 3D location marker setting.');
     }
     _mapLocationMarker3D = enabled;
+    notifyListeners();
+  }
+
+  Future<void> setMapMarkerFocusTransition(bool enabled) async {
+    if (_mapMarkerFocusTransition == enabled) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setBool(_mapMarkerFocusTransitionKey, enabled)) {
+      await prefs.reload();
+      throw Exception('Couldn’t save the marker focus transition setting.');
+    }
+    _mapMarkerFocusTransition = enabled;
     notifyListeners();
   }
 

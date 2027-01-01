@@ -73,6 +73,7 @@ import 'package:chatterloop_app/views/settings/data_privacy_view.dart';
 import 'package:chatterloop_app/views/settings/map_feed_view.dart';
 import 'package:chatterloop_app/views/settings/map_feed_theme_view.dart';
 import 'package:chatterloop_app/views/settings/map_navigation_audio_view.dart';
+import 'package:chatterloop_app/views/settings/map_animations_view.dart';
 import 'package:chatterloop_app/views/settings/device_sessions_view.dart';
 import 'package:chatterloop_app/views/settings/personal_information_view.dart';
 import 'package:chatterloop_app/views/settings/settings_view.dart';
@@ -514,6 +515,9 @@ GoRouter buildAppRouter(
           GoRoute(
               path: '/settings/map/theme',
               pageBuilder: (c, s) => _clPage(s, const MapFeedThemeScreen())),
+          GoRoute(
+              path: '/settings/map/animations',
+              pageBuilder: (c, s) => _clPage(s, const MapAnimationsScreen())),
           GoRoute(
               path: '/settings/map/audio',
               pageBuilder: (c, s) =>

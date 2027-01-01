@@ -18,6 +18,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart' show Position;
 import 'package:go_router/go_router.dart';
@@ -136,6 +137,9 @@ class _MapFeedViewState extends State<MapFeedView>
   EdgeInsets _followControlsInsets = EdgeInsets.zero;
   int _positionRequest = 0;
   int _edgeFocusRequest = 0;
+  int _markerFlightRequest = 0;
+  LatLng? _focusedMarker;
+  LatLng? _markerFlightPoint;
   int _pinRequest = 0;
   bool _pinSecondPress = false;
   _StyleVariant? _requestedStyle;
@@ -203,7 +207,10 @@ class _MapFeedViewState extends State<MapFeedView>
           });
     _lifecycle = AppLifecycleListener(onStateChange: (state) {
       _keepScreenOn(_mapVisible && state == AppLifecycleState.resumed);
-      if (state != AppLifecycleState.resumed) _stopNavigationAudio();
+      if (state != AppLifecycleState.resumed) {
+        _cancelMarkerFlight();
+        _stopNavigationAudio();
+      }
       if (state == AppLifecycleState.resumed && _dayNightCycle) {
         _refreshClock();
       } else if (state == AppLifecycleState.paused) {
@@ -254,6 +261,7 @@ class _MapFeedViewState extends State<MapFeedView>
     }
     final size = MediaQuery.sizeOf(context);
     if (size != _routeViewport) {
+      _cancelMarkerFlight();
       _routeViewport = size;
       if (_directions.previewing) {
         _scheduleRouteFit();
@@ -264,7 +272,10 @@ class _MapFeedViewState extends State<MapFeedView>
     _mapVisible = TickerMode.valuesOf(context).enabled &&
         (ModalRoute.isCurrentOf(context) ?? true);
     _navigationAudio = MapNavigationAudioScope.maybeOf(context);
-    if (!_mapVisible) _stopNavigationAudio();
+    if (!_mapVisible) {
+      _cancelMarkerFlight();
+      _stopNavigationAudio();
+    }
     _keepScreenOn(_mapVisible &&
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
     _refreshClock();
@@ -330,6 +341,7 @@ class _MapFeedViewState extends State<MapFeedView>
       (_pendingEventLink == null || _directions.guiding) &&
       _items.selectedEvent == null &&
       !_directions.previewing &&
+      _markerFlightPoint == null &&
       switch (_focusMode) {
         _FocusMode.freeRoam => false,
         _FocusMode.follow => true,
@@ -362,6 +374,7 @@ class _MapFeedViewState extends State<MapFeedView>
     }
     if (_focusMode == _FocusMode.autoFocus &&
         _autoFocusReady &&
+        _markerFlightPoint == null &&
         _mapPointers.isEmpty &&
         _position != null) {
       setState(_resetAutoFocus);
@@ -440,6 +453,10 @@ class _MapFeedViewState extends State<MapFeedView>
     if (destinationChanged) {
       final previous = _destination;
       _destination = _directions.destination;
+      if (_markerFlightPoint != _destination?.point) _cancelMarkerFlight();
+      if (_destination == null && _items.selectedEvent == null) {
+        _focusedMarker = null;
+      }
       if (_destination != null && _directions.preferVenueMarker) {
         _items.selectEvent(null);
       }
@@ -515,6 +532,7 @@ class _MapFeedViewState extends State<MapFeedView>
   void _refreshItems({bool invalidate = false}) {
     if (!_mapVisible ||
         !_styleReady ||
+        _markerFlightPoint != null ||
         (appStore.state.userAuth.auth != true && widget.itemsApi == null)) {
       return;
     }
@@ -531,6 +549,8 @@ class _MapFeedViewState extends State<MapFeedView>
 
   void _onItemAccountChanged(String entityId) {
     if (!mounted || entityId == _itemAccount) return;
+    _cancelMarkerFlight();
+    _focusedMarker = null;
     _itemAccount = entityId;
     _loadedEventLink = null;
     _pendingEventLink = null;
@@ -589,18 +609,6 @@ class _MapFeedViewState extends State<MapFeedView>
       _savingPlace = false;
     });
     _directions.selectPlace(item.destination, preferVenueMarker: fromSavedList);
-    final safe = MediaQuery.paddingOf(context);
-    final landscape =
-        MediaQuery.orientationOf(context) == Orientation.landscape;
-    final size = MediaQuery.sizeOf(context);
-    final left = landscape
-        ? MapFeedDirectionsView.landscapeWidth(
-                size.width - safe.horizontal - 24) +
-            20
-        : 20.0;
-    final bottom = landscape ? 18.0 : math.max(_directionsLayout.height, 165.0);
-    _focusEdgeDestination(safe + EdgeInsets.fromLTRB(left, 58, 52, bottom),
-        minZoom: 16);
   }
 
   Future<void> _openLinkedMapEvent() async {
@@ -658,7 +666,6 @@ class _MapFeedViewState extends State<MapFeedView>
             isVerified: venue.isVerified,
           ),
           preferVenueMarker: true);
-      _focusEventPoint(point);
       return;
     }
     _openMapEvent(MapEventPin(
@@ -674,13 +681,20 @@ class _MapFeedViewState extends State<MapFeedView>
   }
 
   void _closeEventPanel() {
+    if (_destination == null) {
+      _cancelMarkerFlight();
+      _focusedMarker = null;
+    }
     setState(() => _items.selectEvent(null));
     _projectItems();
   }
 
   void _openMapEvent(MapEventPin pin) {
-    if (!_directions.guiding && !_directions.directionsRequested) {
+    final inspect = !_directions.guiding && !_directions.directionsRequested;
+    if (inspect) {
+      final previous = _focusedMarker;
       _directions.clearDestination();
+      _focusedMarker = previous;
     }
     setState(() {
       _items.selectEvent(pin.id, linked: pin);
@@ -688,7 +702,7 @@ class _MapFeedViewState extends State<MapFeedView>
       _savingPlace = false;
     });
     _projectItems();
-    if (!_directions.guiding && !_directions.directionsRequested) {
+    if (inspect) {
       _focusEventPoint(pin.point);
     }
   }
@@ -816,6 +830,7 @@ class _MapFeedViewState extends State<MapFeedView>
   }
 
   void _startGuidance() {
+    _cancelMarkerFlight();
     if (!_directions.canStart) return;
     _resetAutoFocus();
     _focusMode = _defaultFocusMode;
@@ -981,6 +996,11 @@ class _MapFeedViewState extends State<MapFeedView>
         !_directions.searching &&
         request == _routeFitRequest;
     if (map == null || !isCurrent()) return;
+    final marker = _directions.directionsRequested
+        ? null
+        : _directions.destination?.point;
+    if (marker != null && _markerFlightPoint == marker) return;
+    if (marker == null) _cancelMarkerFlight();
     if (_changingDimension) {
       _fitAfterDimensionChange = true;
       return;
@@ -1021,7 +1041,11 @@ class _MapFeedViewState extends State<MapFeedView>
         tilt: _is3D ? mapFeedDefault3DTilt : 0,
       );
       if (camera != null) {
-        await _moveCamera(map, CameraUpdate.newCameraPosition(camera));
+        if (marker == null) {
+          await _moveCamera(map, CameraUpdate.newCameraPosition(camera));
+        } else {
+          await _moveFocusedMarker(map, marker, camera, viewport);
+        }
         if (isCurrent()) _projectPosition();
       }
     } on PlatformException {
@@ -1074,6 +1098,7 @@ class _MapFeedViewState extends State<MapFeedView>
   }
 
   void _cycleFocus() {
+    _cancelMarkerFlight();
     setState(() {
       _resetAutoFocus();
       _focusMode =
@@ -1106,7 +1131,9 @@ class _MapFeedViewState extends State<MapFeedView>
   }
 
   void _mapPointerDown(PointerDownEvent event) {
-    if (_focusMode != _FocusMode.autoFocus) return;
+    if (_focusMode != _FocusMode.autoFocus && _markerFlightPoint == null) {
+      return;
+    }
     _mapPointers[event.pointer] = event.position;
     final previousTap = _lastMapTap;
     _lastMapTap = null;
@@ -1114,6 +1141,7 @@ class _MapFeedViewState extends State<MapFeedView>
         event.timeStamp - previousTap.time <= kDoubleTapTimeout &&
         (event.position - previousTap.point).distance <= kDoubleTapSlop) {
       _mapGestureActive = true;
+      _cancelMarkerFlight();
       _pauseAutoFocus();
     }
   }
@@ -1122,6 +1150,7 @@ class _MapFeedViewState extends State<MapFeedView>
     final start = _mapPointers[event.pointer];
     if (start == null || (event.position - start).distance < 4) return;
     _mapGestureActive = true;
+    _cancelMarkerFlight();
     _pauseAutoFocus();
   }
 
@@ -1380,12 +1409,15 @@ class _MapFeedViewState extends State<MapFeedView>
         unawaited(_renderLocationFrame());
       }
     }
-    unawaited(_focusEdgePoint(point, insets, minZoom: minZoom));
+    unawaited(
+        _focusEdgePoint(point, insets, minZoom: minZoom, markerFocus: true));
   }
 
   void _focusEdgeLocation(EdgeInsets insets) {
     final point = _renderedMarker;
     if (point == null || !_locationEnabled) return;
+    _cancelMarkerFlight();
+    _focusedMarker = null;
     if (!_directions.previewing && _focusMode != _FocusMode.freeRoam) {
       setState(_resetAutoFocus);
       _followTarget = null;
@@ -1396,7 +1428,7 @@ class _MapFeedViewState extends State<MapFeedView>
   }
 
   Future<void> _focusEdgePoint(LatLng point, EdgeInsets insets,
-      {double minZoom = 0}) async {
+      {double minZoom = 0, bool markerFocus = false}) async {
     final map = _map;
     final viewport = _mapViewportKey.currentContext?.size;
     if (map == null || viewport == null || !_styleReady || _changingDimension) {
@@ -1422,12 +1454,83 @@ class _MapFeedViewState extends State<MapFeedView>
     try {
       await _setCameraInsets(map, EdgeInsets.zero, animated: false);
       if (!isCurrent()) return;
-      await _moveCamera(map, CameraUpdate.newCameraPosition(camera));
+      if (markerFocus) {
+        await _moveFocusedMarker(map, point, camera, viewport);
+      } else {
+        await _moveCamera(map, CameraUpdate.newCameraPosition(camera));
+      }
       if (isCurrent()) _projectPosition();
     } on PlatformException {
       // The native map can detach during a camera update.
     } on MissingPluginException {
       // The platform view is no longer available.
+    }
+  }
+
+  void _cancelMarkerFlight() {
+    if (_markerFlightPoint == null) return;
+    _markerFlightRequest++;
+    _markerFlightPoint = null;
+  }
+
+  Future<void> _moveFocusedMarker(MapLibreMapController map, LatLng marker,
+      CameraPosition camera, Size viewport) async {
+    final previous = _focusedMarker;
+    _focusedMarker = marker;
+    _cancelMarkerFlight();
+    final start = map.cameraPosition;
+    final update = CameraUpdate.newCameraPosition(camera);
+    if (previous == null ||
+        previous == marker ||
+        start == null ||
+        _reduceMotion ||
+        _themePreferences?.mapMarkerFocusTransition == false) {
+      await _moveCamera(map, update);
+      return;
+    }
+
+    final request = ++_markerFlightRequest;
+    _markerFlightPoint = marker;
+    bool isCurrent() =>
+        mounted &&
+        _mapVisible &&
+        _map == map &&
+        _styleReady &&
+        request == _markerFlightRequest;
+    try {
+      final ratio = _mapScreenScale;
+      final projected = await map.toScreenLocation(marker);
+      if (!isCurrent()) return;
+      final offset = mapFeedAnchorOffset(
+          Offset(projected.x / ratio, projected.y / ratio),
+          marker,
+          start,
+          viewport,
+          _cameraInsets ?? EdgeInsets.zero);
+      if (offset == null || (Offset.zero & viewport).contains(offset)) {
+        await _moveCamera(map, update);
+        return;
+      }
+
+      // Pitch is animated independently of the 3D setting and building layers.
+      final flight = MapFeedMarkerFlight(start, camera, marker);
+      final clock = Stopwatch()..start();
+      CameraPosition? rendered;
+      while (isCurrent()) {
+        final elapsed = clock.elapsed;
+        final next = flight.at(elapsed);
+        if (next != rendered) {
+          await map.moveCamera(CameraUpdate.newCameraPosition(next));
+          rendered = next;
+        }
+        if (flight.finished(elapsed) || !isCurrent()) break;
+        await SchedulerBinding.instance.endOfFrame;
+      }
+    } finally {
+      if (request == _markerFlightRequest) {
+        _markerFlightPoint = null;
+        if (mounted) _refreshItems();
+      }
     }
   }
 
@@ -1556,6 +1659,7 @@ class _MapFeedViewState extends State<MapFeedView>
   void _applyRequestedStyle() {
     final style = _styles[_requestedStyle];
     if (style == null || style == _style || _changingDimension) return;
+    _cancelMarkerFlight();
     setState(() {
       _style = style;
       _styleReady = false;
@@ -1656,6 +1760,7 @@ class _MapFeedViewState extends State<MapFeedView>
   Future<void> _toggleDimension() async {
     final map = _map;
     if (map == null || !_styleReady || _changingDimension) return;
+    _cancelMarkerFlight();
     final enable = !_is3D;
     setState(() => _changingDimension = true);
     if (_following) {
@@ -1728,6 +1833,7 @@ class _MapFeedViewState extends State<MapFeedView>
 
   @override
   void dispose() {
+    _cancelMarkerFlight();
     _eventRefresh?.cancel();
     _viewportFitTimer?.cancel();
     _tabBarProgress?.removeStatusListener(_onTabAnimation);
@@ -1921,7 +2027,10 @@ class _MapFeedViewState extends State<MapFeedView>
               onPointerUp: _mapPointerEnd,
               onPointerCancel: _mapPointerEnd,
               onPointerSignal: (event) {
-                if (event is PointerScrollEvent) _pauseAutoFocus();
+                if (event is PointerScrollEvent) {
+                  _cancelMarkerFlight();
+                  _pauseAutoFocus();
+                }
               },
               child: MapFeedPinGesture(
                 enabled: _styleReady &&
@@ -1950,6 +2059,7 @@ class _MapFeedViewState extends State<MapFeedView>
                     styleString: style,
                     onMapCreated: (map) {
                       if (!mounted || mapKey != _mapViewportKey) return;
+                      _cancelMarkerFlight();
                       _map = map;
                       _cameraInsets = EdgeInsets.zero;
                       _visibleBuildingsLayer = null;

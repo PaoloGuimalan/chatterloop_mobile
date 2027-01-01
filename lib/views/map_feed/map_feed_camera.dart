@@ -1,11 +1,87 @@
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
+import 'package:geolocator/geolocator.dart' show Geolocator;
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 const _mercatorLimit = 85.05112878;
 const _worldTileSize = 512.0;
 const _cameraDistanceInViewHeights = 1.5;
+
+class MapFeedMarkerFlight {
+  MapFeedMarkerFlight(this.start, this.end, LatLng marker) {
+    final meters = Geolocator.distanceBetween(start.target.latitude,
+        start.target.longitude, marker.latitude, marker.longitude);
+    _overviewZoom = math.max(
+        0,
+        math.min(math.min(start.zoom, end.zoom) - .9,
+            15 - math.log(math.max(1, meters / 510)) / math.ln2));
+    _flatten = start.tilt > 0 ? 340 : 0;
+    _outAt = _flatten + 250;
+    _glideAt = _outAt + _pulses;
+    _inAt = _glideAt + math.min(900, 650 + meters * .08);
+    _tiltAt = _inAt + _pulses;
+    _endAt = _tiltAt + (end.tilt > 0 ? 250 : 0);
+  }
+
+  static const _pulseDuration = 330;
+  static const _pulseInterval = _pulseDuration + 50;
+  static const _pulses = 2 * _pulseInterval + _pulseDuration;
+  final CameraPosition start;
+  final CameraPosition end;
+  late final double _overviewZoom;
+  late final int _flatten, _outAt, _glideAt;
+  late final double _inAt, _tiltAt, _endAt;
+
+  double _ease(double progress) => progress * progress * (3 - 2 * progress);
+  double _mix(double from, double to, double progress) =>
+      from + (to - from) * progress;
+
+  double _pulse(double elapsed) {
+    final beat = elapsed ~/ _pulseInterval;
+    final progress =
+        math.min(1.0, (elapsed - beat * _pulseInterval) / _pulseDuration);
+    return (beat + _ease(progress)) / 3;
+  }
+
+  bool finished(Duration elapsed) => elapsed.inMilliseconds >= _endAt;
+
+  CameraPosition at(Duration elapsed) {
+    final ms = elapsed.inMicroseconds / 1000;
+    if (ms >= _endAt) return end;
+    var zoom = start.zoom;
+    var tilt = 0.0;
+    var travel = 0.0;
+    if (ms < _flatten) {
+      tilt = _mix(start.tilt, 0, _ease(ms / _flatten));
+    } else if (ms >= _tiltAt) {
+      zoom = end.zoom;
+      tilt = end.tilt * _ease((ms - _tiltAt) / (_endAt - _tiltAt));
+      travel = 1;
+    } else if (ms >= _inAt) {
+      zoom = _mix(_overviewZoom, end.zoom, _pulse(ms - _inAt));
+      travel = 1;
+    } else if (ms >= _glideAt) {
+      zoom = _overviewZoom;
+      travel = _ease((ms - _glideAt) / (_inAt - _glideAt));
+    } else if (ms >= _outAt) {
+      zoom = _mix(start.zoom, _overviewZoom, _pulse(ms - _outAt));
+    }
+    return CameraPosition(
+      target: LatLng(
+        _mix(start.target.latitude, end.target.latitude, travel),
+        _wrapLongitude(start.target.longitude +
+            _wrapLongitude(end.target.longitude - start.target.longitude) *
+                travel),
+      ),
+      zoom: zoom,
+      bearing: (start.bearing +
+              _wrapLongitude(end.bearing - start.bearing) * travel) %
+          360,
+      tilt: tilt,
+    );
+  }
+}
 
 Offset? mapFeedAnchorOffset(
   Offset projected,

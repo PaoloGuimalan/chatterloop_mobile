@@ -93,7 +93,7 @@ class SettingsScreen extends StatelessWidget {
       ),
       _SettingsCategory(
         "Map",
-        "Manage Map Feed location, appearance, and navigation audio",
+        "Manage Map Feed location, appearance, animations, and navigation audio",
         [
           _SettingsItem(
               Icons.location_on_outlined,
@@ -105,6 +105,11 @@ class SettingsScreen extends StatelessWidget {
               "Themes",
               "Choose how Map Feed looks",
               () => context.push('/settings/map/theme')),
+          _SettingsItem(
+              Icons.slow_motion_video,
+              "Animations",
+              "Choose how the map moves between markers",
+              () => context.push('/settings/map/animations')),
           _SettingsItem(
               Icons.volume_up_outlined,
               "Audio & Sound",
